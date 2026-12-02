@@ -145,14 +145,6 @@ a {
   letter-spacing: -0.02em;
 }
 
-@supports (text-box-trim: trim-both) and (text-box-edge: cap alphabetic) {
-  .text-box-trim {
-    display: inline-block;
-    text-box-trim: trim-both;
-    text-box-edge: cap alphabetic;
-  }
-}
-
 @layer components {
   @media (max-height: 40rem) {
     .login-page .login-brand-panel {
@@ -205,28 +197,28 @@ a {
     @apply inline-flex min-w-0 items-center gap-2;
     opacity: 1;
     filter: blur(0);
-    clip-path: inset(0 round 4px);
-    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out), clip-path 240ms var(--ease-out);
+    transform: scale(1);
+    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out), transform 180ms var(--ease-out);
   }
 
   .button-confirmation {
     @apply pointer-events-none absolute inset-0 flex items-center justify-center whitespace-nowrap;
     opacity: 0;
     filter: blur(4px);
-    clip-path: inset(0 100% 0 0 round 4px);
-    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out), clip-path 240ms var(--ease-out);
+    transform: scale(0.96);
+    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out), transform 180ms var(--ease-out);
   }
 
   button[data-confirmed="true"] .button-label {
     opacity: 0;
     filter: blur(4px);
-    clip-path: inset(0 100% 0 0 round 4px);
+    transform: scale(0.96);
   }
 
   button[data-confirmed="true"] .button-confirmation {
     opacity: 1;
     filter: blur(0);
-    clip-path: inset(0 round 4px);
+    transform: scale(1);
   }
 }
 

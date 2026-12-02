@@ -35,14 +35,14 @@ export function StateStoreFilter({
     : stores;
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <>
       <Select
         value={state}
         onChange={(event) => {
           onStateChange(event.target.value);
           onStoreChange("");
         }}
-        className="h-10 min-w-36 text-sm"
+        className="h-10 w-auto text-sm"
         aria-label="Filter by state"
       >
         <option value="">All states</option>
@@ -54,7 +54,7 @@ export function StateStoreFilter({
       <Select
         value={storeId}
         onChange={(event) => onStoreChange(event.target.value)}
-        className="h-10 min-w-40 text-sm"
+        className="h-10 w-auto max-w-64 text-sm"
         aria-label="Filter by store"
       >
         <option value="">All stores</option>
@@ -62,6 +62,6 @@ export function StateStoreFilter({
           <option key={store.id} value={store.id}>{store.name}</option>
         ))}
       </Select>
-    </div>
+    </>
   );
 }

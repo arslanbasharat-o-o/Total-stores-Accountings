@@ -113,7 +113,7 @@ export function DataTable<TData>({
                               : undefined
                         }
                         className={cn(
-                          "border-b border-border bg-muted/50 px-4 py-3 text-xs font-medium text-muted-foreground",
+                          "whitespace-nowrap border-b border-border bg-muted/50 px-4 py-3 text-xs font-medium text-muted-foreground",
                           meta?.align === "right" && "text-right",
                           meta?.align === "center" && "text-center",
                         )}

@@ -16,8 +16,8 @@ const buttonVariants = cva(
         danger: "bg-destructive text-destructive-foreground shadow-neu hover:opacity-90 active:shadow-neu-inset",
       },
       size: {
-        sm: "h-10 px-3 text-sm",
-        md: "h-11 px-4 text-sm",
+        sm: "h-10 px-3.5 text-sm",
+        md: "h-11 px-5 text-sm",
       },
     },
     defaultVariants: {
@@ -33,18 +33,6 @@ interface ButtonProps
   loading?: boolean;
   success?: boolean;
   successLabel?: string;
-}
-
-function trimText(children: React.ReactNode) {
-  return React.Children.map(children, (child) => {
-    if (typeof child === "string" && child.trim()) {
-      return <span className="text-box-trim">{child.trim()}</span>;
-    }
-    if (typeof child === "number") {
-      return <span className="text-box-trim">{child}</span>;
-    }
-    return child;
-  });
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -94,8 +82,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
             <Check className="button-success-icon" strokeWidth={2} />
           </span>
         )}
-        <span className="button-label" aria-hidden={success || undefined}>{trimText(children)}</span>
-        <span className="button-confirmation" aria-hidden="true"><span className="text-box-trim">{successLabel}</span></span>
+        <span className="button-label" aria-hidden={success || undefined}>{children}</span>
+        <span className="button-confirmation" aria-hidden="true">{successLabel}</span>
       </button>
     );
   },

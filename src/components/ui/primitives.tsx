@@ -155,7 +155,7 @@ export function Th({
     <th
       scope="col"
       className={cn(
-        "border-b border-border bg-muted/50 px-4 py-3 text-xs font-medium text-muted-foreground",
+        "whitespace-nowrap border-b border-border bg-muted/50 px-4 py-3 text-xs font-medium text-muted-foreground",
         align === "right" && "text-right",
         className,
       )}

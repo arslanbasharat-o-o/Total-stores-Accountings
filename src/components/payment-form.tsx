@@ -261,10 +261,12 @@ export function PaymentForm({
                 <thead className="sticky top-0 bg-muted/40 text-xs font-medium text-muted-foreground">
                   <tr>
                     <th scope="col" className="w-8 px-3 py-2"><span className="sr-only">Select payable</span></th>
-                    <th scope="col" className="px-3 py-2">Store</th>
-                    <th scope="col" className="px-3 py-2">Bill</th>
-                    <th scope="col" className="px-3 py-2 text-right">Outstanding</th>
-                    <th scope="col" className="px-3 py-2 text-right">Pay now</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2">Store</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2">Period</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2">Bill</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2">Category</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2 text-right">Outstanding</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2 text-right">Pay now</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -281,14 +283,12 @@ export function PaymentForm({
                             aria-label={"Select " + row.description + " for payment"}
                           />
                         </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{row.billingPeriod}</td>
                         <td className="px-3 py-2">
-                          <p className="text-xs font-medium text-foreground">{row.storeName}</p>
-                          <p className="text-xs text-muted-foreground">{row.billingPeriod}</p>
+                          <span className="line-clamp-2 max-w-[240px] break-words hyphens-auto text-pretty text-foreground">{row.description}</span>
                         </td>
-                        <td className="px-3 py-2">
-                          <p className="line-clamp-2 max-w-[240px] break-words hyphens-auto text-pretty text-foreground">{row.description}</p>
-                          <p className="text-xs text-muted-foreground">{row.category}</p>
-                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{row.category}</td>
                         <td className="px-3 py-2 text-right text-xs tabular-nums">{formatCents(row.outstandingCents)}</td>
                         <td className="px-3 py-2 text-right">
                           <Input

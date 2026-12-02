@@ -41,7 +41,7 @@ const DAY_PICKER_CLASS_NAMES = {
 };
 
 /** Month grid with a toggleable year selector. */
-function MonthYearPanel({
+export function MonthYearPanel({
   selectedYear,
   selectedMonth,
   initialMode = "months",
@@ -76,7 +76,7 @@ function MonthYearPanel({
   const currentMonth = now.getMonth() + 1;
 
   return (
-    <div className="w-[248px]">
+    <div className="w-[280px]">
       <div className="mb-3 flex items-center justify-between">
         <button
           type="button"
@@ -92,7 +92,7 @@ function MonthYearPanel({
         <button
           type="button"
           onClick={() => setView((v) => (v === "months" ? "years" : "months"))}
-          className="inline-flex h-10 items-center gap-1 rounded-lg px-2 text-sm font-medium text-foreground tabular-nums transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-10 items-center gap-1 rounded-lg px-2.5 text-sm font-medium text-foreground tabular-nums transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span>{view === "months" ? viewYear : `${decadeStart} – ${decadeStart + 11}`}</span>
           <ChevronDown
@@ -114,7 +114,7 @@ function MonthYearPanel({
       </div>
 
       {view === "months" ? (
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-2">
           {SHORT_MONTHS.map((label, idx) => {
             const monthNum = idx + 1;
             const isSelected = selectedYear === viewYear && selectedMonth === monthNum;
@@ -139,7 +139,7 @@ function MonthYearPanel({
           })}
         </div>
       ) : (
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-2">
           {years.map((y) => {
             const isSelected = selectedYear === y;
             const isCurrent = currentYear === y;
@@ -167,9 +167,13 @@ function MonthYearPanel({
         </div>
       )}
 
-      {footer && <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3">{footer}</div>}
+      {footer && <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5">{footer}</div>}
     </div>
   );
+}
+
+function monthKey(date: Date | undefined): number | undefined {
+  return date && isValid(date) ? date.getFullYear() * 12 + date.getMonth() : undefined;
 }
 
 /** Single-day or date-range calendar with Year -> Month -> Day drill-down navigation. */
@@ -180,6 +184,7 @@ export function Calendar({
   selectedRange,
   onSelectRange,
   defaultMonth,
+  month,
   onDisplayMonthChange,
   onMonthSelect,
 }: {
@@ -187,36 +192,40 @@ export function Calendar({
   selected?: Date;
   onSelect?: (date: Date | undefined) => void;
   selectedRange?: DateRange;
-  onSelectRange?: (range: DateRange | undefined) => void;
+  onSelectRange?: (range: DateRange | undefined, selectedDay: Date) => void;
   defaultMonth?: Date;
+  month?: Date;
   onDisplayMonthChange?: (month: Date) => void;
   onMonthSelect?: (period: { year: number; month: number }) => void;
 }) {
-  const [displayMonth, setDisplayMonth] = React.useState<Date>(
-    () => (mode === "range" ? selectedRange?.to ?? selectedRange?.from : selected) ?? defaultMonth ?? new Date(),
+  const [internalMonth, setInternalMonth] = React.useState<Date>(
+    () => month ?? (mode === "range" ? selectedRange?.to ?? selectedRange?.from : selected) ?? defaultMonth ?? new Date(),
   );
   const [panelMode, setPanelMode] = React.useState<"months" | "years" | null>(null);
 
-  const selectedTime = mode === "single" && selected && isValid(selected) ? selected.getTime() : undefined;
-  const defaultMonthTime = defaultMonth && isValid(defaultMonth) ? defaultMonth.getTime() : undefined;
-  const prevDefaultTimeRef = React.useRef<number | undefined>(defaultMonthTime);
+  const selectedMonthKey = mode === "single" ? monthKey(selected) : undefined;
+  const defaultMonthKey = monthKey(defaultMonth);
+  const prevDefaultKeyRef = React.useRef<number | undefined>(defaultMonthKey);
 
   React.useEffect(() => {
-    if (selectedTime !== undefined) {
-      setDisplayMonth(new Date(selectedTime));
+    if (selectedMonthKey !== undefined && selected) {
+      setInternalMonth(new Date(selected.getFullYear(), selected.getMonth(), 1));
     }
-  }, [selectedTime]);
+  }, [selectedMonthKey, selected]);
 
   React.useEffect(() => {
-    if (defaultMonthTime !== undefined && defaultMonthTime !== prevDefaultTimeRef.current) {
-      prevDefaultTimeRef.current = defaultMonthTime;
-      setDisplayMonth(new Date(defaultMonthTime));
+    if (defaultMonthKey !== undefined && defaultMonth && defaultMonthKey !== prevDefaultKeyRef.current) {
+      prevDefaultKeyRef.current = defaultMonthKey;
+      setInternalMonth(new Date(defaultMonth.getFullYear(), defaultMonth.getMonth(), 1));
     }
-  }, [defaultMonthTime]);
+  }, [defaultMonthKey, defaultMonth]);
+
+  const displayMonth = month && isValid(month) ? month : internalMonth;
 
   const updateDisplayMonth = (next: Date) => {
-    setDisplayMonth(next);
-    onDisplayMonthChange?.(next);
+    const normalized = new Date(next.getFullYear(), next.getMonth(), 1);
+    setInternalMonth(normalized);
+    onDisplayMonthChange?.(normalized);
   };
 
   if (panelMode !== null) {
@@ -225,18 +234,18 @@ export function Calendar({
         selectedYear={displayMonth.getFullYear()}
         selectedMonth={displayMonth.getMonth() + 1}
         initialMode={panelMode}
-        onSelect={({ year, month }) => {
-          updateDisplayMonth(new Date(year, month - 1, 1));
-          onMonthSelect?.({ year, month });
+        onSelect={({ year, month: m }) => {
+          updateDisplayMonth(new Date(year, m - 1, 1));
+          onMonthSelect?.({ year, month: m });
           setPanelMode(null);
         }}
         footer={
           <button
             type="button"
             onClick={() => setPanelMode(null)}
-            className="inline-flex min-h-10 items-center rounded-md px-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="inline-flex min-h-9 items-center rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            Back to days
+            ← Back to days
           </button>
         }
       />
@@ -259,7 +268,7 @@ export function Calendar({
           <button
             type="button"
             onClick={() => setPanelMode("months")}
-          className="inline-flex h-10 items-center gap-1 rounded-lg px-2 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-10 items-center gap-1 rounded-lg px-2 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="Select month"
           >
             <span>{format(displayMonth, "MMMM")}</span>
@@ -290,9 +299,7 @@ export function Calendar({
         <DayPicker
           mode="range"
           selected={selectedRange}
-          onSelect={onSelectRange}
-          resetOnSelect
-          required
+          onSelect={(range, selectedDay) => onSelectRange?.(range, selectedDay)}
           month={displayMonth}
           onMonthChange={updateDisplayMonth}
           showOutsideDays

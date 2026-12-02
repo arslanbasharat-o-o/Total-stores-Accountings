@@ -235,9 +235,14 @@ export default function ReconciliationPage() {
               <thead>
                 <tr>
                   <Th>Payment</Th>
+                  <Th>Type</Th>
+                  <Th>Bank date</Th>
+                  <Th>Bank account</Th>
                   <Th>Bank entry</Th>
                   <Th align="right">Amount</Th>
                   <Th>Match</Th>
+                  <Th>Score</Th>
+                  <Th>Reasons</Th>
                   <Th>Status</Th>
                   <Th align="right">Actions</Th>
                 </tr>
@@ -245,24 +250,32 @@ export default function ReconciliationPage() {
               <tbody>
                 {data.matches.map((m) => (
                   <tr key={m.id} className="hover:bg-muted/40">
-                    <Td className="text-xs">
+                    <Td className="whitespace-nowrap text-xs">
                       {m.payment ? <span className="font-medium text-foreground">{m.payment.reference}</span> : <Badge tone="amber">No payment</Badge>}
-                      <p className="text-xs text-muted-foreground">{m.matchType}</p>
+                    </Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                      {m.matchType === "AUTO" ? "Automatic" : "Manual"}
+                    </Td>
+                    <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                      {formatDate(m.bankTransaction.transactionDate)}
+                    </Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                      {m.bankTransaction.bankAccount.nickname}
                     </Td>
                     <Td className="text-xs">
-                      <p className="line-clamp-2 max-w-[240px] break-words hyphens-auto text-pretty text-foreground">{m.bankTransaction.description}</p>
-                      <p className="text-xs text-muted-foreground">
-                        <span className="tabular-nums">{formatDate(m.bankTransaction.transactionDate)}</span> · {m.bankTransaction.bankAccount.nickname}
-                      </p>
+                      <span className="line-clamp-2 max-w-[240px] break-words hyphens-auto text-pretty text-foreground">
+                        {m.bankTransaction.description}
+                      </span>
                     </Td>
                     <Td align="right">{formatCents(m.amountCents)}</Td>
                     <Td>
                       <Badge tone={m.confidenceBand === "HIGH" ? "blue" : m.confidenceBand === "MEDIUM" ? "amber" : "neutral"}>
-                        {m.confidenceBand === "HIGH" ? "Strong" : m.confidenceBand === "MEDIUM" ? "Possible" : "Low"} · {m.confidence}%
+                        {m.confidenceBand === "HIGH" ? "Strong" : m.confidenceBand === "MEDIUM" ? "Possible" : "Low"}
                       </Badge>
-                      {m.scoreReasons && m.scoreReasons.length > 0 && (
-                        <p className="mt-1 max-w-[220px] text-xs text-muted-foreground">{m.scoreReasons.slice(0, 2).join(", ")}</p>
-                      )}
+                    </Td>
+                    <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{m.confidence}%</Td>
+                    <Td className="max-w-[220px] text-xs text-muted-foreground">
+                      {m.scoreReasons && m.scoreReasons.length > 0 ? m.scoreReasons.slice(0, 2).join(", ") : "-"}
                     </Td>
                     <Td>
                       <Badge className="small-caps" tone={m.status === "CONFIRMED" ? "blue" : m.status === "SUGGESTED" ? "amber" : m.status === "REVERSED" ? "red" : "neutral"}>
@@ -299,6 +312,7 @@ export default function ReconciliationPage() {
               <thead>
                 <tr>
                   <Th>Date</Th>
+                  <Th>Check #</Th>
                   <Th>Description</Th>
                   <Th>Bank account</Th>
                   <Th align="right">Amount</Th>
@@ -310,9 +324,11 @@ export default function ReconciliationPage() {
                 {data.unmatched.map((t) => (
                   <tr key={t.id} className="hover:bg-muted/40">
                     <Td className="whitespace-nowrap text-xs">{formatDate(t.transactionDate)}</Td>
+                    <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                      {t.checkNumber ? `#${t.checkNumber}` : "-"}
+                    </Td>
                     <Td className="max-w-[300px] text-xs">
-                      <p className="line-clamp-2 break-words hyphens-auto text-pretty text-foreground">{t.description}</p>
-                      {t.checkNumber && <p className="text-xs text-muted-foreground">Check #{t.checkNumber}</p>}
+                      <span className="line-clamp-2 break-words hyphens-auto text-pretty text-foreground">{t.description}</span>
                     </Td>
                     <Td className="text-xs">{t.bankAccount.nickname}</Td>
                     <Td align="right">{formatCents(t.debitCents)}</Td>

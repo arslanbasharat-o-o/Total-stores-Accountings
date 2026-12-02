@@ -426,7 +426,8 @@ export default function RecurringPage() {
             <thead>
               <tr>
                 <Th>Store</Th>
-                <Th>Bill</Th>
+                <Th>Name</Th>
+                <Th>Notes</Th>
                 <Th>Category</Th>
                 <Th>Vendor</Th>
                 <Th>Type</Th>
@@ -441,12 +442,14 @@ export default function RecurringPage() {
               {rows.map((row) => (
                 <tr key={row.id} className="hover:bg-muted/40">
                   <Td>
-                    <span className="text-xs font-medium text-foreground">{row.store.name}</span>
+                    <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.store.name}</span>
                   </Td>
-                  <Td>
-                    <span className="text-foreground">{row.name}</span>
-                    {row.expectedDescription && (
-                      <p className="line-clamp-2 max-w-[220px] break-words hyphens-auto text-pretty text-xs text-muted-foreground">{row.expectedDescription}</p>
+                  <Td className="whitespace-nowrap font-medium text-foreground">{row.name}</Td>
+                  <Td className="max-w-[220px] text-xs text-muted-foreground">
+                    {row.expectedDescription ? (
+                      <span className="line-clamp-2 break-words hyphens-auto text-pretty">{row.expectedDescription}</span>
+                    ) : (
+                      "-"
                     )}
                   </Td>
                   <Td>{row.category.name}</Td>

@@ -169,12 +169,8 @@ export default function ReportsPage() {
     if (!companyId) return;
     setLoading(true);
     setError(null);
-    if (tab === "payables") setPayables(null);
-    if (tab === "aging") setAging(null);
-    if (tab === "matrix") setMatrix(null);
-    if (tab === "comparison") setComparison(null);
-    if (tab === "store") setProfile(null);
     if (tab === "store" && !storeId) {
+      setProfile(null);
       setLoading(false);
       return;
     }
@@ -300,6 +296,7 @@ export default function ReportsPage() {
             from={period.from}
             to={period.to}
             onChange={setPeriod}
+            compact
             size="compact"
           />
         )}
@@ -321,6 +318,7 @@ export default function ReportsPage() {
             month={period.month}
             allowRange={false}
             onChange={setPeriod}
+            compact
             size="compact"
           />
         )}
@@ -384,8 +382,12 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
               <tr>
                 <Th>Store</Th>
                 <Th>Bill</Th>
+                <Th>Category</Th>
+                <Th>Vendor</Th>
+                <Th>Employee</Th>
                 <Th>Period</Th>
                 <Th>Due</Th>
+                <Th align="right">Days late</Th>
                 <Th align="right">Total</Th>
                 <Th align="right">Paid</Th>
                 <Th align="right">Verified</Th>
@@ -397,20 +399,18 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
               {data.rows.map((row) => (
                 <tr key={row.id} className="hover:bg-muted/40">
                   <Td>
-                    <span className="text-xs font-medium text-foreground">{row.storeName}</span>
+                    <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.storeName}</span>
                   </Td>
                   <Td>
-                    <p className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.description}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {row.category}
-                      {row.vendor ? ` · ${row.vendor}` : ""}
-                      {row.employee ? ` · ${row.employee}` : ""}
-                    </p>
+                    <span className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.description}</span>
                   </Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.category}</Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.vendor || "-"}</Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.employee || "-"}</Td>
                   <Td className="whitespace-nowrap text-xs">{row.billingPeriod}</Td>
-                  <Td className="whitespace-nowrap text-xs">
-                    {formatDate(row.dueDate)}
-                    {row.daysOverdue > 0 && <span className="ml-1 text-xs font-medium text-danger">{row.daysOverdue}d</span>}
+                  <Td className="whitespace-nowrap text-xs">{formatDate(row.dueDate)}</Td>
+                  <Td align="right" className={row.daysOverdue > 0 ? "text-xs font-medium text-danger" : "text-xs text-muted-foreground"}>
+                    {row.daysOverdue > 0 ? `${row.daysOverdue}d` : "-"}
                   </Td>
                   <Td align="right">{formatCents(row.totalAmountCents)}</Td>
                   <Td align="right">{formatCents(row.paidCents)}</Td>

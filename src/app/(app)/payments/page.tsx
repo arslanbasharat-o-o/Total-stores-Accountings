@@ -158,18 +158,23 @@ export default function PaymentsPage() {
       accessorKey: "reference",
       header: "Reference",
       cell: ({ row }) => (
-        <div>
-          <button
-            type="button"
-            onClick={() => setAction({ type: "detail", row: row.original })}
-            className="inline-flex min-h-10 items-center text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {row.original.reference}
-          </button>
-          {row.original.checkNumber && (
-            <p className="text-xs text-muted-foreground">Check #{row.original.checkNumber}</p>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={() => setAction({ type: "detail", row: row.original })}
+          className="inline-flex min-h-10 items-center whitespace-nowrap text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {row.original.reference}
+        </button>
+      ),
+    },
+    {
+      id: "checkNumber",
+      accessorFn: (r) => r.checkNumber ?? "",
+      header: "Check #",
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+          {row.original.checkNumber || "-"}
+        </span>
       ),
     },
     {
@@ -183,28 +188,55 @@ export default function PaymentsPage() {
     },
     {
       id: "payee",
-      accessorFn: (r) => r.vendor ?? r.employee ?? r.allocations[0]?.description ?? "",
-      header: "Payee / bill",
+      accessorFn: (r) => r.vendor ?? r.employee ?? "",
+      header: "Payee",
       cell: ({ row }) => (
-        <div>
-          <p className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">
-            {row.original.vendor ?? row.original.employee ?? row.original.allocations[0]?.description ?? "-"}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {row.original.allocations.map((a) => a.storeName).join(", ")}
-            {row.original.allocations.length > 1 ? ` · ${row.original.allocations.length} bills` : ""}
-          </p>
-        </div>
+        <span className="whitespace-nowrap text-foreground">
+          {row.original.vendor ?? row.original.employee ?? "-"}
+        </span>
+      ),
+    },
+    {
+      id: "store",
+      accessorFn: (r) => [...new Set(r.allocations.map((a) => a.storeName))].join(", "),
+      header: "Store",
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap text-xs text-muted-foreground">
+          {[...new Set(row.original.allocations.map((a) => a.storeName))].join(", ") || "-"}
+        </span>
+      ),
+    },
+    {
+      id: "bill",
+      accessorFn: (r) => r.allocations.map((a) => a.description).join(", "),
+      header: "Bill",
+      cell: ({ row }) => (
+        <span className="line-clamp-2 max-w-[240px] break-words hyphens-auto text-pretty text-xs text-muted-foreground">
+          {row.original.allocations.length === 0
+            ? "-"
+            : row.original.allocations.length === 1
+              ? row.original.allocations[0].description
+              : `${row.original.allocations.length} bills`}
+        </span>
       ),
     },
     {
       accessorKey: "method",
       header: "Method",
       cell: ({ row }) => (
-        <div className="text-xs">
-          <span>{PAYMENT_METHOD_LABELS[row.original.method] ?? row.original.method}</span>
-          {row.original.bankAccount && <p className="text-xs text-muted-foreground">{row.original.bankAccount}</p>}
-        </div>
+        <span className="whitespace-nowrap text-xs">
+          {PAYMENT_METHOD_LABELS[row.original.method] ?? row.original.method}
+        </span>
+      ),
+    },
+    {
+      id: "bankAccount",
+      accessorFn: (r) => r.bankAccount ?? "",
+      header: "Bank account",
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap text-xs text-muted-foreground">
+          {row.original.bankAccount ?? "-"}
+        </span>
       ),
     },
     {
@@ -218,16 +250,20 @@ export default function PaymentsPage() {
       accessorFn: (r) => (r.method === "CASH" ? r.cashVerifiedCents : r.verifiedCents),
       header: "Confirmed",
       meta: { align: "right" },
-      cell: ({ row }) => (
-        <div>
-          {formatCents(row.original.method === "CASH" ? row.original.cashVerifiedCents : row.original.verifiedCents)}
-          {row.original.method !== "CASH" && row.original.unverifiedCents > 0 && (
-            <p className="text-xs text-warning">
-              {formatCents(row.original.unverifiedCents)} unmatched
-            </p>
-          )}
-        </div>
-      ),
+      cell: ({ row }) =>
+        formatCents(row.original.method === "CASH" ? row.original.cashVerifiedCents : row.original.verifiedCents),
+    },
+    {
+      id: "unmatched",
+      accessorFn: (r) => (r.method === "CASH" ? 0 : r.unverifiedCents),
+      header: "Unmatched",
+      meta: { align: "right" },
+      cell: ({ row }) =>
+        row.original.method !== "CASH" && row.original.unverifiedCents > 0 ? (
+          <span className="text-warning">{formatCents(row.original.unverifiedCents)}</span>
+        ) : (
+          <span className="text-muted-foreground">-</span>
+        ),
     },
     {
       accessorKey: "state",
@@ -490,6 +526,7 @@ function PaymentActionModal({
                   <tr>
                     <Th>Store</Th>
                     <Th>Bill</Th>
+                    <Th>Category</Th>
                     <Th align="right">Amount</Th>
                   </tr>
                 </thead>
@@ -499,8 +536,8 @@ function PaymentActionModal({
                       <Td className="text-xs">{a.storeName}</Td>
                       <Td className="text-xs">
                         <Link href="/payables" className="text-primary hover:underline">{a.description}</Link>
-                        <span className="text-muted-foreground"> · {a.category}</span>
                       </Td>
+                      <Td className="text-xs text-muted-foreground">{a.category}</Td>
                       <Td align="right">{formatCents(a.amountCents)}</Td>
                     </tr>
                   ))}
