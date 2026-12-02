@@ -1,11 +1,12 @@
 import { cache } from "react";
 import { prisma } from "@/lib/db";
 import { SETTING_DEFAULTS, type SettingKey } from "@/lib/constants";
+import { OPENAI_API_KEY_SETTING } from "@/server/ai/openai-config";
 
 type SettingsMap = Record<string, unknown>;
 
 const getSettings = cache(async (): Promise<SettingsMap> => {
-  const rows = await prisma.systemSetting.findMany();
+  const rows = await prisma.systemSetting.findMany({ where: { key: { not: OPENAI_API_KEY_SETTING } } });
   const map: SettingsMap = { ...SETTING_DEFAULTS };
   for (const row of rows) map[row.key] = row.value;
   return map;

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { extractStatementWithOpenAI } from "@/server/ai/statement-extraction";
 import { reviewAmbiguousReconciliationCandidates } from "@/server/ai/reconciliation-review";
 import { signStatementPreview, uploadSha256, verifyStatementPreview } from "@/server/ai/statement-preview-token";
+import { decryptOpenAIApiKey, encryptOpenAIApiKey } from "@/server/ai/openai-config";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -80,5 +81,17 @@ describe("OpenAI review and statement preview tokens", () => {
     expect(verifyStatementPreview({ token, userId: "user-1", bankAccountId: "account-1", fileHash })).toEqual(table);
     expect(() => verifyStatementPreview({ token, userId: "user-2", bankAccountId: "account-1", fileHash })).toThrow(/expired|invalid/i);
     expect(() => verifyStatementPreview({ token, userId: "user-1", bankAccountId: "account-1", fileHash: "changed" })).toThrow(/expired|invalid/i);
+  });
+});
+
+describe("OpenAI key encryption", () => {
+  it("stores keys as authenticated ciphertext and rejects tampering", () => {
+    const key = "sk-proj-private-test-key-value";
+    const encryptionSecret = "a4".repeat(32);
+    const encrypted = encryptOpenAIApiKey(key, encryptionSecret);
+
+    expect(JSON.stringify(encrypted)).not.toContain(key);
+    expect(decryptOpenAIApiKey(encrypted, encryptionSecret)).toBe(key);
+    expect(() => decryptOpenAIApiKey({ ...encrypted, ciphertext: "00".repeat(20) }, encryptionSecret)).toThrow(/cannot be read/i);
   });
 });

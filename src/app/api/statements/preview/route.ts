@@ -67,7 +67,7 @@ export const POST = withApi(async (req) => {
     const canTryAi = extension === "pdf" ||
       (!parseError && (extension === "csv" || extension === "xlsx") && rows.length <= OPENAI_SPREADSHEET_ROW_LIMIT);
     if (shouldTryAi && canTryAi) {
-      if (openAIIsConfigured()) {
+      if (await openAIIsConfigured()) {
         try {
           const extracted = await extractStatementWithOpenAI(buffer, fileName);
           headers = extracted.headers;

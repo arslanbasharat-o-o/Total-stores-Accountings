@@ -28,8 +28,9 @@ gate; this avoids giving GitHub SSH access to the production server.
    cp .env.example .env
    ```
 
-   Set the production database, `SESSION_SECRET`, `APP_URL`, bootstrap
-   credentials, and `OPENAI_API_KEY` if AI features should be enabled.
+   Set the production database, `SESSION_SECRET`, `SETTINGS_ENCRYPTION_KEY`,
+   `APP_URL`, and bootstrap credentials. OpenAI can be configured in Settings;
+   `OPENAI_API_KEY` remains available as a server-managed override.
 2. Start the database and initialize an empty database as described in the
    Docker Compose section below. Keep the `.env`, database volume, and upload
    volume outside Git.
@@ -147,6 +148,7 @@ The repo provides `Dockerfile` (multi-stage) and `docker-compose.yml`
 ```bash
 # 1. Set a real session secret
 export SESSION_SECRET="$(openssl rand -base64 48)"
+export SETTINGS_ENCRYPTION_KEY="$(openssl rand -hex 32)"
 export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
 # set BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD in .env
 export APP_URL="https://finance.example.com"
@@ -200,14 +202,14 @@ docker compose down -v           # stop and DELETE the database volume
 
 ## 3. Production hardening
 
-1. **Secrets.** Generate a strong `SESSION_SECRET`; never reuse the Compose
-   default. Store secrets in your orchestrator's secret manager, not in the
-   image or in git.
-   If using AI-assisted statement reading and match review, also set
-   `OPENAI_API_KEY` as a server-side secret. The model can be selected with
-   `OPENAI_STATEMENT_MODEL` and `OPENAI_MATCH_MODEL`; both default to
-   `gpt-6.2-sol`. Leave the key unset to use local parsing and deterministic
-   matching only.
+1. **Secrets.** Generate a strong `SESSION_SECRET` and `SETTINGS_ENCRYPTION_KEY`;
+   never reuse the Compose defaults. Store both outside the image and git.
+   Keep `SETTINGS_ENCRYPTION_KEY` backed up separately from the database because
+   it encrypts API keys saved in Settings. OpenAI can be configured by an admin
+   in Settings or through the server-only `OPENAI_API_KEY` override. The models
+   can be selected with `OPENAI_STATEMENT_MODEL` and `OPENAI_MATCH_MODEL`; both
+   default to `gpt-6.2-sol`. Without a key, local parsing and deterministic
+   matching continue to work.
 2. **Database.** Use a managed PostgreSQL instance (or a dedicated host) with
    backups, TLS, a non-superuser application role and network restrictions.
 3. **Initial setup.** Provide the administrator email and password in a secret
@@ -408,6 +410,7 @@ A typical release order is:
 | `NODE_ENV` | `production` |
 | `DATABASE_URL` | Managed Postgres with TLS; least-privilege role |
 | `SESSION_SECRET` | 48+ random bytes from a secret manager |
+| `SETTINGS_ENCRYPTION_KEY` | 32 random bytes in hex; back up separately |
 | `APP_URL` | Your HTTPS origin (used for reset links) |
 | `SESSION_TTL_HOURS` | e.g. `12` |
 | `STORAGE_DIR` | Path on a durable, backed-up volume |

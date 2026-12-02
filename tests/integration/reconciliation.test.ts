@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db";
 import { createPayable } from "@/server/services/payables";
 import { recordPayment } from "@/server/services/payments";
@@ -18,8 +18,14 @@ const future = () => new Date(Date.now() + 30 * DAY);
 let fixture: BaseFixture;
 
 beforeEach(async () => {
+  // Keep reconciliation tests deterministic even when local .env has a real key.
+  vi.stubEnv("OPENAI_API_KEY", "");
   await resetDb();
   fixture = await seedBase();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("AI statement extraction safety", () => {
