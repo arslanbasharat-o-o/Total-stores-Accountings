@@ -1,4 +1,5 @@
 import { ApiError } from "@/lib/errors";
+import { getConfiguredOpenAIApiKey } from "@/server/ai/openai-config";
 
 const RESPONSES_URL = "https://api.openai.com/v1/responses";
 const REQUEST_TIMEOUT_MS = 45_000;
@@ -24,12 +25,16 @@ interface ResponsesApiResult {
   }[];
 }
 
-export function openAIIsConfigured(): boolean {
-  return process.env.NODE_ENV !== "test" && Boolean(process.env.OPENAI_API_KEY?.trim());
+export async function openAIIsConfigured(): Promise<boolean> {
+  try {
+    return Boolean(await getConfiguredOpenAIApiKey());
+  } catch {
+    return false;
+  }
 }
 
 export async function requestOpenAIStructured<T>(request: StructuredRequest): Promise<T> {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  const apiKey = await getConfiguredOpenAIApiKey();
   if (!apiKey) throw new ApiError(503, "OpenAI is not configured on this server", "ai_not_configured");
 
   let response: Response;

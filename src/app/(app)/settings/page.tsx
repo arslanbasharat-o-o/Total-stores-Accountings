@@ -4,6 +4,7 @@ import * as React from "react";
 import { AlertTriangle, Save, Trash2 } from "lucide-react";
 import { useApp } from "@/components/providers";
 import { UserAccessPanel } from "@/components/settings/user-access";
+import { OpenAISettingsPanel } from "@/components/settings/openai-settings";
 import { Alert, Button, Card, CardHeader, Field, Input, LoadingBlock, Modal, PageHeader, TabNav, toast } from "@/components/ui";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { hasPermission } from "@/lib/auth/access";
@@ -11,7 +12,7 @@ import { PERMISSIONS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 type SettingValue = string | number | boolean | number[];
-type SettingsArea = "general" | "security" | "users" | "data";
+type SettingsArea = "general" | "security" | "integrations" | "users" | "data";
 
 interface CleanupSummary {
   counts: Record<string, number>;
@@ -106,7 +107,7 @@ export default function SettingsPage() {
   React.useEffect(() => { void load(); }, [load]);
   React.useEffect(() => {
     if (activeArea === "users" && !canViewUsers) setActiveArea("general");
-    if ((activeArea === "security" || activeArea === "data") && !canManage) setActiveArea("general");
+    if ((activeArea === "security" || activeArea === "integrations" || activeArea === "data") && !canManage) setActiveArea("general");
   }, [activeArea, canManage, canViewUsers]);
 
   const setValue = (key: string, value: SettingValue) => {
@@ -167,6 +168,7 @@ export default function SettingsPage() {
   const tabs: { key: SettingsArea; label: string }[] = [
     { key: "general", label: "General" },
     ...(canManage ? [{ key: "security" as const, label: "Security" }] : []),
+    ...(canManage ? [{ key: "integrations" as const, label: "Integrations" }] : []),
     ...(canViewUsers ? [{ key: "users" as const, label: "Users & access" }] : []),
     ...(canManage ? [{ key: "data" as const, label: "Data" }] : []),
   ];
@@ -250,6 +252,8 @@ export default function SettingsPage() {
           </Card>
         </div>
       )}
+
+      {activeArea === "integrations" && canManage && <OpenAISettingsPanel />}
 
       {activeArea === "users" && canViewUsers && <UserAccessPanel canManage={canManageUsers} />}
 

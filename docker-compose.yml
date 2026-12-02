@@ -3,6 +3,7 @@
 #
 # Quick start:
 #   export SESSION_SECRET="$(openssl rand -base64 48)"
+#   export SETTINGS_ENCRYPTION_KEY="$(openssl rand -hex 32)"
 #   export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
 #   docker compose up -d --build
 #   docker compose logs -f app
@@ -46,6 +47,7 @@ services:
       TZ: America/Chicago
       DATABASE_URL: postgresql://totalstores:${POSTGRES_PASSWORD}@db:5432/total_stores?schema=public
       SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET before starting the app}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?Set SETTINGS_ENCRYPTION_KEY before starting the app}
       APP_URL: ${APP_URL:-http://localhost:3000}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
       STORAGE_DIR: /app/storage/uploads

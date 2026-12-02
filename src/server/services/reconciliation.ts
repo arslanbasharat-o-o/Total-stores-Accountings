@@ -1171,9 +1171,10 @@ export async function runReconciliation(
     if (reviewGroups.length >= 30) break;
   }
 
-  let aiReviewStatus: ReconciliationRunResult["aiReviewStatus"] = openAIIsConfigured() ? "not_needed" : "not_configured";
+  const openAIConfigured = await openAIIsConfigured();
+  let aiReviewStatus: ReconciliationRunResult["aiReviewStatus"] = openAIConfigured ? "not_needed" : "not_configured";
   let aiReviews: Awaited<ReturnType<typeof reviewAmbiguousReconciliationCandidates>> = new Map();
-  if (openAIIsConfigured() && reviewGroups.length) {
+  if (openAIConfigured && reviewGroups.length) {
     try {
       aiReviews = await reviewAmbiguousReconciliationCandidates(reviewGroups);
       aiReviewStatus = aiReviews.size ? "reviewed" : "no_recommendation";

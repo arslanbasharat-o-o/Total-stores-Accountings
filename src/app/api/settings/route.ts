@@ -4,6 +4,7 @@ import { PERMISSIONS, SETTING_DEFAULTS, type SettingKey } from "@/lib/constants"
 import { prisma } from "@/lib/db";
 import { writeAudit } from "@/lib/audit";
 import { getCleanupSummary } from "@/server/services/admin";
+import { OPENAI_API_KEY_SETTING } from "@/server/ai/openai-config";
 
 const EDITABLE_KEYS: SettingKey[] = [
   "payable.defaultDueDays",
@@ -64,7 +65,10 @@ export const GET = withApi(async (req: NextRequest) => {
   if (!params.companyId) throw new ApiError(400, "companyId is required", "invalid");
   assertCompanyAccess(user, params.companyId);
   const [rows, summary, company] = await Promise.all([
-    prisma.systemSetting.findMany({ select: { key: true, value: true } }),
+    prisma.systemSetting.findMany({
+      where: { key: { not: OPENAI_API_KEY_SETTING } },
+      select: { key: true, value: true },
+    }),
     getCleanupSummary(params.companyId),
     prisma.company.findUnique({
       where: { id: params.companyId },
