@@ -75,21 +75,17 @@ if (eventName === "pull_request") {
   checkSubject(event.pull_request.title, "Pull request title");
 
   const baseSha = event.pull_request.base.sha;
-  const mergeSha =
-    event.pull_request.merge_commit_sha ||
-    execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const headSha = event.pull_request.head.sha;
   const commits = execFileSync(
     "git",
-    ["log", "--format=%H%x09%s", `${baseSha}..HEAD`],
+    ["log", "--format=%H%x09%s", `${baseSha}..${headSha}`],
     { encoding: "utf8" },
   )
     .trim()
     .split("\n")
     .filter(Boolean);
 
-  const pullRequestCommits = commits
-    .filter((commit) => !commit.startsWith(`${mergeSha}\t`))
-    .map((commit) => commit.slice(commit.indexOf("\t") + 1));
+  const pullRequestCommits = commits.map((commit) => commit.slice(commit.indexOf("\t") + 1));
 
   if (pullRequestCommits.length === 0) {
     failures.push("No pull request commits were found to check.");
