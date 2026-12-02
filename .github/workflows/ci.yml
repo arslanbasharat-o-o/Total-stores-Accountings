@@ -48,6 +48,9 @@ jobs:
       - name: Check commit subjects
         run: node .github/scripts/check-commit-subject.mjs
 
+      - name: Check package version
+        run: node scripts/check-version.mjs
+
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:

@@ -59,3 +59,4 @@ The script only updates a clean checkout on `main`. It fast-forwards from GitHub
 - [Security guide](docs/security.md) — sessions, roles, data handling, and security limits.
 - [Deployment guide](docs/deployment.md) — local setup, Docker, production configuration, and releases.
 - [Backup and restore](docs/backup-restore.md) — back up and restore the database and uploaded files together.
+- [Changelog](CHANGELOG.md) — upcoming changes and released versions.

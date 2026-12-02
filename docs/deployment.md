@@ -72,6 +72,26 @@ instructions and examples, see [AGENTS.md](../AGENTS.md).
 Open a pull request to `main`, wait for `CI / checks`, then merge it. GitHub
 branch protection requires this check before changes can enter `main`.
 
+### Versioning and releases
+
+The application version lives in `package.json` and `package-lock.json`; CI
+checks that both stay in sync. Use Semantic Versioning and record user-facing
+changes under **Unreleased** in [CHANGELOG.md](../CHANGELOG.md). For a release:
+
+1. Bump the version in both package files.
+2. Move the release notes into `## [X.Y.Z] - YYYY-MM-DD` in the changelog.
+3. Merge the release changes to `main` after CI passes.
+4. Tag that commit with `vX.Y.Z` and push the tag:
+
+   ```bash
+   git tag -a vX.Y.Z -m "Release vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+The release workflow checks the tag, package versions, changelog entry, and
+that the tagged commit is on `main`, then creates the GitHub Release with
+generated notes. No release tag is created until a release is prepared.
+
 > GitHub Actions builds the production Docker image and checks its health against
 > the CI database for each pull request and after changes reach `main`. The
 > deployment server still needs its own startup and health check after release.
