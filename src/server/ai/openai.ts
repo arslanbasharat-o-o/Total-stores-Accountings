@@ -1,5 +1,5 @@
 import { ApiError } from "@/lib/errors";
-import { getConfiguredOpenAIApiKey } from "@/server/ai/openai-config";
+import { getConfiguredOpenAIApiKey, getConfiguredOpenAIModel } from "@/server/ai/openai-config";
 
 const RESPONSES_URL = "https://api.openai.com/v1/responses";
 const REQUEST_TIMEOUT_MS = 45_000;
@@ -36,6 +36,7 @@ export async function openAIIsConfigured(): Promise<boolean> {
 export async function requestOpenAIStructured<T>(request: StructuredRequest): Promise<T> {
   const apiKey = await getConfiguredOpenAIApiKey();
   if (!apiKey) throw new ApiError(503, "OpenAI is not configured on this server", "ai_not_configured");
+  const configuredModel = await getConfiguredOpenAIModel();
 
   let response: Response;
   try {
@@ -47,7 +48,7 @@ export async function requestOpenAIStructured<T>(request: StructuredRequest): Pr
       },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       body: JSON.stringify({
-        model: request.model ?? process.env.OPENAI_MODEL?.trim() ?? "gpt-6.2-sol",
+        model: request.model?.trim() || configuredModel,
         store: false,
         max_output_tokens: request.maxOutputTokens,
         instructions: request.instructions,

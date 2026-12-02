@@ -10,6 +10,7 @@ import { PERMISSIONS } from "@/lib/constants";
 import { EMAIL_ERROR, OPTIONAL_EMAIL_HINT, isValidEmail } from "@/lib/validation";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
+import { normalizeUSState, US_STATES } from "@/lib/us-states";
 import {
   Alert,
   Button,
@@ -89,7 +90,7 @@ function formFromRow(row: StoreRow): StoreFormState {
     storeNumber: row.storeNumber ?? "",
     addressLine1: row.addressLine1 ?? "",
     city: row.city ?? "",
-    state: row.state ?? "",
+    state: normalizeUSState(row.state ?? ""),
     postalCode: row.postalCode ?? "",
     country: row.country ?? "",
     phone: row.phone ?? "",
@@ -171,6 +172,10 @@ export default function StoresPage() {
     if (form.email.trim() && !isValidEmail(form.email)) {
       setEmailError(EMAIL_ERROR);
       emailRef.current?.focus();
+      return;
+    }
+    if (!form.state.trim()) {
+      setFormError("State is required.");
       return;
     }
     setEmailError(null);
@@ -385,8 +390,11 @@ export default function StoresPage() {
             <Field label="City">
               <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} />
             </Field>
-            <Field label="State">
-              <Input value={form.state} onChange={(event) => setForm({ ...form, state: event.target.value })} />
+            <Field label="State" hint="Choose the state where this store is located.">
+              <Select required value={form.state} onChange={(event) => setForm({ ...form, state: event.target.value })}>
+                <option value="">Select a state</option>
+                {US_STATES.map(([code, name]) => <option key={code} value={code}>{code} · {name}</option>)}
+              </Select>
             </Field>
             <Field label="Postal code">
               <Input value={form.postalCode} onChange={(event) => setForm({ ...form, postalCode: event.target.value })} />

@@ -4,6 +4,8 @@ import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 
 export const OPENAI_API_KEY_SETTING = "integration.openai.apiKey";
+export const OPENAI_MODEL_SETTING = "integration.openai.model";
+export const DEFAULT_OPENAI_MODEL = "gpt-6.2-sol";
 
 const ALGORITHM = "aes-256-gcm";
 const ASSOCIATED_DATA = Buffer.from("total-stores-management:openai-api-key:v1");
@@ -90,6 +92,31 @@ export async function getConfiguredOpenAIApiKey(db: SettingsStore = prisma): Pro
     select: { value: true },
   });
   return row ? decryptOpenAIApiKey(row.value) : null;
+}
+
+export async function getConfiguredOpenAIModel(db: SettingsStore = prisma): Promise<string> {
+  const row = await db.systemSetting.findUnique({
+    where: { key: OPENAI_MODEL_SETTING },
+    select: { value: true },
+  });
+  if (typeof row?.value === "string" && row.value.trim()) return row.value.trim();
+  return process.env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL;
+}
+
+export async function saveOpenAIModel(
+  model: string,
+  updatedById: string,
+  db: SettingsStore = prisma,
+): Promise<void> {
+  await db.systemSetting.upsert({
+    where: { key: OPENAI_MODEL_SETTING },
+    create: { key: OPENAI_MODEL_SETTING, value: model, updatedById },
+    update: { value: model, updatedById },
+  });
+}
+
+export async function removeOpenAIModel(db: SettingsStore = prisma): Promise<void> {
+  await db.systemSetting.deleteMany({ where: { key: OPENAI_MODEL_SETTING } });
 }
 
 export async function getOpenAIConfigStatus(db: SettingsStore = prisma): Promise<OpenAIConfigStatus> {

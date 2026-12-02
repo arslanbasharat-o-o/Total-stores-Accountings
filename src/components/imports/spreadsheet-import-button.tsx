@@ -2,8 +2,8 @@
 
 import * as React from "react";
 import { Download, FileSpreadsheet, Upload } from "lucide-react";
-import { Alert, Button, Field, Input, Modal, Select, Table, Td, Th, toast } from "@/components/ui";
-import { api, formatApiError } from "@/lib/client";
+import { Alert, Button, Field, Modal, Select, Table, Td, Th, toast } from "@/components/ui";
+import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
 import { IMPORT_FIELDS, type ImportEntity } from "@/lib/imports";
 
 interface PreviewData {
@@ -65,6 +65,7 @@ export function SpreadsheetImportButton({
   const [mapping, setMapping] = React.useState<Record<string, number>>({});
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const reset = () => {
     setOpen(false);
@@ -119,13 +120,7 @@ export function SpreadsheetImportButton({
   };
 
   const downloadTemplate = () => {
-    const header = fields.map((field) => `"${field.label.replaceAll('"', '""')}"`).join(",");
-    const url = URL.createObjectURL(new Blob([`${header}\r\n`], { type: "text/csv;charset=utf-8" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${entity}-template.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    downloadFile(`/api/imports/template${queryString({ entity })}`);
   };
 
   const requiredMissing = fields.filter((field) => field.required && mapping[field.key] === undefined);
@@ -218,8 +213,39 @@ export function SpreadsheetImportButton({
           </div>
         ) : (
           <div className="space-y-4">
-            <Field label="Spreadsheet" hint="CSV, TXT, or XLSX · max 1,000 rows">
-              <Input type="file" accept=".csv,.txt,.xlsx" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setError(null); }} />
+            <Field label="Spreadsheet" hint="CSV, TXT, or XLSX · up to 25 MB and 1,000 rows.">
+              <div className="flex min-h-14 items-center gap-3 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-2">
+                <Button type="button" variant="secondary" size="sm" onClick={() => fileInputRef.current?.click()}>
+                  <Upload className="size-4" strokeWidth={1.75} /> Choose file
+                </Button>
+                <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground" aria-live="polite">
+                  {file?.name ?? "No file chosen"}
+                </span>
+                {file && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => { setFile(null); setError(null); }} aria-label="Remove selected file">
+                    Remove
+                  </Button>
+                )}
+                <input
+                  ref={fileInputRef}
+                  className="sr-only"
+                  type="file"
+                  accept=".csv,.txt,.xlsx"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  onChange={(event) => {
+                    const selected = event.target.files?.[0] ?? null;
+                    if (selected && selected.size > 25 * 1024 * 1024) {
+                      setFile(null);
+                      setError("Choose a file smaller than 25 MB.");
+                    } else {
+                      setFile(selected);
+                      setError(null);
+                    }
+                    event.target.value = "";
+                  }}
+                />
+              </div>
             </Field>
           </div>
         )}

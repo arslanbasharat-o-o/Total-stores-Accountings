@@ -16,6 +16,7 @@ export const GET = withApi(async (req: NextRequest) => {
   return NextResponse.json({
     data: await getExpenseMatrix(user, {
       companyId: params.companyId,
+      state: params.state,
       storeId: params.storeId,
       year: params.year ? intParam(params.year, now.year) : anchor ? anchor.getFullYear() : now.year,
       month: params.month ? intParam(params.month, now.month) : anchor ? anchor.getMonth() + 1 : now.month,

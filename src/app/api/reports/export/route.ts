@@ -28,6 +28,7 @@ export const GET = withApi(async (req: NextRequest) => {
   const period = from && to ? formatDateRangeLabel(from, to) : periodLabel(year, month);
   const filters = {
     companyId: params.companyId,
+    state: params.state,
     storeId: params.storeId,
     categoryId: params.categoryId,
     year,
@@ -73,7 +74,10 @@ export const GET = withApi(async (req: NextRequest) => {
     }
     fileName = exportFileName("expense-matrix", period, asPdf ? "pdf" : "xlsx");
   } else if (params.type === "comparison") {
-    const data = await getMonthlyExpenseComparison(user, params.companyId, year, month);
+    const data = await getMonthlyExpenseComparison(user, params.companyId, year, month, {
+      state: params.state,
+      storeId: params.storeId,
+    });
     const headers = ["Period", "Total", "Paid", "Verified", "Outstanding"];
     const rows = data.rows.map((row) => [row.label, formatCents(row.total), formatCents(row.paid), formatCents(row.verified), formatCents(row.outstanding)]);
     if (asPdf) {

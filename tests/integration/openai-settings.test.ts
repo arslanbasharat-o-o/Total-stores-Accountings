@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db";
 import {
   getConfiguredOpenAIApiKey,
+  getConfiguredOpenAIModel,
   getOpenAIConfigStatus,
   removeOpenAIApiKey,
+  removeOpenAIModel,
   saveOpenAIApiKey,
+  saveOpenAIModel,
 } from "@/server/ai/openai-config";
 import { openAIIsConfigured } from "@/server/ai/openai";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
@@ -18,6 +21,7 @@ beforeEach(async () => {
   fixture = await seedBase();
   vi.stubEnv("SETTINGS_ENCRYPTION_KEY", encryptionSecret);
   vi.stubEnv("OPENAI_API_KEY", "");
+  vi.stubEnv("OPENAI_MODEL", "");
 });
 
 afterEach(() => {
@@ -65,5 +69,16 @@ describe("OpenAI settings", () => {
     });
     expect(await openAIIsConfigured()).toBe(false);
     await expect(getConfiguredOpenAIApiKey()).rejects.toThrow(/cannot be read/i);
+  });
+
+  it("persists and removes the chosen statement model", async () => {
+    await saveOpenAIModel("gpt-6.2-astra", fixture.users.admin.id);
+    expect(await getConfiguredOpenAIModel()).toBe("gpt-6.2-astra");
+
+    const row = await prisma.systemSetting.findUnique({ where: { key: "integration.openai.model" } });
+    expect(row?.value).toBe("gpt-6.2-astra");
+
+    await removeOpenAIModel();
+    expect(await getConfiguredOpenAIModel()).toBe("gpt-6.2-sol");
   });
 });

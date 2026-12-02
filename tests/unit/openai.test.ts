@@ -3,6 +3,7 @@ import { extractStatementWithOpenAI } from "@/server/ai/statement-extraction";
 import { reviewAmbiguousReconciliationCandidates } from "@/server/ai/reconciliation-review";
 import { signStatementPreview, uploadSha256, verifyStatementPreview } from "@/server/ai/statement-preview-token";
 import { decryptOpenAIApiKey, encryptOpenAIApiKey } from "@/server/ai/openai-config";
+import { listOpenAIStatementModels, testOpenAIStatementModel } from "@/server/ai/openai-models";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -93,5 +94,42 @@ describe("OpenAI key encryption", () => {
     expect(JSON.stringify(encrypted)).not.toContain(key);
     expect(decryptOpenAIApiKey(encrypted, encryptionSecret)).toBe(key);
     expect(() => decryptOpenAIApiKey({ ...encrypted, ciphertext: "00".repeat(20) }, encryptionSecret)).toThrow(/cannot be read/i);
+  });
+});
+
+describe("OpenAI model setup", () => {
+  it("lists statement-capable models without exposing provider errors", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
+      data: [
+        { id: "gpt-6.2-sol" },
+        { id: "gpt-4.1-mini" },
+        { id: "text-embedding-3-small" },
+        { id: "gpt-audio-preview" },
+      ],
+      has_more: false,
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(listOpenAIStatementModels("secret-test-key")).resolves.toEqual(["gpt-4.1-mini", "gpt-6.2-sol"]);
+    expect(fetchMock.mock.calls[0][1]?.headers).toEqual({ Authorization: "Bearer secret-test-key" });
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("sensitive provider body", { status: 401 })));
+    await expect(listOpenAIStatementModels("bad-test-key")).rejects.toThrow("OpenAI rejected this API key");
+    await expect(listOpenAIStatementModels("bad-test-key")).rejects.not.toThrow("sensitive provider body");
+  });
+
+  it("tests the chosen model with a generated PDF and non-stored request", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
+      status: "completed",
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ readable: true }) }] }],
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(testOpenAIStatementModel("secret-test-key", "gpt-6.2-sol")).resolves.toBeUndefined();
+
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(request).toMatchObject({ model: "gpt-6.2-sol", store: false, text: { format: { type: "json_schema" } } });
+    const file = request.input[0].content.find((part: { type: string }) => part.type === "input_file");
+    expect(file.file_data).toMatch(/^data:application\/pdf;base64,/);
   });
 });

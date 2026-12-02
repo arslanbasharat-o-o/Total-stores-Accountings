@@ -7,6 +7,7 @@ import { PERMISSIONS } from "@/lib/constants";
 import { parseDateOnly } from "@/lib/dates";
 import { assertBankAccountAccess, assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
+import { isUSState, normalizeUSState } from "@/lib/us-states";
 
 function actor(auth: AuthUser, permission: string) {
   if (!hasPermission(auth, permission)) {
@@ -83,6 +84,8 @@ export async function createStore(auth: AuthUser, input: Record<string, unknown>
   if (!company) throw new ApiError(404, "Company not found", "not_found");
   const code = (optionalText(input.code) ?? internalCode("ST")).toUpperCase();
   const openingDate = input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
+  const state = normalizeUSState(requireText(input.state, "State"));
+  if (!isUSState(state)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
   const store = await prisma.$transaction(async (tx) => {
     const created = await tx.store.create({
       data: {
@@ -93,7 +96,7 @@ export async function createStore(auth: AuthUser, input: Record<string, unknown>
       addressLine1: optionalText(input.addressLine1),
       addressLine2: optionalText(input.addressLine2),
       city: optionalText(input.city),
-      state: optionalText(input.state),
+      state,
       postalCode: optionalText(input.postalCode),
       country: optionalText(input.country),
       phone: optionalText(input.phone),
@@ -125,6 +128,8 @@ export async function updateStore(auth: AuthUser, storeId: string, input: Record
   if (!before) throw new ApiError(404, "Store not found", "not_found");
   assertCompanyAccess(auth, before.companyId);
   assertStoreAccess(auth, storeId);
+  const state = input.state === undefined ? before.state : normalizeUSState(requireText(input.state, "State"));
+  if (state && !isUSState(state)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
   const openingDate = input.openingDate === undefined ? before.openingDate : input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
   const closingDate = input.closingDate === undefined ? before.closingDate : input.closingDate ? parseDateOnly(String(input.closingDate)) : null;
   if (openingDate && closingDate && closingDate < openingDate) throw new ApiError(400, "Closing date cannot be before opening date", "invalid_date");
@@ -137,7 +142,7 @@ export async function updateStore(auth: AuthUser, storeId: string, input: Record
       addressLine1: input.addressLine1 === undefined ? before.addressLine1 : optionalText(input.addressLine1),
       addressLine2: input.addressLine2 === undefined ? before.addressLine2 : optionalText(input.addressLine2),
       city: input.city === undefined ? before.city : optionalText(input.city),
-      state: input.state === undefined ? before.state : optionalText(input.state),
+      state,
       postalCode: input.postalCode === undefined ? before.postalCode : optionalText(input.postalCode),
       country: input.country === undefined ? before.country : optionalText(input.country),
       phone: input.phone === undefined ? before.phone : optionalText(input.phone),

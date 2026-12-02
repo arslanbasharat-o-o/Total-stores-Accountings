@@ -289,13 +289,13 @@ function Shell({ children }: { children: React.ReactNode }) {
                   <button
                     type="button"
                     onClick={toggleTheme}
-                    className="inline-flex size-11 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex size-11 items-center justify-center rounded-lg border border-primary/50 bg-primary/10 text-primary shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
                   >
                     {theme === "dark" ? (
-                      <Sun className="h-4 w-4" strokeWidth={1.5} />
+                      <Sun className="h-5 w-5" strokeWidth={1.8} />
                     ) : (
-                      <Moon className="h-4 w-4" strokeWidth={1.5} />
+                      <Moon className="h-5 w-5" strokeWidth={1.8} />
                     )}
                   </button>
                 </TooltipTrigger>

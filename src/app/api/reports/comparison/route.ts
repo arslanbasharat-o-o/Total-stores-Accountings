@@ -17,6 +17,7 @@ export const GET = withApi(async (req: NextRequest) => {
       params.companyId,
       params.year ? intParam(params.year, now.year) : now.year,
       params.month ? intParam(params.month, now.month) : now.month,
+      { state: params.state, storeId: params.storeId },
     ),
   });
 });

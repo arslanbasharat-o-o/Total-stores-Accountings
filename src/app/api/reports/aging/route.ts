@@ -12,6 +12,7 @@ export const GET = withApi(async (req: NextRequest) => {
   return NextResponse.json({
     data: await getAgingReport(user, {
       companyId: params.companyId,
+      state: params.state,
       storeId: params.storeId,
       categoryId: params.categoryId,
     }),

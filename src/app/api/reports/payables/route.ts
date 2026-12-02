@@ -15,6 +15,7 @@ export const GET = withApi(async (req: NextRequest) => {
   const anchor = to ?? from;
   const rows = await getPayableReportRows(user, {
     companyId: params.companyId,
+    state: params.state,
     storeId: params.storeId,
     categoryId: params.categoryId,
     status: params.status,

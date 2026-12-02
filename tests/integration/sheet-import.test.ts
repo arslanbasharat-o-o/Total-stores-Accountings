@@ -16,14 +16,15 @@ describe("spreadsheet imports", () => {
     const input = {
       companyId: fixture.companyId,
       entity: "stores" as const,
-      headers: ["Store", "Store code"],
-      rows: [["West Side", "STORE-003"]],
-      mapping: { name: 0, code: 1 },
+      headers: ["Store", "Store code", "State"],
+      rows: [["West Side", "STORE-003", "Texas"]],
+      mapping: { name: 0, code: 1, state: 2 },
     };
 
     expect(await importSheetRows(fixture.users.admin.auth, input)).toMatchObject({ created: 1, skipped: 0, errors: 0 });
     expect(await importSheetRows(fixture.users.admin.auth, input)).toMatchObject({ created: 0, skipped: 1, errors: 0 });
     expect(await prisma.store.count({ where: { companyId: fixture.companyId } })).toBe(3);
+    expect(await prisma.store.findUniqueOrThrow({ where: { companyId_code: { companyId: fixture.companyId, code: "STORE-003" } } })).toMatchObject({ state: "TX" });
   });
 
   it("resolves employee store names and converts hourly pay to cents", async () => {
