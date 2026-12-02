@@ -10,7 +10,7 @@ Accounts payable, employee pay tracking, and bank reconciliation for teams with 
 - Review suggested payment matches, exceptions, and financial reports.
 - Manage store-scoped access and operational settings.
 
-A payment marked **paid** is an internal record. It is only bank-verified after a matching statement transaction is reviewed and confirmed. Cash is tracked with separate evidence. The app does not connect to bank feeds, initiate transfers, or calculate payroll taxes.
+A payment marked **paid** is an internal record. The reconciliation runner can automatically confirm high-confidence matches with strong evidence and no competing candidate; review the remaining suggestions before confirming them. Cash is tracked with separate evidence and is never bank-verified. The app does not connect to bank feeds, initiate transfers, or calculate payroll taxes.
 
 ## Run locally
 
