@@ -10,6 +10,32 @@ if (!eventName || !eventPath) {
 
 const event = JSON.parse(readFileSync(eventPath, "utf8"));
 const failures = [];
+const properCapitalization = new Set([
+  "AI",
+  "API",
+  "America",
+  "Chicago",
+  "CSV",
+  "Docker",
+  "Drop",
+  "Git",
+  "GitHub",
+  "Linux",
+  "Nearby",
+  "Next.js",
+  "Node.js",
+  "OpenAI",
+  "PDF",
+  "PostgreSQL",
+  "Postgres",
+  "Prisma",
+  "React",
+  "SQLite",
+  "Total",
+  "USD",
+  "Wireless",
+  "XLSX",
+]);
 
 function checkSubject(subject, source) {
   const firstLine = subject.split(/\r?\n/u, 1)[0].trim();
@@ -26,6 +52,14 @@ function checkSubject(subject, source) {
 
   if (!/^\p{Lu}/u.test(firstLine)) {
     failures.push(`${source}: start with an uppercase letter (sentence case).`);
+  }
+
+  const capitalizedWords = (firstLine.match(/[\p{L}][\p{L}\p{M}.'’-]*/gu) || []).slice(1);
+  const unexpectedCapitalization = capitalizedWords.filter(
+    (word) => /^\p{Lu}\p{Ll}/u.test(word) && !properCapitalization.has(word),
+  );
+  if (unexpectedCapitalization.length > 0) {
+    failures.push(`${source}: use sentence case; capitalize proper names only.`);
   }
 
   if (/^(?:feat|fix|chore|docs|refactor|test|ci|build|perf|style|revert)(?:\([^)]*\))?:/iu.test(firstLine)) {
