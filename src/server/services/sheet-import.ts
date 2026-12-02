@@ -163,9 +163,11 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         const inferredSalaryType = text(get("salaryType")) || (hourlyRateCents !== null ? "HOURLY" : "FIXED");
         await createEmployee(user, {
           name, storeId: store.id, employeeNumber, email: text(get("email")), phone: text(get("phone")),
+          address: text(get("address")),
           status: enumChoice(get("status"), { active: "ACTIVE", leave: "ON_LEAVE", onleave: "ON_LEAVE", terminated: "TERMINATED", inactive: "TERMINATED" }, "ACTIVE"),
           salaryType: enumChoice(inferredSalaryType, { hourly: "HOURLY", hourlybased: "HOURLY", fixed: "FIXED", salary: "FIXED", monthly: "FIXED" }, "FIXED"),
           fixedSalaryCents, hourlyRateCents, paymentMethod: text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null,
+          bankName: text(get("bankName")),
           payrollRef: text(get("payrollRef")), bankAccountLast4: text(get("bankAccountLast4")),
           employmentStartDate: dateValue(get("employmentStartDate"), "Employment start date"), notes: text(get("notes")),
         });

@@ -459,6 +459,7 @@ model Employee {
   store               Store?         @relation(fields: [storeId], references: [id], onDelete: SetNull)
   email               String?
   phone               String?
+  address             String?
   employmentStartDate DateTime
   employmentEndDate   DateTime?
   status              EmployeeStatus @default(ACTIVE)
@@ -467,6 +468,7 @@ model Employee {
   hourlyRateCents     Int?
   paymentMethod       PaymentMethod?
   payrollRef          String?
+  bankName            String?
   bankAccountLast4    String?
   notes               String?
   createdAt           DateTime       @default(now())
