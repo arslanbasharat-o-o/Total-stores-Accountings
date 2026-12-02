@@ -30,6 +30,7 @@ import {
 interface StoreRow {
   id: string;
   name: string;
+  storeNumber: string | null;
   addressLine1: string | null;
   city: string | null;
   state: string | null;
@@ -48,6 +49,7 @@ interface StoreRow {
 
 interface StoreFormState {
   name: string;
+  storeNumber: string;
   addressLine1: string;
   city: string;
   state: string;
@@ -66,6 +68,7 @@ const STORE_STATUSES = ["ACTIVE", "INACTIVE", "CLOSED"];
 function emptyForm(currency: string): StoreFormState {
   return {
     name: "",
+    storeNumber: "",
     addressLine1: "",
     city: "",
     state: "",
@@ -83,6 +86,7 @@ function emptyForm(currency: string): StoreFormState {
 function formFromRow(row: StoreRow): StoreFormState {
   return {
     name: row.name,
+    storeNumber: row.storeNumber ?? "",
     addressLine1: row.addressLine1 ?? "",
     city: row.city ?? "",
     state: row.state ?? "",
@@ -177,6 +181,7 @@ export default function StoresPage() {
       const payload = {
         companyId,
         name: form.name.trim(),
+        storeNumber: form.storeNumber.trim() || null,
         addressLine1: form.addressLine1.trim(),
         city: form.city.trim(),
         state: form.state.trim(),
@@ -216,6 +221,7 @@ export default function StoresPage() {
     if (!q) return true;
     return (
       row.name.toLowerCase().includes(q) ||
+      (row.storeNumber ?? "").toLowerCase().includes(q) ||
       (row.city ?? "").toLowerCase().includes(q) ||
       (row.state ?? "").toLowerCase().includes(q)
     );
@@ -228,6 +234,9 @@ export default function StoresPage() {
       cell: ({ row }) => (
         <div>
           <p className="text-foreground">{row.original.name}</p>
+          {row.original.storeNumber && (
+            <p className="text-xs text-muted-foreground tabular-nums">Store #{row.original.storeNumber}</p>
+          )}
         </div>
       ),
     },
@@ -346,22 +355,30 @@ export default function StoresPage() {
         <form id="store-form" onSubmit={submit} noValidate className="space-y-4">
           {formError && <Alert tone="error">{formError}</Alert>}
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Store name">
-              <Input
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-                required
-              />
-            </Field>
-            <Field label="Status">
-              <Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-                {STORE_STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {status}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
+              <Field label="Store name">
+                <Input
+                  value={form.name}
+                  onChange={(event) => setForm({ ...form, name: event.target.value })}
+                  required
+                />
+              </Field>
+              <Field label="Store # / Vikpay" hint="Optional">
+                <Input
+                  value={form.storeNumber}
+                  onChange={(event) => setForm({ ...form, storeNumber: event.target.value })}
+                />
+              </Field>
+              <Field label="Status">
+                <Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+                  {STORE_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {status}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
             <Field label="Address line 1" className="sm:col-span-2">
               <Input value={form.addressLine1} onChange={(event) => setForm({ ...form, addressLine1: event.target.value })} />
             </Field>

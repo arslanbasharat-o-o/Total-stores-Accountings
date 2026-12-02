@@ -38,12 +38,14 @@ interface EmployeeRow {
   name: string;
   email: string | null;
   phone: string | null;
+  address: string | null;
   status: string;
   salaryType: string;
   fixedSalaryCents: number | null;
   hourlyRateCents: number | null;
   paymentMethod: string | null;
   payrollRef: string | null;
+  bankName: string | null;
   bankAccountLast4: string | null;
   employmentStartDate: string | null;
   notes: string | null;
@@ -55,12 +57,14 @@ interface EmployeeFormState {
   storeId: string;
   email: string;
   phone: string;
+  address: string;
   status: string;
   salaryType: string;
   fixedSalary: string;
   hourlyRate: string;
   paymentMethod: string;
   payrollRef: string;
+  bankName: string;
   bankAccountLast4: string;
   employmentStartDate: string;
   notes: string;
@@ -75,12 +79,14 @@ function emptyForm(): EmployeeFormState {
     storeId: "",
     email: "",
     phone: "",
+    address: "",
     status: "ACTIVE",
     salaryType: "FIXED",
     fixedSalary: "",
     hourlyRate: "",
     paymentMethod: "",
     payrollRef: "",
+    bankName: "",
     bankAccountLast4: "",
     employmentStartDate: "",
     notes: "",
@@ -93,12 +99,14 @@ function formFromRow(row: EmployeeRow): EmployeeFormState {
     storeId: row.store?.id ?? "",
     email: row.email ?? "",
     phone: row.phone ?? "",
+    address: row.address ?? "",
     status: row.status,
     salaryType: row.salaryType,
     fixedSalary: row.fixedSalaryCents != null ? centsToMajorString(row.fixedSalaryCents) : "",
     hourlyRate: row.hourlyRateCents != null ? centsToMajorString(row.hourlyRateCents) : "",
     paymentMethod: row.paymentMethod ?? "",
     payrollRef: row.payrollRef ?? "",
+    bankName: row.bankName ?? "",
     bankAccountLast4: row.bankAccountLast4 ?? "",
     employmentStartDate: toDateInput(row.employmentStartDate),
     notes: row.notes ?? "",
@@ -198,12 +206,14 @@ export default function EmployeesPage() {
         storeId: form.storeId || null,
         email: form.email.trim(),
         phone: form.phone.trim(),
+        address: form.address.trim(),
         status: form.status,
         salaryType: form.salaryType,
         fixedSalaryCents: form.salaryType === "FIXED" ? toCents(form.fixedSalary) : null,
         hourlyRateCents: form.salaryType === "HOURLY" ? toCents(form.hourlyRate) : null,
         paymentMethod: form.paymentMethod || null,
         payrollRef: form.payrollRef.trim(),
+        bankName: form.bankName.trim(),
         bankAccountLast4: form.bankAccountLast4.trim(),
         employmentStartDate: form.employmentStartDate || undefined,
         notes: form.notes.trim(),
@@ -235,7 +245,9 @@ export default function EmployeesPage() {
     if (!q) return true;
     return (
       row.name.toLowerCase().includes(q) ||
-      (row.email ?? "").toLowerCase().includes(q)
+      (row.email ?? "").toLowerCase().includes(q) ||
+      (row.phone ?? "").toLowerCase().includes(q) ||
+      (row.address ?? "").toLowerCase().includes(q)
     );
   });
   const hasEmployeeFilters = Boolean(query || storeFilter || statusFilter);
@@ -247,7 +259,9 @@ export default function EmployeesPage() {
       cell: ({ row }) => (
         <div>
           <p className="text-foreground">{row.original.name}</p>
-          {row.original.email && <p className="text-xs text-muted-foreground">{row.original.email}</p>}
+          {(row.original.phone || row.original.email) && (
+            <p className="text-xs text-muted-foreground">{row.original.phone ?? row.original.email}</p>
+          )}
         </div>
       ),
     },
@@ -276,8 +290,18 @@ export default function EmployeesPage() {
     {
       accessorKey: "paymentMethod",
       header: "Payment",
-      cell: ({ row }) =>
-        row.original.paymentMethod ? PAYMENT_METHOD_LABELS[row.original.paymentMethod] ?? row.original.paymentMethod : "-",
+      cell: ({ row }) => (
+        <div>
+          <span>
+            {row.original.paymentMethod ? PAYMENT_METHOD_LABELS[row.original.paymentMethod] ?? row.original.paymentMethod : "-"}
+          </span>
+          {(row.original.bankName || row.original.bankAccountLast4) && (
+            <p className="text-xs text-muted-foreground">
+              {[row.original.bankName, row.original.bankAccountLast4 ? `••••${row.original.bankAccountLast4}` : null].filter(Boolean).join(" · ")}
+            </p>
+          )}
+        </div>
+      ),
     },
     {
       accessorKey: "employmentStartDate",
@@ -409,6 +433,15 @@ export default function EmployeesPage() {
                 allowClear
               />
             </Field>
+            <Field label="Status">
+              <Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+                {EMPLOYEE_STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {status.replace("_", " ")}
+                  </option>
+                ))}
+              </Select>
+            </Field>
             <Field label="Email" hint={OPTIONAL_EMAIL_HINT} error={emailError ?? undefined}>
               <Input
                 ref={emailRef}
@@ -428,11 +461,18 @@ export default function EmployeesPage() {
             <Field label="Phone">
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
             </Field>
-            <Field label="Status">
-              <Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-                {EMPLOYEE_STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {status.replace("_", " ")}
+            <Field label="Address" className="sm:col-span-2">
+              <Input value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} />
+            </Field>
+            <Field label="Payment method">
+              <Select
+                value={form.paymentMethod}
+                onChange={(event) => setForm({ ...form, paymentMethod: event.target.value })}
+              >
+                <option value="">Not set</option>
+                {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
                   </option>
                 ))}
               </Select>
@@ -465,31 +505,21 @@ export default function EmployeesPage() {
                 />
               </Field>
             )}
-            <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
-              <Field label="Payment method">
-                <Select
-                  value={form.paymentMethod}
-                  onChange={(event) => setForm({ ...form, paymentMethod: event.target.value })}
-                >
-                  <option value="">Not set</option>
-                  {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Payroll reference">
-                <Input value={form.payrollRef} onChange={(event) => setForm({ ...form, payrollRef: event.target.value })} />
+            <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
+              <Field label="Bank name">
+                <Input value={form.bankName} onChange={(event) => setForm({ ...form, bankName: event.target.value })} />
               </Field>
               <Field label="Bank account (last 4)">
                 <Input
                   value={form.bankAccountLast4}
                   maxLength={4}
-                  onChange={(event) => setForm({ ...form, bankAccountLast4: event.target.value.replace(/\D/g, "") })}
+                  onChange={(event) => setForm({ ...form, bankAccountLast4: event.target.value.replace(/\D/g, "").slice(0, 4) })}
                 />
               </Field>
             </div>
+            <Field label="Payroll reference">
+              <Input value={form.payrollRef} onChange={(event) => setForm({ ...form, payrollRef: event.target.value })} />
+            </Field>
             <Field label="Notes" className="sm:col-span-2">
               <Textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
             </Field>

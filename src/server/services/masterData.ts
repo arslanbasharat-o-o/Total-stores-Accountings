@@ -69,9 +69,8 @@ export async function listStores(user: AuthUser, companyId: string) {
     orderBy: { code: "asc" },
   });
   return stores.map((store) => {
-    const { code, storeNumber, ...publicStore } = store;
+    const { code, ...publicStore } = store;
     void code;
-    void storeNumber;
     return publicStore;
   });
 }
@@ -218,6 +217,7 @@ export async function createEmployee(auth: AuthUser, input: Record<string, unkno
         storeId,
         email: optionalText(input.email),
         phone: optionalText(input.phone),
+        address: optionalText(input.address),
         employmentStartDate,
         employmentEndDate,
         status: enumValue(input.status, ["ACTIVE", "ON_LEAVE", "TERMINATED"] as const, "ACTIVE", "Employee status") as never,
@@ -226,6 +226,7 @@ export async function createEmployee(auth: AuthUser, input: Record<string, unkno
         hourlyRateCents,
         paymentMethod: optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
         payrollRef: optionalText(input.payrollRef),
+        bankName: optionalText(input.bankName),
         bankAccountLast4: optionalText(input.bankAccountLast4),
         notes: optionalText(input.notes),
       },
@@ -291,6 +292,7 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
         storeId: nextStoreId,
         email: input.email === undefined ? before.email : optionalText(input.email),
         phone: input.phone === undefined ? before.phone : optionalText(input.phone),
+        address: input.address === undefined ? before.address : optionalText(input.address),
         employmentStartDate,
         employmentEndDate,
         status: enumValue(input.status, ["ACTIVE", "ON_LEAVE", "TERMINATED"] as const, before.status, "Employee status") as never,
@@ -299,6 +301,7 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
         hourlyRateCents,
         paymentMethod: input.paymentMethod === undefined ? before.paymentMethod : optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
         payrollRef: input.payrollRef === undefined ? before.payrollRef : optionalText(input.payrollRef),
+        bankName: input.bankName === undefined ? before.bankName : optionalText(input.bankName),
         bankAccountLast4: input.bankAccountLast4 === undefined ? before.bankAccountLast4 : optionalText(input.bankAccountLast4),
         notes: input.notes === undefined ? before.notes : optionalText(input.notes),
       },
