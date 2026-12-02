@@ -56,6 +56,9 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/prisma ./prisma
+# The first-run bootstrap imports these shared modules at runtime.
+COPY --from=builder /app/src/lib/constants.ts ./src/lib/constants.ts
+COPY --from=builder /app/src/lib/auth/password.ts ./src/lib/auth/password.ts
 
 # Regenerate the client against the runtime platform and ensure engines exist.
 RUN npx prisma generate
