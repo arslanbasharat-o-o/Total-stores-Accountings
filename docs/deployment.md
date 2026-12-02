@@ -59,12 +59,15 @@ npm run lint
 npm run typecheck
 npm test
 git add <changed-files>
-git commit -m "Store numbers escape the filing cabinet"
+git commit -m "Catch duplicate statements before they double dip"
 git push -u origin fix/short-description
 ```
 
-Use a 5–10 word commit subject under 60 characters. Make it witty and specific
-to the change, and avoid generic or repeated jokes.
+Write a clean, specific, lightly witty commit subject in sentence case: 5–10
+words, under 60 characters, no `feat:` or `fix:` prefix, and no trailing
+period. Name the actual change, avoid generic wording, and do not reuse jokes.
+CI checks the measurable rules for PR titles and commits. For the full agent
+instructions and examples, see [AGENTS.md](../AGENTS.md).
 
 Open a pull request to `main`, wait for `CI / checks`, then merge it. GitHub
 branch protection requires this check before changes can enter `main`.
