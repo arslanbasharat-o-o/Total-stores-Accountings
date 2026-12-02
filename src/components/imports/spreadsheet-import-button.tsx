@@ -54,7 +54,7 @@ export function SpreadsheetImportButton({
   const entityLabel = {
     stores: "stores",
     employees: "employees",
-    recurring: "recurring expenses",
+    recurring: "regular bills",
     payables: "bills",
     payments: "payments",
   }[entity];
@@ -153,7 +153,7 @@ export function SpreadsheetImportButton({
           </>
         ) : (
           <>
-            <Button variant="secondary" onClick={downloadTemplate}><Download className="size-4" /> Download template</Button>
+            <Button variant="secondary" onClick={downloadTemplate}><Download className="size-4" /> Sample sheet</Button>
             <Button onClick={review} loading={busy} disabled={!file || busy}>Review sheet</Button>
           </>
         )}
@@ -181,7 +181,7 @@ export function SpreadsheetImportButton({
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
               <div className="flex items-center gap-2 text-sm"><FileSpreadsheet className="size-4 text-muted-foreground" /><span className="font-medium">{preview.fileName}</span><span className="text-muted-foreground">· {preview.rows.length} rows</span></div>
-              <Button size="sm" variant="ghost" onClick={downloadTemplate}><Download className="size-4" /> Get template</Button>
+              <Button size="sm" variant="ghost" onClick={downloadTemplate}><Download className="size-4" /> Sample sheet</Button>
             </div>
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
               {fields.map((field) => (

@@ -31,12 +31,12 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
     ],
   },
   {
-    title: "Payables",
+    title: "Bills & payments",
     items: [
-      { href: "/payables", label: "Payables", icon: Receipt, permission: PERMISSIONS.PAYABLE_VIEW },
+      { href: "/payables", label: "Bills", icon: Receipt, permission: PERMISSIONS.PAYABLE_VIEW },
       { href: "/payments", label: "Payments", icon: Banknote, permission: PERMISSIONS.PAYMENT_VIEW },
       { href: "/salaries", label: "Salaries", icon: Upload, permission: PERMISSIONS.SALARY_VIEW },
-      { href: "/recurring", label: "Recurring expenses", icon: CalendarCheck, permission: PERMISSIONS.RECURRING_VIEW },
+      { href: "/recurring", label: "Regular bills", icon: CalendarCheck, permission: PERMISSIONS.RECURRING_VIEW },
     ],
   },
   {
@@ -47,14 +47,14 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
     ],
   },
   {
-    title: "Directory",
+    title: "Stores & team",
     items: [
       { href: "/stores", label: "Stores", icon: Store, permission: PERMISSIONS.STORE_VIEW },
       { href: "/employees", label: "Employees", icon: Users, permission: PERMISSIONS.EMPLOYEE_VIEW },
     ],
   },
   {
-    title: "Administration",
+    title: "System",
     items: [
       { href: "/settings", label: "Settings", icon: Settings, permission: PERMISSIONS.SETTINGS_VIEW },
     ],

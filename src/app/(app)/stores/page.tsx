@@ -253,7 +253,7 @@ export default function StoresPage() {
     {
       id: "payables",
       accessorFn: (r) => r._count.payables,
-      header: "Payables",
+      header: "Bills",
       meta: { align: "right" },
       cell: ({ row }) => row.original._count.payables,
     },

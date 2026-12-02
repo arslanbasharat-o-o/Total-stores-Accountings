@@ -41,19 +41,19 @@ export const STATUS_STYLES: Record<string, { label: string; dot: string }> = {
     dot: "bg-info",
   },
   AWAITING_BANK_CLEARANCE: {
-    label: "Awaiting bank clearance",
+    label: "Waiting for bank",
     dot: "bg-warning",
   },
   PARTIALLY_BANK_VERIFIED: {
-    label: "Partially bank verified",
+    label: "Partially matched",
     dot: "bg-success",
   },
   BANK_VERIFIED: {
-    label: "Bank verified",
+    label: "Confirmed in bank",
     dot: "bg-success",
   },
   CASH_EVIDENCE_VERIFIED: {
-    label: "Cash evidence verified",
+    label: "Cash confirmed",
     dot: "bg-success",
   },
   PAYMENT_MISMATCH: {
@@ -61,7 +61,7 @@ export const STATUS_STYLES: Record<string, { label: string; dot: string }> = {
     dot: "bg-warning",
   },
   DUPLICATE_SUSPECTED: {
-    label: "Duplicate suspected",
+    label: "Possible duplicate",
     dot: "bg-warning",
   },
   PAYMENT_REVERSED: {
@@ -73,7 +73,7 @@ export const STATUS_STYLES: Record<string, { label: string; dot: string }> = {
     dot: "bg-muted-foreground",
   },
   UNRECONCILED: {
-    label: "Unreconciled",
+    label: "Unmatched",
     dot: "bg-muted-foreground",
   },
   UNPAID: {
@@ -129,15 +129,15 @@ export const STATUS_STYLES: Record<string, { label: string; dot: string }> = {
     dot: "bg-muted-foreground",
   },
   HIGH: {
-    label: "High confidence",
+    label: "Strong match",
     dot: "bg-success",
   },
   MEDIUM: {
-    label: "Medium confidence",
+    label: "Possible match",
     dot: "bg-warning",
   },
   LOW: {
-    label: "Low confidence",
+    label: "Weak match",
     dot: "bg-muted-foreground",
   },
 };
@@ -196,25 +196,25 @@ export function derivePayableStatus(p: PayableStatusFields): DisplayStatus {
 }
 
 export const EXCEPTION_TYPE_LABELS: Record<string, string> = {
-  MARKED_PAID_NOT_IN_BANK: "Marked as paid but not found in bank",
-  BANK_PAYMENT_NOT_RECORDED: "Bank payment not recorded internally",
-  AMOUNT_MISMATCH: "Incorrect payment amount",
-  PARTIAL_SETTLEMENT: "Partial bank settlement",
+  MARKED_PAID_NOT_IN_BANK: "Paid in app, not in bank",
+  BANK_PAYMENT_NOT_RECORDED: "Bank payment not recorded",
+  AMOUNT_MISMATCH: "Wrong payment amount",
+  PARTIAL_SETTLEMENT: "Partial bank match",
   DUPLICATE_PAYMENT: "Duplicate payment",
-  DUPLICATE_BANK_TRANSACTION: "Duplicate bank transaction",
+  DUPLICATE_BANK_TRANSACTION: "Duplicate bank entry",
   WRONG_VENDOR: "Wrong vendor",
-  WRONG_ACCOUNT: "Wrong financial account",
-  OVERPAYMENT: "Overpayment",
-  UNDERPAYMENT: "Underpayment",
-  UNIDENTIFIED_BANK_TRANSACTION: "Unidentified bank transaction",
+  WRONG_ACCOUNT: "Wrong bank account",
+  OVERPAYMENT: "Overpaid",
+  UNDERPAYMENT: "Underpaid",
+  UNIDENTIFIED_BANK_TRANSACTION: "Unmatched bank entry",
   RETURNED_CHECK: "Returned check",
-  REVERSED_ACH: "Reversed ACH",
+  REVERSED_ACH: "Reversed bank transfer",
   MISSING_BANK_STATEMENT: "Missing bank statement",
-  INCOMPLETE_STATEMENT_COVERAGE: "Incomplete statement coverage",
-  MISSING_EXPENSE_AMOUNT: "Missing expense amount",
-  UNPAID_SALARY: "Unpaid employee salary",
-  UNPAID_RECURRING_EXPENSE: "Unpaid recurring expense",
+  INCOMPLETE_STATEMENT_COVERAGE: "Missing bank account statement",
+  MISSING_EXPENSE_AMOUNT: "Missing bill amount",
+  UNPAID_SALARY: "Unpaid salary",
+  UNPAID_RECURRING_EXPENSE: "Unpaid regular bill",
   MULTI_MONTH_OVERDUE: "Multiple months overdue",
   STATEMENT_BALANCE_MISMATCH: "Statement balance mismatch",
-  IMPORT_ERROR: "Import error",
+  IMPORT_ERROR: "Import problem",
 };

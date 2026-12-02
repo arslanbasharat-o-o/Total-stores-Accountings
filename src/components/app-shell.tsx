@@ -84,11 +84,11 @@ function SidebarContent({
                       href={item.href}
                       onClick={onNavigate}
                       className={cn(
-                        "relative flex h-11 items-center rounded-lg border text-sm font-medium transition-[transform,box-shadow,background-color,color] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:transition-opacity",
+                        "flex h-11 items-center rounded-lg border text-sm font-medium transition-[transform,box-shadow,background-color,color] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset",
                         collapsed ? "justify-center px-0" : "gap-2 px-3",
                         active
-                          ? "border-sidebar-border bg-sidebar-accent text-sidebar-accent-foreground shadow-neu-inset before:bg-sidebar-primary before:opacity-100"
-                          : "border-transparent text-muted-foreground before:opacity-0 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                          ? "border-sidebar-border bg-sidebar-accent text-sidebar-accent-foreground shadow-neu-inset"
+                          : "border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                       )}
                       aria-current={active ? "page" : undefined}
                       aria-label={collapsed ? item.label : undefined}

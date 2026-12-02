@@ -192,7 +192,7 @@ export default function PaymentsPage() {
           </p>
           <p className="text-xs text-muted-foreground">
             {row.original.allocations.map((a) => a.storeName).join(", ")}
-            {row.original.allocations.length > 1 ? ` · ${row.original.allocations.length} allocations` : ""}
+            {row.original.allocations.length > 1 ? ` · ${row.original.allocations.length} bills` : ""}
           </p>
         </div>
       ),
@@ -216,14 +216,14 @@ export default function PaymentsPage() {
     {
       id: "verified",
       accessorFn: (r) => (r.method === "CASH" ? r.cashVerifiedCents : r.verifiedCents),
-      header: "Verified",
+      header: "Confirmed",
       meta: { align: "right" },
       cell: ({ row }) => (
         <div>
           {formatCents(row.original.method === "CASH" ? row.original.cashVerifiedCents : row.original.verifiedCents)}
           {row.original.method !== "CASH" && row.original.unverifiedCents > 0 && (
             <p className="text-xs text-warning">
-              {formatCents(row.original.unverifiedCents)} open
+              {formatCents(row.original.unverifiedCents)} unmatched
             </p>
           )}
         </div>
@@ -231,7 +231,7 @@ export default function PaymentsPage() {
     },
     {
       accessorKey: "state",
-      header: "State",
+      header: "Status",
       cell: ({ row }) => <StateBadge state={row.original.state} approvalStatus={row.original.approvalStatus} />,
     },
     {
@@ -255,7 +255,7 @@ export default function PaymentsPage() {
                 href="/reconciliation"
                 className="inline-flex h-10 items-center rounded-lg px-3 text-sm font-medium text-primary transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                Reconcile
+                Match to bank
               </Link>
             )}
           {row.original.method === "CASH" &&
@@ -301,12 +301,12 @@ export default function PaymentsPage() {
         <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
           <StatCard label="Payments in view" value={data.total} />
           <StatCard label="Recorded value" value={<Money cents={totalRecorded} />} />
-          <StatCard label="Bank verified" value={<Money cents={totalVerified} />} tone="success" />
-          <StatCard label="Awaiting verification" value={<Money cents={Math.max(0, totalRecorded - totalVerified)} />} tone="warning" />
+          <StatCard label="Confirmed in bank" value={<Money cents={totalVerified} />} tone="success" />
+          <StatCard label="Waiting for bank" value={<Money cents={Math.max(0, totalRecorded - totalVerified)} />} tone="warning" />
         </div>
       )}
 
-      <Card>
+      <Card className="overflow-hidden">
         {loading && !data ? (
           <LoadingBlock />
         ) : (
@@ -346,8 +346,8 @@ export default function PaymentsPage() {
                     <option value="REVERSED">Reversed</option>
                     <option value="FAILED">Failed</option>
                   </Select>
-                  <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by statement source">
-                    <option value="">All statement sources</option>
+                  <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by bank account">
+                    <option value="">All bank accounts</option>
                     {accounts.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.nickname} ••••{a.last4}
@@ -368,7 +368,7 @@ export default function PaymentsPage() {
                   />
                   <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-muted-foreground">
                     <input type="checkbox" checked={unreconciled} onChange={(e) => setUnreconciled(e.target.checked)} className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-                    Unverified only
+                    Unmatched only
                   </label>
                 </>
               }
@@ -483,13 +483,13 @@ function PaymentActionModal({
             </div>
           </div>
           <div>
-            <p className="mb-1 text-xs font-medium text-muted-foreground">Allocations</p>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">Applied to bills</p>
             <div className="overflow-hidden rounded-lg border border-border">
               <Table>
                 <thead>
                   <tr>
                     <Th>Store</Th>
-                    <Th>Obligation</Th>
+                    <Th>Bill</Th>
                     <Th align="right">Amount</Th>
                   </tr>
                 </thead>
@@ -523,11 +523,11 @@ function PaymentActionModal({
     approve: "Approve payment",
     reject: "Reject payment",
     reverse: "Reverse payment",
-    cash: "Verify cash payment",
+    cash: "Confirm cash payment",
   };
   const warningHints: Record<string, string> = {
-    reject: "The payment will be rejected and its obligation reopened.",
-    reverse: "Reversing a payment reopens its bill and removes its confirmation.",
+    reject: "This payment will be rejected and the bill reopened.",
+    reverse: "Reversing a payment reopens its bill and removes its bank match.",
   };
 
   return (

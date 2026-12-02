@@ -310,7 +310,7 @@ export default function BankStatementsPage() {
       setBankAccounts((current) => [...current, source]);
       setBankAccountId(source.id);
       setAddSource(false);
-      toast.success("Statement source added");
+      toast.success("Bank account added");
     } catch (err) {
       setUploadError(formatApiError(err));
     } finally {
@@ -342,7 +342,7 @@ export default function BankStatementsPage() {
     event.preventDefault();
     setUploadError(null);
     if (!bankAccountId) {
-      setUploadError("Choose a statement source.");
+      setUploadError("Choose a bank account.");
       return;
     }
     if (!file) {
@@ -491,21 +491,20 @@ export default function BankStatementsPage() {
         <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-5">
           <StatCard label="Statements" value={summary.statements} />
           <StatCard label="Transactions" value={summary.transactions} />
-          <StatCard label="Reconciled" value={summary.reconciled} tone="success" />
-          <StatCard label="Unreconciled" value={summary.unreconciled} tone="warning" />
-          <StatCard label="Sources in use" value={summary.accounts} />
+          <StatCard label="Matched" value={summary.reconciled} tone="success" />
+          <StatCard label="Unmatched" value={summary.unreconciled} tone="warning" />
+          <StatCard label="Accounts" value={summary.accounts} />
         </div>
       )}
 
       <div className="grid gap-4">
-        <Card>
+        <Card className="overflow-hidden">
           <CardHeader title="Uploaded statements" />
           {loading && !data ? (
             <LoadingBlock />
           ) : !data || data.statements.length === 0 ? (
             <EmptyState
               title="No statements uploaded"
-              description="Upload a CSV, Excel, or PDF statement to import transactions and find matching payments."
               action={
                 canUpload ? (
                   <Button onClick={openUpload}>
@@ -518,7 +517,7 @@ export default function BankStatementsPage() {
             <Table>
               <thead>
                 <tr>
-                  <Th>Source</Th>
+                  <Th>Account</Th>
                   <Th>File</Th>
                   <Th>Period</Th>
                   <Th align="right">Opening</Th>
@@ -595,9 +594,9 @@ export default function BankStatementsPage() {
           )}
         </Card>
 
-        <Card>
+        <Card className="overflow-hidden">
           <CardHeader
-            title="Statement sources"
+            title="Bank accounts"
             action={canAddSource ? (
               <Button
                 variant="secondary"
@@ -607,16 +606,16 @@ export default function BankStatementsPage() {
                   setAddSource(true);
                 }}
               >
-                Add source
+                Add bank account
               </Button>
             ) : undefined}
           />
           {!data || data.coverage.length === 0 ? (
-            <EmptyState title="No sources used in this period" description="Upload a statement to see its source and coverage here." />
+            <EmptyState title="No bank accounts used in this period" />
           ) : (
-            <ul className="grid grid-cols-1 gap-x-8 px-1 sm:grid-cols-2 xl:grid-cols-3">
+            <ul className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2 xl:grid-cols-3">
               {data.coverage.map((account) => (
-                <li key={account.id} className="flex min-w-0 items-start justify-between gap-3 border-b border-border px-4 py-4">
+                <li key={account.id} className="flex min-w-0 items-start justify-between gap-3 rounded-lg border border-border p-4">
                   <div className="min-w-0">
                     <p className="break-words text-sm font-medium text-foreground">{account.nickname}</p>
                     <p className="break-words text-xs text-muted-foreground">
@@ -710,10 +709,7 @@ export default function BankStatementsPage() {
             {previewData.aiAssisted && <Alert tone="warning">OpenAI read this file. Check every date, amount, and debit or credit direction against the original before importing.</Alert>}
             {previewData.aiNotice && !previewData.aiAssisted && <Alert tone="info">{previewData.aiNotice}</Alert>}
             <section className="space-y-3 border-b border-border/60 pb-4">
-              <div>
-                <h3 className="text-sm font-medium text-foreground">Match the statement columns</h3>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">We matched common bank headings automatically. Change any columns that don’t line up, then update the preview.</p>
-              </div>
+              <h3 className="text-sm font-medium text-foreground">Match the statement columns</h3>
               <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
                 {STATEMENT_MAPPING_FIELDS.map((field) => (
                   <Field key={field.key} label={field.label} hint={"required" in field && field.required ? "Required" : undefined}>
@@ -737,7 +733,7 @@ export default function BankStatementsPage() {
             {previewData.sampleRows.length > 0 && (
               <section className="space-y-2">
                 <p className="text-xs font-medium text-muted-foreground">Sample from the uploaded file</p>
-                <div className="max-h-48 overflow-auto rounded-md border border-border/60">
+                <div className="max-h-48 overflow-auto rounded-lg border border-border">
                   <Table>
                     <thead><tr>{previewData.headers.map((header, index) => <Th key={`${index}-${header}`}>{header || `Column ${index + 1}`}</Th>)}</tr></thead>
                     <tbody>{previewData.sampleRows.map((row, rowIndex) => (
@@ -833,25 +829,31 @@ export default function BankStatementsPage() {
           <form id="statement-upload-form" onSubmit={runPreview} className="space-y-4">
             {uploadError && <Alert tone="error">{uploadError}</Alert>}
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Statement source">
-                <Select
-                  value={bankAccountId}
-                  onChange={(event) => setBankAccountId(event.target.value)}
-                  required
-                >
-                  <option value="">Choose a source</option>
-                  {bankAccounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.nickname} - {account.institution} ••••{account.last4}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {canAddSource && !addSource && (
-                <div className="flex items-end"><Button type="button" variant="secondary" onClick={() => setAddSource(true)}>Add statement source</Button></div>
-              )}
-              <Field label="Statement file">
+            <div className="grid items-start gap-3 sm:grid-cols-2">
+              <div className="flex items-end gap-2">
+                <div className="min-w-0 flex-1">
+                  <Field label="Bank account">
+                    <Select
+                      value={bankAccountId}
+                      onChange={(event) => setBankAccountId(event.target.value)}
+                      required
+                    >
+                      <option value="">Choose an account</option>
+                      {bankAccounts.map((account) => (
+                        <option key={account.id} value={account.id}>
+                          {account.nickname} - {account.institution} ••••{account.last4}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+                {canAddSource && !addSource && (
+                  <Button type="button" variant="secondary" className="h-11 shrink-0" onClick={() => setAddSource(true)}>
+                    Add account
+                  </Button>
+                )}
+              </div>
+              <Field label="Statement" hint="CSV, XLSX, or PDF">
                 <Input
                   type="file"
                   accept=".csv,.xlsx,.pdf"
@@ -862,24 +864,25 @@ export default function BankStatementsPage() {
               </Field>
             </div>
 
+            <p className="text-xs leading-5 text-muted-foreground">
+              We try to read statements here first. If a file can’t be read, it may be sent to OpenAI to extract its details.
+              Check every date, amount, and debit or credit direction against the original before importing.
+            </p>
+
             {addSource && canAddSource && (
               <div className="rounded-lg border border-border bg-muted/20 p-4 shadow-neu-inset">
-                <p className="mb-3 text-sm font-medium">New statement source</p>
+                <p className="mb-3 text-sm font-medium">New bank account</p>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <Field label="Bank or card provider"><Input value={sourceInstitution} onChange={(event) => setSourceInstitution(event.target.value)} required /></Field>
-                  <Field label="Source name"><Input value={sourceNickname} onChange={(event) => setSourceNickname(event.target.value)} placeholder="Main checking" required /></Field>
-                  <Field label="Last four digits"><Input value={sourceLast4} onChange={(event) => setSourceLast4(event.target.value.replace(/\D/g, "").slice(0, 4))} inputMode="numeric" maxLength={4} required /></Field>
+                  <Field label="Bank or card"><Input value={sourceInstitution} onChange={(event) => setSourceInstitution(event.target.value)} required /></Field>
+                  <Field label="Account name"><Input value={sourceNickname} onChange={(event) => setSourceNickname(event.target.value)} placeholder="Main checking" required /></Field>
+                  <Field label="Last 4 digits"><Input value={sourceLast4} onChange={(event) => setSourceLast4(event.target.value.replace(/\D/g, "").slice(0, 4))} inputMode="numeric" maxLength={4} required /></Field>
                 </div>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                  <p id="source-fields-help" className="max-w-prose text-xs text-muted-foreground">Enter the bank or card provider, a name for this source, and all four ending digits.</p>
-                  <div className="flex gap-2">
-                    <Button type="button" size="sm" onClick={() => void createSource()} loading={sourceBusy} disabled={sourceBusy || !sourceInstitution.trim() || !sourceNickname.trim() || sourceLast4.length !== 4} aria-describedby="source-fields-help">Save source</Button>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setAddSource(false)} disabled={sourceBusy}>Cancel</Button>
-                  </div>
+                <div className="mt-3 flex justify-end gap-2">
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setAddSource(false)} disabled={sourceBusy}>Cancel</Button>
+                  <Button type="button" size="sm" onClick={() => void createSource()} loading={sourceBusy} disabled={sourceBusy || !sourceInstitution.trim() || !sourceNickname.trim() || sourceLast4.length !== 4}>Save account</Button>
                 </div>
               </div>
             )}
-            <p className="-mt-2 text-xs text-muted-foreground">Statements are read locally first. If the format cannot be read, the file may be sent to OpenAI for extraction. Check the preview before importing.</p>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Period start">
@@ -891,7 +894,7 @@ export default function BankStatementsPage() {
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Opening balance" hint="Optional: from the statement header.">
+              <Field label="Opening balance" hint="Optional">
                 <Input
                   value={opening}
                   onChange={(event) => setOpening(event.target.value)}
@@ -899,7 +902,7 @@ export default function BankStatementsPage() {
                   placeholder="0.00"
                 />
               </Field>
-              <Field label="Closing balance" hint="Optional: used to verify the statement balances.">
+              <Field label="Closing balance" hint="Optional">
                 <Input
                   value={closing}
                   onChange={(event) => setClosing(event.target.value)}
@@ -909,7 +912,7 @@ export default function BankStatementsPage() {
               </Field>
             </div>
 
-            <Field label="Notes" hint="Optional.">
+            <Field label="Notes" hint="Optional">
               <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} />
             </Field>
           </form>
@@ -972,40 +975,42 @@ export default function BankStatementsPage() {
             </div>
 
             {detail.transactions.length === 0 ? (
-              <EmptyState title="No transactions" description="This statement did not contain any transactions to review." />
+              <EmptyState title="No transactions" />
             ) : (
-              <Table>
-                <thead>
-                  <tr>
-                    <Th>Date</Th>
-                    <Th>Description</Th>
-                    <Th align="right">Debit</Th>
-                    <Th align="right">Credit</Th>
-                    <Th>Status</Th>
-                    <Th>Matched payment</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {detail.transactions.map((tx) => (
-                    <tr key={tx.id} className="hover:bg-muted/40">
-                      <Td>
-                        <span className="whitespace-nowrap text-xs">{formatDate(tx.transactionDate)}</span>
-                      </Td>
-                      <Td>
-                        <span className="line-clamp-2 max-w-[300px] break-words hyphens-auto text-pretty text-foreground">{tx.description}</span>
-                      </Td>
-                      <Td align="right">{amountCell(tx.debitCents)}</Td>
-                      <Td align="right">{amountCell(tx.creditCents)}</Td>
-                      <Td>
-                        <StatusBadge status={tx.status} />
-                      </Td>
-                      <Td>
-                        <span className="text-xs text-muted-foreground">{matchedReference(tx)}</span>
-                      </Td>
+              <div className="overflow-hidden rounded-lg border border-border">
+                <Table>
+                  <thead>
+                    <tr>
+                      <Th>Date</Th>
+                      <Th>Description</Th>
+                      <Th align="right">Debit</Th>
+                      <Th align="right">Credit</Th>
+                      <Th>Status</Th>
+                      <Th>Matched payment</Th>
                     </tr>
-                  ))}
-                </tbody>
-              </Table>
+                  </thead>
+                  <tbody>
+                    {detail.transactions.map((tx) => (
+                      <tr key={tx.id} className="hover:bg-muted/40">
+                        <Td>
+                          <span className="whitespace-nowrap text-xs">{formatDate(tx.transactionDate)}</span>
+                        </Td>
+                        <Td>
+                          <span className="line-clamp-2 max-w-[300px] break-words hyphens-auto text-pretty text-foreground">{tx.description}</span>
+                        </Td>
+                        <Td align="right">{amountCell(tx.debitCents)}</Td>
+                        <Td align="right">{amountCell(tx.creditCents)}</Td>
+                        <Td>
+                          <StatusBadge status={tx.status} />
+                        </Td>
+                        <Td>
+                          <span className="text-xs text-muted-foreground">{matchedReference(tx)}</span>
+                        </Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </div>
             )}
           </div>
         ) : null}

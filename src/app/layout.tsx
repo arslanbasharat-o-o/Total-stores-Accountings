@@ -7,7 +7,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: DEFAULT_BRAND_NAME, template: `%s | ${DEFAULT_BRAND_NAME}` },
-  description: "Accounts payable, payments, payroll imports, and bank reconciliation for multi-store teams.",
+  description: "Bills, payments, salaries, and bank matching for multi-store teams.",
 };
 
 const themeScript = `(function(){try{var t=localStorage.getItem('tsm.theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme:dark)').matches)){document.documentElement.classList.add('dark');}}catch(e){}})();`;

@@ -5,9 +5,8 @@ production.
 
 ## GitHub update and deployment workflow
 
-The repository uses a private GitHub repo and the `CI` workflow. Every branch
-push and pull request to `main` runs these checks against an isolated PostgreSQL
-16 service:
+The repository is public on GitHub. Pull requests to `main` and updates to
+`main` run the `CI` workflow against an isolated PostgreSQL 16 service:
 
 1. Install the locked dependencies and generate the Prisma client.
 2. Apply the committed migrations to the CI database.
@@ -67,10 +66,9 @@ git push -u origin fix/short-description
 Open a pull request to `main`, wait for `CI / checks`, then merge it. GitHub
 branch protection requires this check before changes can enter `main`.
 
-> `docker compose config --quiet` and the Next.js production build pass in the
-> current workspace. The Docker image build and container runtime were not
-> verified because a Docker daemon was unavailable during final checks. Build
-> and start the image on a Docker host before releasing it.
+> GitHub Actions builds the production Docker image for each pull request and
+> after changes reach `main`. The workflow does not start the image, so verify
+> application startup and health on the deployment server before release.
 
 ---
 

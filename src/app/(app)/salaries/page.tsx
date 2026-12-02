@@ -149,7 +149,7 @@ export default function SalariesPage() {
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => downloadFile("/api/salaries/template")}>
-              <Download className="h-4 w-4" strokeWidth={1.5} /> Template
+              <Download className="h-4 w-4" strokeWidth={1.5} /> Sample sheet
             </Button>
             {canImport && (
               <Button onClick={() => setUploadOpen(true)}>
@@ -423,7 +423,6 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
       <div className="space-y-3">
         <StepProgress step={done ? 3 : preview ? 2 : 1} total={3} label={done ? "Import complete" : preview ? "Review salary records" : "Choose payroll file"} />
         {error && <Alert tone="error">{error}</Alert>}
-        <Alert tone="info">Preview the file before confirming. Existing unpaid salary bills for the same employee and month are updated instead of duplicated.</Alert>
         {done && <Alert tone="success">{done}</Alert>}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Billing period">
@@ -513,7 +512,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
                         <Badge className="small-caps" tone={row.action === "ERROR" ? "red" : row.action === "CREATE" ? "blue" : "blue"}>{row.action}</Badge>
                       </Td>
                       <Td className="text-xs text-danger">
-                        {[...row.errors, ...row.warnings].join(";")}
+                        {[...row.errors, ...row.warnings].join("; ")}
                       </Td>
                     </tr>
                   ))}
@@ -521,13 +520,13 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
               </Table>
             </div>
             <p className="text-xs text-muted-foreground">
-              Need the file format?{""}
+              Need the column layout?{" "}
               <button
                 type="button"
                 onClick={() => downloadFile("/api/salaries/template")}
                 className="font-medium text-primary hover:underline"
               >
-                Download the template
+                Download sample sheet
               </button>
             </p>
           </div>

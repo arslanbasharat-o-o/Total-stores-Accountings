@@ -84,15 +84,15 @@ interface GenerateResult {
 
 const EXPENSE_TYPES: { value: string; label: string; }[] = [
   { value: "FIXED", label: "Fixed" },
-  { value: "VARIABLE", label: "Variable" },
+  { value: "VARIABLE", label: "Varies" },
   { value: "ONE_TIME", label: "One-time" },
 ];
 
 const FREQUENCIES: { value: string; label: string; }[] = [
   { value: "MONTHLY", label: "Monthly" },
-  { value: "QUARTERLY", label: "Quarterly" },
-  { value: "SEMI_ANNUAL", label: "Semi-annual" },
-  { value: "ANNUAL", label: "Annual" },
+  { value: "QUARTERLY", label: "Every 3 months" },
+  { value: "SEMI_ANNUAL", label: "Every 6 months" },
+  { value: "ANNUAL", label: "Yearly" },
   { value: "WEEKLY", label: "Weekly" },
 ];
 
@@ -255,7 +255,7 @@ export default function RecurringPage() {
     setFormError(null);
 
     if (!form.name.trim()) {
-      setFormError("Template name is required.");
+      setFormError("Bill name is required.");
       return;
     }
     if (!editing && (!form.storeId || !form.categoryId)) {
@@ -301,13 +301,13 @@ export default function RecurringPage() {
       if (editing) {
         payload.active = form.active;
         await api.patch<RecurringTemplate>(`/api/recurring/${editing.id}`, payload);
-        toast.success(`Template ${payload.name} updated`);
+        toast.success(`Updated ${payload.name}`);
       } else {
         payload.companyId = companyId;
         payload.storeId = form.storeId;
         payload.categoryId = form.categoryId;
         await api.post<RecurringTemplate>("/api/recurring", payload);
-        toast.success(`Template ${payload.name} created`);
+        toast.success(`Added ${payload.name}`);
       }
       closeModal();
       await load();
@@ -344,19 +344,19 @@ export default function RecurringPage() {
   };
 
   if (loading && rows.length === 0 && !error) {
-    return <LoadingBlock label="Loading recurring expenses..." />;
+    return <LoadingBlock label="Loading regular bills..." />;
   }
   if (!companyId) return <Alert tone="warning">This account is not linked to a company.</Alert>;
 
   return (
     <div>
       <PageHeader
-        title="Recurring expenses"
+        title="Regular bills"
         actions={
           canManage ? (
             <div className="flex flex-wrap items-center gap-2">
               <SpreadsheetImportButton entity="recurring" companyId={companyId} onDone={load} />
-              <Button onClick={openCreate}>New template</Button>
+              <Button onClick={openCreate}>New regular bill</Button>
             </div>
           ) : undefined
         }
@@ -370,9 +370,9 @@ export default function RecurringPage() {
 
       {canManage && (
         <Card className="mb-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 p-5">
             <div className="min-w-48 flex-1">
-              <p className="text-sm font-medium">Create bills from templates</p>
+              <p className="text-sm font-medium">Create bills for month</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <PeriodPicker year={genPeriod.year} month={genPeriod.month} onChange={setGenPeriod} allowRange={false} compact />
@@ -387,15 +387,15 @@ export default function RecurringPage() {
                 <p className="mt-1 text-lg font-medium tabular-nums text-success">{genResult.created}</p>
               </div>
               <div>
-                <p className="text-xs font-medium text-muted-foreground">Already there</p>
+                <p className="text-xs font-medium text-muted-foreground">Already exist</p>
                 <p className="mt-1 text-lg font-medium tabular-nums text-foreground">{genResult.skippedExisting}</p>
               </div>
               <div>
-                <p className="text-xs font-medium text-muted-foreground">Inactive skipped</p>
+                <p className="text-xs font-medium text-muted-foreground">Paused</p>
                 <p className="mt-1 text-lg font-medium tabular-nums text-foreground">{genResult.skippedInactive}</p>
               </div>
               <div>
-                <p className="text-xs font-medium text-muted-foreground">Templates processed</p>
+                <p className="text-xs font-medium text-muted-foreground">Checked</p>
                 <p className="mt-1 text-lg font-medium tabular-nums text-foreground">{genResult.templatesProcessed}</p>
               </div>
             </div>
@@ -403,21 +403,20 @@ export default function RecurringPage() {
         </Card>
       )}
 
-      <Card>
-        <CardHeader title="Templates" action={
-          <Select value={storeId} onChange={(event) => setStoreId(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter templates by store">
+      <Card className="overflow-hidden">
+        <CardHeader title="All regular bills" action={
+          <Select value={storeId} onChange={(event) => setStoreId(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
             <option value="">All stores</option>
             {stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
           </Select>
         } />
         {rows.length === 0 ? (
           <EmptyState
-            title="No recurring templates"
-            description={canManage ? "Create a template for a regular bill. You can use it to create bills each month." : "Ask an administrator to create a recurring bill template."}
+            title="No regular bills"
             action={
               canManage ? (
                 <Button onClick={openCreate}>
-                  New template
+                  New regular bill
                 </Button>
               ) : undefined
             }
@@ -427,14 +426,14 @@ export default function RecurringPage() {
             <thead>
               <tr>
                 <Th>Store</Th>
-                <Th>Template</Th>
+                <Th>Bill</Th>
                 <Th>Category</Th>
                 <Th>Vendor</Th>
                 <Th>Type</Th>
-                <Th>Frequency</Th>
-                <Th align="right">Default amount</Th>
+                <Th>Repeats</Th>
+                <Th align="right">Amount</Th>
                 <Th align="right">Due day</Th>
-                <Th>Active</Th>
+                <Th>Status</Th>
                 <Th>Edit</Th>
               </tr>
             </thead>
@@ -456,14 +455,14 @@ export default function RecurringPage() {
                   <Td>{FREQUENCY_LABELS[row.frequency] ?? row.frequency}</Td>
                   <Td align="right">
                     {row.defaultAmountCents === null ? (
-                      <span className="text-muted-foreground">Variable</span>
+                      <span className="text-muted-foreground">Open amount</span>
                     ) : (
                       <Money cents={row.defaultAmountCents} />
                     )}
                   </Td>
                   <Td align="right">{row.dueDay}</Td>
                   <Td>
-                    <Badge tone={row.active ? "blue" : "neutral"}>{row.active ? "Active" : "Inactive"}</Badge>
+                    <Badge tone={row.active ? "blue" : "neutral"}>{row.active ? "Active" : "Paused"}</Badge>
                   </Td>
                   <Td>
                     {canManage ? (
@@ -484,7 +483,7 @@ export default function RecurringPage() {
       <Modal
         open={modalOpen}
         onClose={closeModal}
-        title={editing ? "Edit recurring template" : "New recurring template"}
+        title={editing ? "Edit regular bill" : "New regular bill"}
         width="lg"
         footer={
           <>
@@ -492,7 +491,7 @@ export default function RecurringPage() {
               Cancel
             </Button>
             <Button type="submit" form="recurring-form" loading={saving} disabled={saving}>
-              {editing ? "Save changes" : "Create template"}
+              {editing ? "Save changes" : "Add regular bill"}
             </Button>
           </>
         }
@@ -501,7 +500,7 @@ export default function RecurringPage() {
           {formError && <Alert tone="error">{formError}</Alert>}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Store" hint={editing ? "The store cannot be changed after this template is created." : undefined}>
+            <Field label="Store" hint={editing ? "Locked" : undefined}>
               <Select
                 value={form.storeId}
                 onChange={(event) => update("storeId", event.target.value)}
@@ -516,7 +515,7 @@ export default function RecurringPage() {
                 ))}
               </Select>
             </Field>
-            <Field label="Category" hint={editing ? "The category cannot be changed after this template is created." : undefined}>
+            <Field label="Category" hint={editing ? "Locked" : undefined}>
               <Select
                 value={form.categoryId}
                 onChange={(event) => update("categoryId", event.target.value)}
@@ -534,7 +533,7 @@ export default function RecurringPage() {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Template name">
+            <Field label="Bill name">
               <Input
                 value={form.name}
                 onChange={(event) => update("name", event.target.value)}
@@ -558,7 +557,7 @@ export default function RecurringPage() {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Expense type">
+            <Field label="Type">
               <Select value={form.expenseType} onChange={(event) => update("expenseType", event.target.value)}>
                 {EXPENSE_TYPES.map((type) => (
                   <option key={type.value} value={type.value}>
@@ -567,7 +566,7 @@ export default function RecurringPage() {
                 ))}
               </Select>
             </Field>
-            <Field label="Default amount" hint="Leave blank for variable amounts.">
+            <Field label="Amount" hint="Optional · open amount if blank">
               <Input
                 value={form.defaultAmount}
                 onChange={(event) => update("defaultAmount", event.target.value)}
@@ -575,7 +574,7 @@ export default function RecurringPage() {
                 placeholder="0.00"
               />
             </Field>
-            <Field label="Frequency">
+            <Field label="Repeats">
               <Select value={form.frequency} onChange={(event) => update("frequency", event.target.value)}>
                 {FREQUENCIES.map((frequency) => (
                   <option key={frequency.value} value={frequency.value}>
@@ -587,7 +586,7 @@ export default function RecurringPage() {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Due day" hint="Day of the month (1–31).">
+            <Field label="Due day" hint="Day 1–31">
               <Input
                 type="number"
                 min={1}
@@ -627,7 +626,7 @@ export default function RecurringPage() {
                 ))}
               </Select>
             </Field>
-            <Field label="Statement source" hint="Optional. This helps match payments when statements are uploaded.">
+            <Field label="Bank account" hint="Optional">
               <Select
                 value={form.bankAccountId}
                 onChange={(event) => update("bankAccountId", event.target.value)}
@@ -643,14 +642,14 @@ export default function RecurringPage() {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Account reference" hint="Optional.">
+            <Field label="Account number" hint="Optional">
               <Input
                 value={form.accountReference}
                 onChange={(event) => update("accountReference", event.target.value)}
                 placeholder="Vendor / utility account number"
               />
             </Field>
-            <Field label="Expected description" hint="Optional: used for matching.">
+            <Field label="Bank description" hint="Optional">
               <Input
                 value={form.expectedDescription}
                 onChange={(event) => update("expectedDescription", event.target.value)}
@@ -658,7 +657,7 @@ export default function RecurringPage() {
             </Field>
           </div>
 
-          <Field label="Notes" hint="Optional.">
+          <Field label="Notes" hint="Optional">
             <Textarea value={form.notes} onChange={(event) => update("notes", event.target.value)} />
           </Field>
 
@@ -670,7 +669,7 @@ export default function RecurringPage() {
                 onChange={(event) => update("active", event.target.checked)}
                 className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
-              Template is active and will generate payables
+              Active (include when creating bills)
             </label>
           )}
 
