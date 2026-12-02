@@ -169,8 +169,12 @@ export default function ReportsPage() {
     if (!companyId) return;
     setLoading(true);
     setError(null);
+    if (tab === "payables") setPayables(null);
+    if (tab === "aging") setAging(null);
+    if (tab === "matrix") setMatrix(null);
+    if (tab === "comparison") setComparison(null);
+    if (tab === "store") setProfile(null);
     if (tab === "store" && !storeId) {
-      setProfile(null);
       setLoading(false);
       return;
     }

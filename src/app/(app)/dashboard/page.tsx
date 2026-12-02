@@ -235,6 +235,7 @@ export default function DashboardPage() {
   const load = React.useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
+    setData(null);
     try {
       const q = new URLSearchParams({ companyId, year: String(period.year), month: String(period.month) });
       if (period.from) q.set("from", period.from);
