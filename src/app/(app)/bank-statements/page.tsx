@@ -864,6 +864,11 @@ export default function BankStatementsPage() {
               </Field>
             </div>
 
+            <p className="text-xs leading-5 text-muted-foreground">
+              We try to read statements here first. If a file can’t be read, it may be sent to OpenAI to extract its details.
+              Check every date, amount, and debit or credit direction against the original before importing.
+            </p>
+
             {addSource && canAddSource && (
               <div className="rounded-lg border border-border bg-muted/20 p-4 shadow-neu-inset">
                 <p className="mb-3 text-sm font-medium">New bank account</p>
