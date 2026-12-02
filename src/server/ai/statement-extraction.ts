@@ -84,7 +84,6 @@ export async function extractStatementWithOpenAI(buffer: Buffer, fileName: strin
     ...(mime === "application/pdf" ? { detail: "high" as const } : {}),
   };
   const extracted = await requestOpenAIStructured<ExtractedStatement>({
-    model: process.env.OPENAI_STATEMENT_MODEL?.trim() || undefined,
     name: "bank_statement_extract",
     maxOutputTokens: 32_000,
     instructions: [

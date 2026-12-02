@@ -15,6 +15,7 @@ export const GET = withApi(async (req: NextRequest) => {
   const anchor = to ?? from;
   const data = await getDashboardData(user, {
     companyId: params.companyId,
+    state: params.state,
     storeId: params.storeId,
     categoryId: params.categoryId,
     year: params.year ? intParam(params.year, now.year) : anchor ? anchor.getFullYear() : now.year,

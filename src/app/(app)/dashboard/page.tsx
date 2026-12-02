@@ -17,6 +17,7 @@ import {
 import { api, formatApiError } from "@/lib/client";
 import { formatCents } from "@/lib/money";
 import { useApp } from "@/components/providers";
+import { StateStoreFilter, type StoreFilterOption } from "@/components/state-store-filter";
 import { PeriodPicker, usePeriod } from "@/components/period-picker";
 import {
   Alert,
@@ -25,7 +26,6 @@ import {
   LoadingBlock,
   Money,
   PageHeader,
-  Select,
   StatusBadge,
   Table,
   Td,
@@ -217,8 +217,9 @@ function SummaryCard({
 export default function DashboardPage() {
   const { companyId } = useApp();
   const [period, setPeriod] = usePeriod();
+  const [state, setState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
-  const [stores, setStores] = React.useState<{ id: string; name: string }[]>([]);
+  const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
   const [data, setData] = React.useState<DashboardData | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -226,7 +227,7 @@ export default function DashboardPage() {
   React.useEffect(() => {
     if (!companyId) return;
     api
-      .get<{ id: string; name: string }[]>(`/api/stores?companyId=${companyId}`)
+      .get<StoreFilterOption[]>(`/api/stores?companyId=${companyId}`)
       .then(setStores)
       .catch(() => setStores([]));
   }, [companyId]);
@@ -234,10 +235,12 @@ export default function DashboardPage() {
   const load = React.useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
+    setData(null);
     try {
       const q = new URLSearchParams({ companyId, year: String(period.year), month: String(period.month) });
       if (period.from) q.set("from", period.from);
       if (period.to) q.set("to", period.to);
+      if (state) q.set("state", state);
       if (storeId) q.set("storeId", storeId);
       setData(await api.get<DashboardData>(`/api/reports/dashboard?${q.toString()}`));
       setError(null);
@@ -246,7 +249,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, period.year, period.month, period.from, period.to, storeId]);
+  }, [companyId, period.year, period.month, period.from, period.to, state, storeId]);
 
   React.useEffect(() => {
     void load();
@@ -287,19 +290,7 @@ export default function DashboardPage() {
         title="Dashboard"
         actions={
           <>
-            <Select
-              value={storeId}
-              onChange={(event) => setStoreId(event.target.value)}
-              className="h-10 w-auto text-sm"
-              aria-label="Filter by store"
-            >
-              <option value="">All stores</option>
-              {stores.map((store) => (
-                <option key={store.id} value={store.id}>
-                  {store.name}
-                </option>
-              ))}
-            </Select>
+            <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
             <PeriodPicker
               year={period.year}
               month={period.month}

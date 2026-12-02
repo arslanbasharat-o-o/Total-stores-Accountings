@@ -2,9 +2,21 @@
 
 Notable changes to Total Stores Management are recorded here. The application version is kept in `package.json` and `package-lock.json` and follows Semantic Versioning. GitHub release tags use the `vMAJOR.MINOR.PATCH` format.
 
-The manifests currently declare version `1.0.0`. Release tags use the `vMAJOR.MINOR.PATCH` format.
+The manifests currently declare version `1.1.0`. Release tags use the `vMAJOR.MINOR.PATCH` format.
 
 ## [Unreleased]
+
+## [1.1.0] - 2026-12-02
+
+### Added
+
+- Check OpenAI keys and test selectable models with a sample statement.
+- Download spreadsheet templates that match each importer’s fields.
+- Filter dashboards and reports by state and store.
+
+### Fixed
+
+- Normalize store states and improve upload and theme controls.
 
 ## [1.0.0] - 2026-12-02
 

@@ -1,0 +1,92 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { prisma } from "@/lib/db";
+import {
+  getAgingReport,
+  getDashboardData,
+  getExpenseMatrix,
+  getMonthlyExpenseComparison,
+  getPayableReportRows,
+} from "@/server/services/reports";
+import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
+
+let fixture: BaseFixture;
+
+beforeEach(async () => {
+  await resetDb();
+  fixture = await seedBase();
+  await prisma.store.update({ where: { id: fixture.storeA.id }, data: { state: "Texas" } });
+  await prisma.store.update({ where: { id: fixture.storeB.id }, data: { state: "OK" } });
+  await prisma.payable.createMany({
+    data: [
+      {
+        companyId: fixture.companyId,
+        storeId: fixture.storeA.id,
+        categoryId: fixture.categories.RENT,
+        billingYear: 2026,
+        billingMonth: 12,
+        dueDate: new Date("2026-12-15T12:00:00.000Z"),
+        description: "Texas rent",
+        originalAmountCents: 100_000,
+        totalAmountCents: 100_000,
+      },
+      {
+        companyId: fixture.companyId,
+        storeId: fixture.storeB.id,
+        categoryId: fixture.categories.ELECTRICITY,
+        billingYear: 2026,
+        billingMonth: 12,
+        dueDate: new Date("2026-12-15T12:00:00.000Z"),
+        description: "Oklahoma power",
+        originalAmountCents: 200_000,
+        totalAmountCents: 200_000,
+      },
+    ],
+  });
+});
+
+describe("state and store report scope", () => {
+  const reportPeriod = { year: 2026, month: 12 };
+
+  it("filters the dashboard and all report datasets by normalized state", async () => {
+    const filters = { ...reportPeriod, companyId: fixture.companyId, state: "TX" };
+    const [dashboard, payables, aging, matrix, comparison] = await Promise.all([
+      getDashboardData(fixture.users.admin.auth, filters),
+      getPayableReportRows(fixture.users.admin.auth, filters),
+      getAgingReport(fixture.users.admin.auth, filters),
+      getExpenseMatrix(fixture.users.admin.auth, filters),
+      getMonthlyExpenseComparison(fixture.users.admin.auth, fixture.companyId, 2026, 12, { state: "TX" }),
+    ]);
+
+    expect(dashboard.metrics).toMatchObject({ storesCount: 1, totalPayablesCents: 100_000 });
+    expect(payables.map((row) => row.storeName)).toEqual([fixture.storeA.name]);
+    expect(aging.rows.map((row) => row.storeName)).toEqual([fixture.storeA.name]);
+    expect(matrix.rows.map((row) => row.storeName)).toEqual([fixture.storeA.name]);
+    expect(comparison.rows[0].total).toBe(100_000);
+  });
+
+  it("combines state and store filters and handles full state names", async () => {
+    const texas = await getPayableReportRows(fixture.users.admin.auth, {
+      ...reportPeriod,
+      companyId: fixture.companyId,
+      state: "Texas",
+      storeId: fixture.storeA.id,
+    });
+    const inconsistentScope = await getPayableReportRows(fixture.users.admin.auth, {
+      ...reportPeriod,
+      companyId: fixture.companyId,
+      state: "Texas",
+      storeId: fixture.storeB.id,
+    });
+    const oklahoma = await getMonthlyExpenseComparison(
+      fixture.users.admin.auth,
+      fixture.companyId,
+      2026,
+      12,
+      { state: "Oklahoma", storeId: fixture.storeB.id },
+    );
+
+    expect(texas.map((row) => row.description)).toEqual(["Texas rent"]);
+    expect(inconsistentScope).toEqual([]);
+    expect(oklahoma.rows[0].total).toBe(200_000);
+  });
+});

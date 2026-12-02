@@ -5,17 +5,20 @@ production.
 
 ## GitHub update and deployment workflow
 
-The repository is public on GitHub. Pull requests to `main` and updates to
-`main` run the `CI` workflow against an isolated PostgreSQL 16 service:
+The repository is public on GitHub and `main` is the only long-lived branch.
+GitHub protects it with a required pull request and the `checks` status. Each
+pull request and every update to `main` runs the `CI` workflow against an
+isolated PostgreSQL 16 service:
 
 1. Install the locked dependencies and generate the Prisma client.
 2. Apply the committed migrations to the CI database.
 3. Run lint, TypeScript checks, and the test suite.
 4. Build the production app and Docker image.
 
-Use a branch and pull request for each change. Merge only after the `CI / checks`
-status is green. The server deploy remains a deliberate manual step after that
-gate; this avoids giving GitHub SSH access to the production server.
+Use a short-lived topic branch for each change, merge it after the required
+checks pass, and delete it after merge. This keeps `main` as the only maintained
+branch. Production deployment remains a deliberate manual step after CI passes;
+GitHub does not need SSH access to the production server.
 
 ### First-time server setup
 
@@ -23,8 +26,8 @@ gate; this avoids giving GitHub SSH access to the production server.
    `.env.example`:
 
    ```bash
-   git clone https://github.com/arslanbasharat-o-o/Total-stores-Accountings.git /srv/total-stores-accountings
-   cd /srv/total-stores-accountings
+   git clone https://github.com/arslanbasharat-o-o/Total-stores-Accountings.git /opt/total-stores-management
+   cd /opt/total-stores-management
    cp .env.example .env
    ```
 
@@ -41,7 +44,7 @@ After the latest `main` run is green in GitHub Actions, connect to the server an
 run:
 
 ```bash
-cd /srv/total-stores-accountings
+cd /opt/total-stores-management
 ./scripts/deploy-server.sh
 ```
 
@@ -51,27 +54,29 @@ startup applies pending Prisma migrations before serving traffic. Review
 migration changes and take a database backup before deploying schema changes.
 The script does not change `.env` or remove database/upload volumes.
 
-### Local contributor flow
+### Local update flow
 
 ```bash
-git switch -c fix/short-description
+git switch main
+git pull --ff-only origin main
+git switch -c codex/short-description
 # make changes
 npm run lint
 npm run typecheck
 npm test
 git add <changed-files>
 git commit -m "Catch duplicate statements before they double dip"
-git push -u origin fix/short-description
+git push -u origin codex/short-description
 ```
 
 Write a clean, specific, lightly witty commit subject in sentence case: 5–10
 words, under 60 characters, no `feat:` or `fix:` prefix, and no trailing
 period. Name the actual change, avoid generic wording, and do not reuse jokes.
-CI checks the measurable rules for PR titles and commits. For the full agent
-instructions and examples, see [AGENTS.md](../AGENTS.md).
-
-Open a pull request to `main`, wait for `CI / checks`, then merge it. GitHub
-branch protection requires this check before changes can enter `main`.
+CI checks the measurable rules for pull request titles and commit subjects.
+Squash merges must use an explicit title and subject that follow the same rule.
+For the full agent instructions and examples, see [AGENTS.md](../AGENTS.md).
+Wait for GitHub Actions to finish successfully before merging, then deploy from
+the server after the `main` CI run passes.
 
 ### Versioning and releases
 
@@ -81,7 +86,7 @@ changes under **Unreleased** in [CHANGELOG.md](../CHANGELOG.md). For a release:
 
 1. Bump the version in both package files.
 2. Move the release notes into `## [X.Y.Z] - YYYY-MM-DD` in the changelog.
-3. Merge the release changes to `main` after CI passes.
+3. Merge the release pull request to `main` after CI passes.
 4. Tag that commit with `vX.Y.Z` and push the tag:
 
    ```bash
@@ -94,7 +99,7 @@ that the tagged commit is on `main`, then creates the GitHub Release with
 generated notes. No release tag is created until a release is prepared.
 
 > GitHub Actions builds the production Docker image and checks its health against
-> the CI database for each pull request and after changes reach `main`. The
+> the CI database after changes reach `main`. The
 > deployment server still needs its own startup and health check after release.
 
 ---

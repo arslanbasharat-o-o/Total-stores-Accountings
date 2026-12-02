@@ -8,6 +8,7 @@ import { formatDate } from "@/lib/dates";
 import { PERMISSIONS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
+import { StateStoreFilter } from "@/components/state-store-filter";
 import { PeriodPicker, usePeriod } from "@/components/period-picker";
 import {
   Alert,
@@ -31,6 +32,7 @@ import {
 interface Option {
   id: string;
   name: string;
+  state?: string | null;
 }
 
 interface PayableReportRow {
@@ -135,6 +137,7 @@ export default function ReportsPage() {
   const [period, setPeriod] = usePeriod();
   const [stores, setStores] = React.useState<Option[]>([]);
   const [categories, setCategories] = React.useState<Option[]>([]);
+  const [state, setState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
   const [categoryId, setCategoryId] = React.useState("");
 
@@ -143,7 +146,6 @@ export default function ReportsPage() {
   const [matrix, setMatrix] = React.useState<MatrixReport | null>(null);
   const [comparison, setComparison] = React.useState<ComparisonReport | null>(null);
   const [profile, setProfile] = React.useState<StoreProfile | null>(null);
-  const [profileStoreId, setProfileStoreId] = React.useState("");
 
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -159,15 +161,23 @@ export default function ReportsPage() {
       .then(([s, c]) => {
         setStores(s);
         setCategories(c);
-        if (s.length && !profileStoreId) setProfileStoreId(s[0].id);
       })
       .catch(() => undefined);
-  }, [companyId, profileStoreId]);
+  }, [companyId]);
 
   const load = React.useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
+    if (tab === "payables") setPayables(null);
+    if (tab === "aging") setAging(null);
+    if (tab === "matrix") setMatrix(null);
+    if (tab === "comparison") setComparison(null);
+    if (tab === "store") setProfile(null);
+    if (tab === "store" && !storeId) {
+      setLoading(false);
+      return;
+    }
     try {
       if (tab === "payables") {
         setPayables(
@@ -178,6 +188,7 @@ export default function ReportsPage() {
               month: period.month,
               from: period.from,
               to: period.to,
+              state,
               storeId,
               categoryId,
             })}`,
@@ -186,7 +197,7 @@ export default function ReportsPage() {
       } else if (tab === "aging") {
         setAging(
           await api.get<AgingReport>(
-            `/api/reports/aging${queryString({ companyId, year: period.year, month: period.month, storeId, categoryId })}`,
+            `/api/reports/aging${queryString({ companyId, year: period.year, month: period.month, state, storeId, categoryId })}`,
           ),
         );
       } else if (tab === "matrix") {
@@ -198,6 +209,7 @@ export default function ReportsPage() {
               month: period.month,
               from: period.from,
               to: period.to,
+              state,
               storeId,
             })}`,
           ),
@@ -205,18 +217,18 @@ export default function ReportsPage() {
       } else if (tab === "comparison") {
         setComparison(
           await api.get<ComparisonReport>(
-            `/api/reports/comparison${queryString({ companyId, year: period.year, month: period.month })}`,
+            `/api/reports/comparison${queryString({ companyId, year: period.year, month: period.month, state, storeId })}`,
           ),
         );
-      } else if (tab === "store" && profileStoreId) {
-        setProfile(await api.get<StoreProfile>(`/api/reports/store-profile${queryString({ storeId: profileStoreId })}`));
+      } else if (tab === "store" && storeId) {
+        setProfile(await api.get<StoreProfile>(`/api/reports/store-profile${queryString({ storeId })}`));
       }
     } catch (err) {
       setError(formatApiError(err));
     } finally {
       setLoading(false);
     }
-  }, [companyId, tab, period.year, period.month, period.from, period.to, storeId, categoryId, profileStoreId]);
+  }, [companyId, tab, period.year, period.month, period.from, period.to, state, storeId, categoryId]);
 
   React.useEffect(() => {
     void load();
@@ -234,7 +246,8 @@ export default function ReportsPage() {
         month: period.month,
         from: period.from,
         to: period.to,
-        storeId: type === "store" ? profileStoreId : storeId,
+        state,
+        storeId,
         categoryId,
       })}`,
     );
@@ -247,10 +260,10 @@ export default function ReportsPage() {
         actions={
           canExport ? (
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => exportReport(tab, "xlsx")} disabled={tab === "store" && !profileStoreId}>
+              <Button variant="secondary" onClick={() => exportReport(tab, "xlsx")} disabled={tab === "store" && !storeId}>
                 <FileSpreadsheet className="h-4 w-4" strokeWidth={1.5} /> Export Excel
               </Button>
-              <Button variant="secondary" onClick={() => exportReport(tab, "pdf")} disabled={tab === "store" && !profileStoreId}>
+              <Button variant="secondary" onClick={() => exportReport(tab, "pdf")} disabled={tab === "store" && !storeId}>
                 <FileText className="h-4 w-4" strokeWidth={1.5} /> Export PDF
               </Button>
             </div>
@@ -279,6 +292,7 @@ export default function ReportsPage() {
       </div>
 
       <div className="mb-6 flex flex-wrap items-center gap-2">
+        <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
         {tab !== "store" && tab !== "comparison" && (
           <PeriodPicker
             year={period.year}
@@ -290,26 +304,16 @@ export default function ReportsPage() {
           />
         )}
         {tab !== "store" && tab !== "comparison" && (
-          <>
-            <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter reports by store">
-              <option value="">All stores</option>
-              {stores.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
+          tab !== "matrix" && (
+            <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter reports by category">
+              <option value="">All categories</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
                 </option>
               ))}
             </Select>
-            {tab !== "matrix" && (
-              <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter reports by category">
-                <option value="">All categories</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </>
+          )
         )}
         {tab === "comparison" && (
           <PeriodPicker
@@ -319,16 +323,6 @@ export default function ReportsPage() {
             onChange={setPeriod}
             size="compact"
           />
-        )}
-        {tab === "store" && (
-          <Select value={profileStoreId} onChange={(e) => setProfileStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Choose a store for the store profile">
-            <option value="">Select a store</option>
-            {stores.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
         )}
         <Button variant="secondary" size="sm" onClick={load} loading={loading}>
           <RefreshCw className="size-4" strokeWidth={1.75} />
@@ -591,7 +585,7 @@ function ComparisonTab({ data }: { data: ComparisonReport | null; }) {
 }
 
 function StoreTab({ data }: { data: StoreProfile | null; }) {
-  if (!data) return <EmptyState title="Choose a store" />;
+  if (!data) return <EmptyState title="Choose a store" description="Select a state, then choose a store to view its report." />;
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">

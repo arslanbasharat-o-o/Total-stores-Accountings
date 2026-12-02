@@ -14,7 +14,7 @@ export const IMPORT_FIELDS: Record<ImportEntity, ImportField[]> = {
     { key: "storeNumber", label: "Store number", aliases: ["store number", "store no", "location number"] },
     { key: "addressLine1", label: "Address", aliases: ["address", "address line 1", "street address"] },
     { key: "city", label: "City", aliases: ["city", "town"] },
-    { key: "state", label: "State", aliases: ["state", "province", "region"] },
+    { key: "state", label: "State", aliases: ["state", "province", "region"], required: true },
     { key: "postalCode", label: "Postal code", aliases: ["postal code", "zip", "zip code"] },
     { key: "country", label: "Country", aliases: ["country"] },
     { key: "phone", label: "Phone", aliases: ["phone", "phone number", "telephone"] },

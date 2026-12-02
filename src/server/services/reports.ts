@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 import type { AuthUser } from "@/lib/auth/access";
 import { accessibleStoreFilter } from "@/lib/auth/access";
 import {
@@ -15,9 +16,11 @@ import { awaitingClearanceCents, outstandingCents } from "@/server/services/paya
 import { derivePayableStatus, type DisplayStatus } from "@/lib/status";
 import { assertBankAccountAccess, assertCompanyAccess } from "@/server/access";
 import { ApiError } from "@/lib/errors";
+import { stateNamesForFilter } from "@/lib/us-states";
 
 export interface ReportFilters {
   companyId: string;
+  state?: string;
   storeId?: string;
   year: number;
   month: number;
@@ -30,13 +33,16 @@ export interface ReportFilters {
   yearToDate?: boolean;
 }
 
-function scopedStore(user: AuthUser, storeId?: string) {
+function scopedStore(user: AuthUser, storeId?: string, state?: string) {
   const accessible = accessibleStoreFilter(user);
-  if (storeId) {
-    if (accessible.id && !accessible.id.in.includes(storeId)) return { id: "__none__" };
-    return { id: storeId };
+  const clauses: Prisma.StoreWhereInput[] = [];
+  if (accessible.id) clauses.push({ id: accessible.id });
+  if (storeId) clauses.push({ id: storeId });
+  if (state === "__unassigned__") clauses.push({ OR: [{ state: null }, { state: "" }] });
+  else if (state?.trim()) {
+    clauses.push({ OR: stateNamesForFilter(state).map((name) => ({ state: { equals: name, mode: "insensitive" } })) });
   }
-  return accessible;
+  return clauses.length ? { AND: clauses } : {};
 }
 
 function periodWhere(filters: ReportFilters, user: AuthUser) {
@@ -63,16 +69,18 @@ function periodWhere(filters: ReportFilters, user: AuthUser) {
     companyId: filters.companyId,
     cancelledAt: null,
     ...dateFilter,
-    store: scopedStore(user, filters.storeId),
+    store: scopedStore(user, filters.storeId, filters.state),
     ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
   };
 }
 
 export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
   const where = periodWhere(filters, user);
-  const bankScope = user.roleKey === "STORE_MANAGER" || user.storeIds.length > 0
-    ? { storeId: { in: user.storeIds.length ? user.storeIds : ["__none__"] } }
-    : {};
+  const bankScope = filters.storeId || filters.state
+    ? { store: scopedStore(user, filters.storeId, filters.state) }
+    : user.roleKey === "STORE_MANAGER" || user.storeIds.length > 0
+      ? { storeId: { in: user.storeIds.length ? user.storeIds : ["__none__"] } }
+      : {};
   if (filters.bankAccountId) {
     const account = await prisma.bankAccount.findUnique({ where: { id: filters.bankAccountId } });
     if (!account) throw new ApiError(404, "Bank account not found", "not_found");
@@ -124,11 +132,11 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
   }
 
   const [storesCount, employeesCount] = await Promise.all([
-    prisma.store.count({ where: { companyId: filters.companyId, ...scopedStore(user, filters.storeId) } }),
+    prisma.store.count({ where: { companyId: filters.companyId, ...scopedStore(user, filters.storeId, filters.state) } }),
     prisma.employee.count({
       where: {
         status: "ACTIVE",
-        store: { companyId: filters.companyId, ...scopedStore(user, filters.storeId) },
+        store: { companyId: filters.companyId, ...scopedStore(user, filters.storeId, filters.state) },
       },
     }),
   ]);
@@ -171,7 +179,7 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     where: {
       companyId: filters.companyId,
       cancelledAt: null,
-      store: scopedStore(user, filters.storeId),
+      store: scopedStore(user, filters.storeId, filters.state),
       ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
       OR: trendPeriods.map((p) => ({ billingYear: p.year, billingMonth: p.month })),
     },
@@ -247,7 +255,7 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
       companyId: filters.companyId,
       cancelledAt: null,
       hasAmount: true,
-      store: scopedStore(user, filters.storeId),
+      store: scopedStore(user, filters.storeId, filters.state),
     },
     select: { totalAmountCents: true, paidCents: true, dueDate: true },
   });
@@ -408,7 +416,7 @@ export function summarizeRows(rows: PayableReportRow[]) {
 
 export async function getAgingReport(
   user: AuthUser,
-  filters: Pick<ReportFilters, "companyId" | "storeId" | "categoryId">,
+  filters: Pick<ReportFilters, "companyId" | "state" | "storeId" | "categoryId">,
 ) {
   assertCompanyAccess(user, filters.companyId);
   const payables = await prisma.payable.findMany({
@@ -416,7 +424,7 @@ export async function getAgingReport(
       companyId: filters.companyId,
       cancelledAt: null,
       hasAmount: true,
-      store: scopedStore(user, filters.storeId),
+      store: scopedStore(user, filters.storeId, filters.state),
       ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
     },
     include: { store: true, category: true },
@@ -485,7 +493,7 @@ export async function getExpenseMatrix(user: AuthUser, filters: ReportFilters) {
   const categories = await prisma.expenseCategory.findMany({ orderBy: { sortOrder: "asc" } });
   const codeByCategoryId = new Map(categories.map((c) => [c.id, c.code]));
   const stores = await prisma.store.findMany({
-    where: { companyId: filters.companyId, ...scopedStore(user, filters.storeId) },
+    where: { companyId: filters.companyId, ...scopedStore(user, filters.storeId, filters.state) },
     orderBy: { code: "asc" },
   });
 
@@ -631,7 +639,13 @@ export async function getStoreFinancialProfile(user: AuthUser, storeId: string) 
   };
 }
 
-export async function getMonthlyExpenseComparison(user: AuthUser, companyId: string, year: number, month: number) {
+export async function getMonthlyExpenseComparison(
+  user: AuthUser,
+  companyId: string,
+  year: number,
+  month: number,
+  filters: Pick<ReportFilters, "state" | "storeId"> = {},
+) {
   assertCompanyAccess(user, companyId);
   if (!Number.isInteger(year) || year < 2000 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
     throw new ApiError(400, "Invalid comparison period", "invalid_period");
@@ -644,7 +658,7 @@ export async function getMonthlyExpenseComparison(user: AuthUser, companyId: str
     where: {
       companyId,
       cancelledAt: null,
-      store: accessibleStoreFilter(user),
+      store: scopedStore(user, filters.storeId, filters.state),
       OR: periods.map((p) => ({ billingYear: p.year, billingMonth: p.month })),
     },
     include: { category: true, store: true },
