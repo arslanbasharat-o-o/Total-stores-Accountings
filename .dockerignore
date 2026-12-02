@@ -1,0 +1,31 @@
+# Dependencies and build output (rebuilt inside the image)
+node_modules
+.next
+out
+build
+dist
+
+# Version control and local tooling
+.git
+.gitignore
+.DS_Store
+tsconfig.tsbuildinfo
+.vitest
+coverage
+
+# Secrets — never ship these into the image
+.env
+.env.local
+.env.*.local
+
+# Runtime data that must live on a volume, not in the image
+storage
+
+# Logs and local docs
+*.log
+docs
+
+# Container orchestration (not needed inside the image)
+Dockerfile
+docker-compose.yml
+.dockerignore

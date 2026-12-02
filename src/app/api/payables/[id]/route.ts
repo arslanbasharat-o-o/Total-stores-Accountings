@@ -1,0 +1,36 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { withApi, requireApiUser, readJson } from "@/lib/api";
+import { PERMISSIONS } from "@/lib/constants";
+import { updatePayable } from "@/server/services/payables";
+import { getPayableDetail } from "@/server/services/payablesQuery";
+
+export const runtime = "nodejs";
+
+type Ctx = { params: Promise<{ id: string }> };
+
+export const GET = withApi<Ctx>(async (_req, ctx) => {
+  const user = await requireApiUser(PERMISSIONS.PAYABLE_VIEW);
+  const { id } = await ctx.params;
+  return NextResponse.json({ data: await getPayableDetail(user, id) });
+});
+
+export const PATCH = withApi<Ctx>(async (req: NextRequest, ctx) => {
+  const user = await requireApiUser(PERMISSIONS.PAYABLE_EDIT);
+  const { id } = await ctx.params;
+  const body = await readJson<Record<string, unknown>>(req);
+  const updated = await updatePayable(
+    user,
+    id,
+    {
+      description: body.description === undefined ? undefined : String(body.description),
+      dueDate: body.dueDate ? new Date(String(body.dueDate)) : undefined,
+      invoiceNumber: body.invoiceNumber === undefined ? undefined : (body.invoiceNumber as string | null),
+      invoiceDate: body.invoiceDate === undefined ? undefined : body.invoiceDate ? new Date(String(body.invoiceDate)) : null,
+      amountCents: body.amountCents === undefined ? undefined : Number(body.amountCents),
+      vendorId: body.vendorId === undefined ? undefined : (body.vendorId as string | null),
+      notes: body.notes === undefined ? undefined : (body.notes as string | null),
+    },
+    body.reason as string | undefined,
+  );
+  return NextResponse.json({ data: updated });
+});

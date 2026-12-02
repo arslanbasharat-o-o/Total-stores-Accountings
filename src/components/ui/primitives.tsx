@@ -1,0 +1,285 @@
+"use client";
+
+import * as React from "react";
+import { cn } from "@/lib/utils";
+import { formatCents } from "@/lib/money";
+import { Button } from "@/components/ui/button";
+
+const INPUT_CLASS =
+  "h-11 w-full rounded-lg border border-border bg-input px-3 py-2 text-base text-foreground shadow-neu-inset outline-none transition-colors duration-150 ease-out placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:cursor-not-allowed disabled:bg-muted sm:text-sm";
+
+interface FieldControl {
+  id: string;
+  describedBy?: string;
+  invalid?: boolean;
+}
+
+export const FieldControlContext = React.createContext<FieldControl | null>(null);
+
+function mergeDescribedBy(...values: (string | undefined)[]) {
+  const ids = values.flatMap((value) => value?.split(/\s+/) ?? []).filter(Boolean);
+  return ids.length ? Array.from(new Set(ids)).join(" ") : undefined;
+}
+
+function hasRequiredControl(children: React.ReactNode): boolean {
+  return React.Children.toArray(children).some((child) => {
+    if (!React.isValidElement(child)) return false;
+    const props = child.props as { required?: boolean; children?: React.ReactNode };
+    return Boolean(props.required) || hasRequiredControl(props.children);
+  });
+}
+
+export function Money({
+  cents,
+  className,
+  tone,
+}: {
+  cents: number;
+  className?: string;
+  tone?: "muted";
+}) {
+  return (
+    <span
+      className={cn(
+        "tabular-nums",
+        tone === "muted" && "text-muted-foreground",
+        cents < 0 && "text-danger",
+        className,
+      )}
+    >
+      {formatCents(cents)}
+    </span>
+  );
+}
+
+export function Field({
+  label,
+  hint,
+  error,
+  children,
+  className,
+}: {
+  label: string;
+  hint?: string;
+  error?: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const id = React.useId();
+  const hintId = hint ? id + "-hint" : undefined;
+  const errorId = error ? id + "-error" : undefined;
+  const describedBy = mergeDescribedBy(hintId, errorId);
+  const context = { id, describedBy, invalid: Boolean(error) };
+  const required = hasRequiredControl(children);
+  const connectedChildren = React.Children.map(children, (child) => {
+    if (!React.isValidElement(child) || typeof child.type !== "string") return child;
+    if (!["input", "select", "textarea"].includes(child.type)) return child;
+    const props = child.props as React.HTMLAttributes<HTMLElement>;
+    return React.cloneElement(child as React.ReactElement<React.HTMLAttributes<HTMLElement>>, {
+      id: props.id ?? id,
+      "aria-describedby": mergeDescribedBy(props["aria-describedby"], describedBy),
+      "aria-invalid": error ? true : props["aria-invalid"],
+    });
+  });
+
+  return (
+    <div className={className}>
+      <label htmlFor={id} className="mb-2 block text-sm font-medium text-foreground">
+        {label}
+        {required && (
+          <>
+            <span aria-hidden="true"> *</span>
+            <span className="sr-only"> (required)</span>
+          </>
+        )}
+      </label>
+      <FieldControlContext.Provider value={context}>{connectedChildren}</FieldControlContext.Provider>
+      {hint && <p id={hintId} className="readable-copy mt-2 max-w-prose text-xs leading-relaxed text-muted-foreground">{hint}</p>}
+      {error && <p id={errorId} className="readable-copy mt-2 max-w-prose text-xs leading-relaxed text-danger" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
+  ({ className, id, "aria-describedby": describedBy, "aria-invalid": invalid, ...props }, ref) => {
+    const field = React.useContext(FieldControlContext);
+    return (
+      <input
+        ref={ref}
+        id={id ?? field?.id}
+        aria-describedby={mergeDescribedBy(field?.describedBy, describedBy)}
+        aria-invalid={invalid ?? field?.invalid ?? undefined}
+        {...props}
+        className={cn(INPUT_CLASS, className)}
+      />
+    );
+  },
+);
+Input.displayName = "Input";
+
+export const Textarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(
+  ({ className, id, "aria-describedby": describedBy, "aria-invalid": invalid, ...props }, ref) => {
+    const field = React.useContext(FieldControlContext);
+    return (
+      <textarea
+        ref={ref}
+        id={id ?? field?.id}
+        aria-describedby={mergeDescribedBy(field?.describedBy, describedBy)}
+        aria-invalid={invalid ?? field?.invalid ?? undefined}
+        {...props}
+        className={cn(INPUT_CLASS, "min-h-[80px]", className)}
+      />
+    );
+  },
+);
+Textarea.displayName = "Textarea";
+
+export function Table({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className={cn("w-full border-collapse text-left text-sm", className)}>{children}</table>
+    </div>
+  );
+}
+
+export function Th({
+  children,
+  className,
+  align = "left",
+}: {
+  children?: React.ReactNode;
+  className?: string;
+  align?: "left" | "right";
+}) {
+  return (
+    <th
+      scope="col"
+      className={cn(
+        "border-b border-border bg-muted/50 px-4 py-3 text-xs font-medium text-muted-foreground",
+        align === "right" && "text-right",
+        className,
+      )}
+    >
+      {children}
+    </th>
+  );
+}
+
+export function Td({
+  children,
+  className,
+  align = "left",
+}: {
+  children?: React.ReactNode;
+  className?: string;
+  align?: "left" | "right";
+}) {
+  return (
+    <td
+      className={cn(
+        "border-b border-border/70 px-4 py-3 align-middle text-card-foreground",
+        align === "right" && "text-right tabular-nums",
+        className,
+      )}
+    >
+      {children}
+    </td>
+  );
+}
+
+export function EmptyState({
+  title,
+  description,
+  action,
+}: {
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center px-6 py-10 text-center" role="status" aria-live="polite" aria-atomic="true">
+      <p className="text-balance text-sm font-medium text-foreground">{title}</p>
+      {description && <p className="readable-copy mt-1 max-w-prose text-pretty text-xs leading-relaxed text-muted-foreground">{description}</p>}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+export function StepProgress({ step, total, label }: { step: number; total: number; label: string }) {
+  const progress = Math.min(100, Math.max(0, Math.round((step / total) * 100)));
+  return (
+    <div className="mb-4 max-w-prose" aria-label={`Step ${step} of ${total}: ${label}`}>
+      <div className="mb-2 flex items-center justify-between gap-3 text-xs">
+        <p className="font-medium text-foreground">Step {step} of {total}: {label}</p>
+        <span className="shrink-0 tabular-nums text-muted-foreground">{progress}%</span>
+      </div>
+      <div
+        className="h-1.5 overflow-hidden rounded-full border border-border bg-muted"
+        role="progressbar"
+        aria-label={`Step ${step} of ${total}`}
+        aria-valuemin={1}
+        aria-valuemax={total}
+        aria-valuenow={step}
+      >
+        <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${progress}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export function Alert({
+  tone = "info",
+  title,
+  children,
+  className,
+}: {
+  tone?: "info" | "success" | "warning" | "error";
+  title?: string;
+  children?: React.ReactNode;
+  className?: string;
+}) {
+  const tones = {
+    info: "border-border bg-card text-foreground",
+    success: "border-border bg-card text-foreground",
+    warning: "border-warning/30 bg-warning/10 text-warning",
+    error: "border-destructive/30 bg-destructive/10 text-danger",
+  } as const;
+  return (
+    <div
+      className={cn("rounded-lg border px-4 py-3 text-sm shadow-neu", tones[tone], className)}
+      role={tone === "error" || tone === "warning" ? "alert" : "status"}
+    >
+      {title && <p className="font-medium">{title}</p>}
+      {children && <div className={cn(title && "mt-1", "readable-copy max-w-prose text-pretty text-xs leading-relaxed")}>{children}</div>}
+    </div>
+  );
+}
+
+export function Pagination({
+  page,
+  pageCount,
+  total,
+  onPage,
+}: {
+  page: number;
+  pageCount: number;
+  total: number;
+  onPage: (page: number) => void;
+}) {
+  if (pageCount <= 1) return null;
+  return (
+    <nav className="flex items-center justify-between gap-3 px-4 py-3 text-xs text-muted-foreground" aria-label="Pagination">
+      <span className="tabular-nums" aria-live="polite" aria-atomic="true">
+        Page {page} of {pageCount} · {total} {total === 1 ? "record" : "records"}
+      </span>
+      <div className="flex gap-1">
+        <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+          Previous
+        </Button>
+        <Button variant="secondary" size="sm" disabled={page >= pageCount} onClick={() => onPage(page + 1)}>
+          Next
+        </Button>
+      </div>
+    </nav>
+  );
+}

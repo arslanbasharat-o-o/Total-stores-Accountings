@@ -1,0 +1,558 @@
+"use client";
+
+import * as React from "react";
+import { Play } from "lucide-react";
+import { api, formatApiError, queryString } from "@/lib/client";
+import { formatCents, parseAmountToCents } from "@/lib/money";
+import { formatDate } from "@/lib/dates";
+import { EXCEPTION_TYPE_LABELS } from "@/lib/status";
+import { PERMISSIONS, PAYMENT_METHOD_LABELS } from "@/lib/constants";
+import { hasPermission } from "@/lib/auth/access";
+import { useApp } from "@/components/providers";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  EmptyState,
+  Field,
+  Input,
+  LoadingBlock,
+  Modal,
+  Money,
+  PageHeader,
+  Select,
+  StatCard,
+  TabNav,
+  Table,
+  Td,
+  Textarea,
+  Th,
+  toast,
+} from "@/components/ui";
+
+interface BankAccount {
+  id: string;
+  nickname: string;
+  institution: string;
+  last4: string;
+  type: string;
+}
+
+interface MatchRow {
+  id: string;
+  amountCents: number;
+  confidence: number;
+  confidenceBand: string;
+  status: string;
+  matchType: string;
+  scoreReasons: string[] | null;
+  createdAt: string;
+  payment: { id: string; reference: string; amountCents: number; paymentDate: string; } | null;
+  bankTransaction: { id: string; description: string; transactionDate: string; debitCents: number; bankAccount: BankAccount; };
+}
+
+interface UnmatchedTx {
+  id: string;
+  description: string;
+  transactionDate: string;
+  debitCents: number;
+  reconciledCents: number;
+  status: string;
+  checkNumber: string | null;
+  reference: string | null;
+  bankAccount: BankAccount;
+}
+
+interface ExceptionRow {
+  id: string;
+  type: string;
+  severity: string;
+  status: string;
+  title: string;
+  amountCents: number | null;
+}
+
+interface Overview {
+  matches: MatchRow[];
+  exceptions: ExceptionRow[];
+  unmatched: UnmatchedTx[];
+  statements: { id: string; fileName: string; status: string; bankAccount: BankAccount; }[];
+}
+
+export default function ReconciliationPage() {
+  const { companyId, user } = useApp();
+  const [data, setData] = React.useState<Overview | null>(null);
+  const [accounts, setAccounts] = React.useState<BankAccount[]>([]);
+  const [error, setError] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [tab, setTab] = React.useState("matches");
+  const [bankAccountId, setBankAccountId] = React.useState("");
+  const [running, setRunning] = React.useState(false);
+  const [runResult, setRunResult] = React.useState<string | null>(null);
+  const [action, setAction] = React.useState<{ type: "reverse"; match: MatchRow; } | { type: "missing" | "manual"; tx: UnmatchedTx; } | null>(null);
+
+  const canRun = hasPermission(user, PERMISSIONS.RECONCILIATION_RUN);
+
+  const load = React.useCallback(async () => {
+    if (!companyId) return;
+    setLoading(true);
+    try {
+      setData(await api.get<Overview>(`/api/reconciliation${queryString({ companyId })}`));
+      setError(null);
+    } catch (err) {
+      setError(formatApiError(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  React.useEffect(() => {
+    if (!companyId) return;
+    api
+      .get<BankAccount[]>(`/api/bank-accounts${queryString({ companyId })}`)
+      .then(setAccounts)
+      .catch(() => undefined);
+  }, [companyId]);
+
+  const run = async () => {
+    if (!companyId) return;
+    setRunning(true);
+    setRunResult(null);
+    setError(null);
+    try {
+      const result = await api.post<{
+        paymentsScanned: number;
+        transactionsScanned: number;
+        autoConfirmed: number;
+        suggested: number;
+        ambiguous: number;
+        unmatchedTransactions: number;
+        exceptionsCreated: number;
+        aiReviewed: number;
+        aiReviewStatus: "reviewed" | "no_recommendation" | "not_needed" | "not_configured" | "unavailable";
+      }>("/api/reconciliation/run", { companyId, bankAccountId: bankAccountId || undefined });
+      const aiNote = result.aiReviewStatus === "reviewed"
+        ? ` OpenAI reviewed ${result.aiReviewed} close candidate groups; all suggestions still need your approval.`
+        : result.aiReviewStatus === "not_configured"
+          ? " OpenAI matching is not configured; standard matching was used."
+          : result.aiReviewStatus === "unavailable"
+            ? " OpenAI could not review close matches; standard matching was used."
+            : "";
+      setRunResult(
+        `Checked ${result.paymentsScanned} payments and ${result.transactionsScanned} statement transactions. ${result.autoConfirmed} matched; ${result.suggested} need review.${aiNote}`,
+      );
+      toast.success(`Matching complete: ${result.autoConfirmed} matched, ${result.suggested} to review`);
+      await load();
+    } catch (err) {
+      const msg = formatApiError(err);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const confirm = async (match: MatchRow) => {
+    try {
+      await api.post(`/api/reconciliation/matches/${match.id}/confirm`);
+      toast.success("Match confirmed");
+      await load();
+    } catch (err) {
+      const msg = formatApiError(err);
+      setError(msg);
+      toast.error(msg);
+    }
+  };
+
+  if (!companyId) return <LoadingBlock />;
+
+  const suggested = data?.matches.filter((m) => m.status === "SUGGESTED") ?? [];
+  const confirmed = data?.matches.filter((m) => m.status === "CONFIRMED") ?? [];
+  const unmatchedValue = data?.unmatched.reduce((s, t) => s + (t.debitCents - t.reconciledCents), 0) ?? 0;
+
+  return (
+    <div>
+      <PageHeader
+        title="Match payments"
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter matches by statement source">
+              <option value="">All statement sources</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.nickname} ••••{a.last4}
+                </option>
+              ))}
+            </Select>
+            {canRun && (
+              <Button onClick={run} loading={running}>
+                <Play className="h-4 w-4" strokeWidth={1.5} /> Find matches
+              </Button>
+            )}
+          </div>
+        }
+      />
+
+      {error && <Alert tone="error" className="mb-4">{error}</Alert>}
+      {runResult && <Alert tone="success" className="mb-4">{runResult}</Alert>}
+
+      {data && (
+        <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+          <StatCard label="Suggested matches" value={suggested.length} tone="warning" />
+          <StatCard label="Confirmed matches" value={confirmed.length} tone="success" />
+          <StatCard label="Unmatched transactions" value={data.unmatched.length} />
+          <StatCard label="Unmatched value" value={<Money cents={unmatchedValue} />} />
+        </div>
+      )}
+
+      <div className="mb-4">
+        <TabNav
+          tabs={[
+            { key: "matches", label: "Matches", count: data?.matches.length },
+            { key: "unmatched", label: "Unmatched transactions", count: data?.unmatched.length },
+            { key: "exceptions", label: "Needs review", count: data?.exceptions.length },
+          ]}
+          active={tab}
+          onChange={setTab}
+        />
+      </div>
+
+      {loading && !data ? (
+        <LoadingBlock />
+      ) : !data ? null : tab === "matches" ? (
+        <Card className="overflow-hidden">
+          <CardHeader title="Reconciliation matches" />
+          {data.matches.length === 0 ? (
+            <EmptyState title="No matches yet" />
+          ) : (
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Payment</Th>
+                  <Th>Statement transaction</Th>
+                  <Th align="right">Amount</Th>
+                  <Th>Confidence</Th>
+                  <Th>Status</Th>
+                  <Th align="right">Actions</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.matches.map((m) => (
+                  <tr key={m.id} className="hover:bg-muted/40">
+                    <Td className="text-xs">
+                      {m.payment ? <span className="font-medium text-foreground">{m.payment.reference}</span> : <Badge tone="amber">No payment</Badge>}
+                      <p className="text-xs text-muted-foreground">{m.matchType}</p>
+                    </Td>
+                    <Td className="text-xs">
+                      <p className="line-clamp-2 max-w-[240px] break-words hyphens-auto text-pretty text-foreground">{m.bankTransaction.description}</p>
+                      <p className="text-xs text-muted-foreground">
+                        <span className="tabular-nums">{formatDate(m.bankTransaction.transactionDate)}</span> · {m.bankTransaction.bankAccount.nickname}
+                      </p>
+                    </Td>
+                    <Td align="right">{formatCents(m.amountCents)}</Td>
+                    <Td>
+                      <Badge tone={m.confidenceBand === "HIGH" ? "blue" : m.confidenceBand === "MEDIUM" ? "amber" : "neutral"}>
+                        {m.confidenceBand === "HIGH" ? "Strong" : m.confidenceBand === "MEDIUM" ? "Possible" : "Low"} · {m.confidence}%
+                      </Badge>
+                      {m.scoreReasons && m.scoreReasons.length > 0 && (
+                        <p className="mt-1 max-w-[220px] text-xs text-muted-foreground">{m.scoreReasons.slice(0, 2).join(", ")}</p>
+                      )}
+                    </Td>
+                    <Td>
+                      <Badge className="small-caps" tone={m.status === "CONFIRMED" ? "blue" : m.status === "SUGGESTED" ? "amber" : m.status === "REVERSED" ? "red" : "neutral"}>
+                        {m.status}
+                      </Badge>
+                    </Td>
+                    <Td align="right">
+                      <div className="flex justify-end gap-1">
+                        {m.status === "SUGGESTED" && hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && (
+                          <Button size="sm" onClick={() => confirm(m)}>
+                            Confirm
+                          </Button>
+                        )}
+                        {m.status === "CONFIRMED" && hasPermission(user, PERMISSIONS.RECONCILIATION_REVERSE) && (
+                          <Button size="sm" variant="ghost" onClick={() => setAction({ type: "reverse", match: m })}>
+                            Reverse
+                          </Button>
+                        )}
+                      </div>
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </Card>
+      ) : tab === "unmatched" ? (
+        <Card className="overflow-hidden">
+          <CardHeader title="Unmatched statement transactions" />
+          {data.unmatched.length === 0 ? (
+            <EmptyState title="Everything is matched" />
+          ) : (
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Date</Th>
+                  <Th>Description</Th>
+                  <Th>Statement source</Th>
+                  <Th align="right">Debit</Th>
+                  <Th align="right">Remaining</Th>
+                  <Th align="right">Actions</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.unmatched.map((t) => (
+                  <tr key={t.id} className="hover:bg-muted/40">
+                    <Td className="whitespace-nowrap text-xs">{formatDate(t.transactionDate)}</Td>
+                    <Td className="max-w-[300px] text-xs">
+                      <p className="line-clamp-2 break-words hyphens-auto text-pretty text-foreground">{t.description}</p>
+                      {t.checkNumber && <p className="text-xs text-muted-foreground">Check #{t.checkNumber}</p>}
+                    </Td>
+                    <Td className="text-xs">{t.bankAccount.nickname}</Td>
+                    <Td align="right">{formatCents(t.debitCents)}</Td>
+                    <Td align="right">{formatCents(t.debitCents - t.reconciledCents)}</Td>
+                    <Td align="right">
+                      {hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && (
+                        <div className="flex justify-end gap-1">
+                          <Button size="sm" variant="secondary" onClick={() => setAction({ type: "missing", tx: t })}>
+                            Record payment
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setAction({ type: "manual", tx: t })}>
+                            Manual match
+                          </Button>
+                        </div>
+                      )}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </Card>
+      ) : (
+        <Card className="overflow-hidden">
+          <CardHeader title="Items to review" />
+          {data.exceptions.length === 0 ? (
+            <EmptyState title="No open exceptions" />
+          ) : (
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Severity</Th>
+                  <Th>Title</Th>
+                  <Th>Type</Th>
+                  <Th align="right">Amount</Th>
+                  <Th>Status</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.exceptions.map((e) => (
+                  <tr key={e.id}>
+                    <Td>
+                      <Badge className="small-caps" tone={e.severity === "CRITICAL" || e.severity === "HIGH" ? "red" : e.severity === "MEDIUM" ? "amber" : "blue"}>{e.severity}</Badge>
+                    </Td>
+                    <Td className="text-xs font-medium text-foreground">{e.title}</Td>
+                    <Td className="text-xs text-muted-foreground">{EXCEPTION_TYPE_LABELS[e.type] ?? e.type}</Td>
+                    <Td align="right">{e.amountCents ? formatCents(e.amountCents) : "-"}</Td>
+                    <Td><Badge className="small-caps" tone="amber">{e.status}</Badge></Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </Card>
+      )}
+
+      {action && <ReconActionModal action={action} onClose={() => setAction(null)} onDone={load} companyId={companyId} accounts={accounts} />}
+    </div>
+  );
+}
+
+function ReconActionModal({
+  action,
+  onClose,
+  onDone,
+  companyId,
+  accounts,
+}: {
+  action: { type: "reverse"; match: MatchRow; } | { type: "missing" | "manual"; tx: UnmatchedTx; };
+  onClose: () => void;
+  onDone: () => void;
+  companyId: string;
+  accounts: BankAccount[];
+}) {
+  const [note, setNote] = React.useState("");
+  const [amount, setAmount] = React.useState("");
+  const [payableId, setPayableId] = React.useState("");
+  const [paymentId, setPaymentId] = React.useState("");
+  const [method, setMethod] = React.useState("ACH");
+  const [payables, setPayables] = React.useState<{ id: string; storeName: string; description: string; outstandingCents: number; }[]>([]);
+  const [payments, setPayments] = React.useState<{ id: string; reference: string; amountCents: number; verifiedCents: number; bankAccountId: string | null; }[]>([]);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (action.type === "reverse") return;
+    Promise.all([
+      api.get<{ rows: { id: string; storeName: string; description: string; outstandingCents: number; hasAmount: boolean; status: string; }[]; }>(
+        `/api/payables${queryString({ companyId, pageSize: 200 })}`,
+      ),
+      api.get<{ rows: { id: string; reference: string; amountCents: number; verifiedCents: number; bankAccountId: string | null; }[]; }>(
+        `/api/payments${queryString({ companyId, pageSize: 200 })}`,
+      ),
+    ])
+      .then(([p, pay]) => {
+        setPayables(
+          p.rows
+            .filter((r) => r.hasAmount && r.outstandingCents > 0 && r.status !== "CANCELLED")
+            .map((r) => ({ id: r.id, storeName: r.storeName, description: r.description, outstandingCents: r.outstandingCents })),
+        );
+        setPayments(pay.rows.filter((r) => r.amountCents - r.verifiedCents > 0));
+      })
+      .catch(() => undefined);
+  }, [action, companyId]);
+
+  const tx = action.type === "reverse" ? null : action.tx;
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (action.type === "reverse") {
+        if (note.trim().length < 3) throw new Error("A reversal reason is required");
+        await api.post(`/api/reconciliation/matches/${action.match.id}/reverse`, { reason: note });
+      } else if (action.type === "missing") {
+        if (!payableId) throw new Error("Select the payable this bank debit settles");
+        if (note.trim().length < 3) throw new Error("Review notes are required");
+        await api.post("/api/reconciliation/missing-payment", {
+          payableId,
+          bankTransactionId: action.tx.id,
+          amountCents: amount.trim() ? parseAmountToCents(amount) : undefined,
+          method,
+          notes: note,
+        });
+      } else {
+        if (!paymentId) throw new Error("Select the payment to match");
+        await api.post("/api/reconciliation/manual", {
+          paymentId,
+          bankTransactionId: action.tx.id,
+          amountCents: amount.trim() ? parseAmountToCents(amount) : undefined,
+          notes: note || undefined,
+        });
+      }
+      onDone();
+      toast.success(
+        action.type === "reverse"
+          ? "Match reversed"
+          : action.type === "missing"
+            ? "Payment recorded and matched"
+            : "Payment matched",
+      );
+      onClose();
+    } catch (err) {
+      const msg = formatApiError(err);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const title =
+    action.type === "reverse" ? "Reverse match" : action.type === "missing" ? "Record missing payment" : "Manually match payment";
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={title}
+      width="lg"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant={action.type === "reverse" ? "danger" : "primary"} onClick={submit} loading={busy}>
+            Confirm
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {error && <Alert tone="error">{error}</Alert>}
+        {action.type === "reverse" && (
+          <Alert tone="warning">This removes the statement match and reopens the bill.</Alert>
+        )}
+        {tx && (
+          <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm shadow-neu-inset">
+            <p className="text-xs font-medium text-foreground">{formatDate(tx.transactionDate)} · {formatCents(tx.debitCents)}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{tx.description}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {tx.bankAccount.nickname} ••••{tx.bankAccount.last4} · remaining {formatCents(tx.debitCents - tx.reconciledCents)}
+            </p>
+          </div>
+        )}
+
+        {action.type === "missing" && (
+          <>
+            <Field label="Payable">
+              <Select value={payableId} onChange={(e) => setPayableId(e.target.value)}>
+                <option value="">Select an open payable…</option>
+                {payables.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.storeName} · {p.description} · {formatCents(p.outstandingCents)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Amount" hint="Optional · max remaining">
+                <Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0.00" />
+              </Field>
+              <Field label="Method">
+                <Select value={method} onChange={(e) => setMethod(e.target.value)}>
+                  {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+          </>
+        )}
+
+        {action.type === "manual" && (
+          <>
+            <Field label="Existing payment">
+              <Select value={paymentId} onChange={(e) => setPaymentId(e.target.value)}>
+                <option value="">Select a payment…</option>
+                {payments
+                  .filter((p) => !p.bankAccountId || p.bankAccountId === tx?.bankAccount.id)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.reference} · {formatCents(p.amountCents - p.verifiedCents)} unverified
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+            <Field label="Amount" hint="Optional · max matchable">
+              <Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0.00" />
+            </Field>
+          </>
+        )}
+
+        <Field label={action.type === "reverse" ? "Reason" : "Notes"}>
+          <Textarea value={note} onChange={(e) => setNote(e.target.value)} className="min-h-[80px]" />
+        </Field>
+        {accounts.length === 0 && <p className="text-xs text-muted-foreground">No statement sources loaded</p>}
+      </div>
+    </Modal>
+  );
+}

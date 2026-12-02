@@ -1,0 +1,72 @@
+"use client";
+
+import * as React from "react";
+import { cn } from "@/lib/utils";
+
+export function Card({ className, children }: { className?: string; children: React.ReactNode }) {
+  return (
+    <div className={cn("rounded-xl border border-border bg-card text-card-foreground shadow-neu", className)}>
+      {children}
+    </div>
+  );
+}
+
+export function CardHeader({
+  title,
+  action,
+}: {
+  title: React.ReactNode;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
+      <h2 className="line-clamp-2 min-w-0 flex-1 text-balance text-base font-medium leading-[1.25] text-card-foreground">{title}</h2>
+      {action}
+    </div>
+  );
+}
+
+export function PageHeader({
+  title,
+  actions,
+}: {
+  title: string;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+      <div className="min-w-0 flex-1">
+        <h1 className="page-title line-clamp-2 text-balance font-medium text-foreground">{title}</h1>
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export function StatCard({
+  label,
+  value,
+  hint,
+  tone = "default",
+}: {
+  label: string;
+  value: React.ReactNode;
+  hint?: React.ReactNode;
+  tone?: "default" | "success" | "warning" | "danger";
+}) {
+  const tones: Record<string, string> = {
+    default: "text-card-foreground",
+    success: "text-success",
+    warning: "text-warning",
+    danger: "text-danger",
+  };
+  return (
+    <Card className="p-5">
+      <p className="text-xs font-medium leading-none text-muted-foreground">{label}</p>
+      <p className={cn("mt-2 font-sans text-2xl font-medium leading-none tabular-nums sm:text-[28px]", tones[tone])}>
+        {value}
+      </p>
+      {hint && <p className="readable-copy mt-2 text-xs leading-[1.4] text-muted-foreground">{hint}</p>}
+    </Card>
+  );
+}

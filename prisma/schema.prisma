@@ -1,0 +1,1131 @@
+// ---------------------------------------------------------------------------
+// Total Stores Management
+// Multi-store Accounts Payable, Expense Management & Bank Reconciliation
+//
+// All monetary values are stored as INTEGER MINOR UNITS (cents).
+// This guarantees exact arithmetic; no floating point is used for money.
+// ---------------------------------------------------------------------------
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===========================================================================
+// Enums
+// ===========================================================================
+
+enum StoreStatus {
+  ACTIVE
+  INACTIVE
+  CLOSED
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  ON_LEAVE
+  TERMINATED
+}
+
+enum SalaryType {
+  FIXED
+  HOURLY
+}
+
+enum PayableSource {
+  RECURRING
+  MANUAL
+  SALARY
+  IMPORT
+  ONE_TIME
+  ADJUSTMENT
+}
+
+enum ExpenseType {
+  FIXED
+  VARIABLE
+  ONE_TIME
+}
+
+enum BillingFrequency {
+  MONTHLY
+  QUARTERLY
+  SEMI_ANNUAL
+  ANNUAL
+  WEEKLY
+}
+
+enum ObligationStatus {
+  AWAITING_AMOUNT
+  UPCOMING
+  DUE
+  OVERDUE
+  CANCELLED
+}
+
+enum PayablePaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  OVERPAID
+  REVERSED
+}
+
+enum BankStatus {
+  UNRECONCILED
+  PARTIALLY_RECONCILED
+  RECONCILED
+  CASH_EVIDENCE_VERIFIED
+}
+
+enum ApprovalStatus {
+  NOT_REQUIRED
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum PaymentMethod {
+  CHECK
+  ACH
+  CREDIT_CARD
+  DEBIT_CARD
+  WIRE
+  CASH
+  ONLINE
+  OTHER
+}
+
+enum PaymentState {
+  RECORDED
+  APPROVED
+  REVERSED
+  FAILED
+}
+
+enum PayeeType {
+  VENDOR
+  EMPLOYEE
+  OTHER
+}
+
+enum ImportStatus {
+  UPLOADED
+  PREVIEWED
+  CONFIRMED
+  FAILED
+}
+
+enum SalaryRecordStatus {
+  PENDING
+  PAID
+  CANCELLED
+}
+
+enum BankAccountType {
+  CHECKING
+  SAVINGS
+  CREDIT_CARD
+  DEBIT_CARD
+  OTHER
+}
+
+enum StatementStatus {
+  UPLOADED
+  PROCESSING
+  IMPORTED
+  NEEDS_REVIEW
+  FAILED
+}
+
+enum BankTransactionType {
+  DEBIT
+  CREDIT
+  TRANSFER
+  REFUND
+  FEE
+  REVERSAL
+  OTHER
+}
+
+enum BankTxStatus {
+  UNRECONCILED
+  PARTIALLY_RECONCILED
+  RECONCILED
+  EXCLUDED
+}
+
+enum MatchType {
+  ONE_TO_ONE
+  ONE_TO_MANY
+  MANY_TO_ONE
+  PARTIAL
+  CROSS_MONTH
+  MISSING_PAYMENT
+  REFUND
+  REVERSAL
+}
+
+enum ConfidenceBand {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum MatchStatus {
+  SUGGESTED
+  CONFIRMED
+  REJECTED
+  REVERSED
+}
+
+enum ExceptionType {
+  MARKED_PAID_NOT_IN_BANK
+  BANK_PAYMENT_NOT_RECORDED
+  AMOUNT_MISMATCH
+  PARTIAL_SETTLEMENT
+  DUPLICATE_PAYMENT
+  DUPLICATE_BANK_TRANSACTION
+  WRONG_VENDOR
+  WRONG_ACCOUNT
+  OVERPAYMENT
+  UNDERPAYMENT
+  UNIDENTIFIED_BANK_TRANSACTION
+  RETURNED_CHECK
+  REVERSED_ACH
+  MISSING_BANK_STATEMENT
+  INCOMPLETE_STATEMENT_COVERAGE
+  MISSING_EXPENSE_AMOUNT
+  UNPAID_SALARY
+  UNPAID_RECURRING_EXPENSE
+  MULTI_MONTH_OVERDUE
+  STATEMENT_BALANCE_MISMATCH
+  IMPORT_ERROR
+}
+
+enum ExceptionStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+  REOPENED
+  IGNORED
+}
+
+enum Severity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum NotificationType {
+  UPCOMING_PAYMENT
+  OVERDUE_PAYABLE
+  MISSING_SALARY_UPLOAD
+  MISSING_BANK_STATEMENT
+  MISSING_VARIABLE_AMOUNT
+  AWAITING_CLEARANCE
+  DUPLICATE_PAYMENT
+  RECONCILIATION_MISMATCH
+  MULTI_MONTH_OVERDUE
+  UNRESOLVED_EXCEPTION
+  MONTH_CLOSED
+  SYSTEM
+}
+
+enum PeriodStatus {
+  OPEN
+  CLOSED
+  REOPENED
+}
+
+// ===========================================================================
+// Organisation & access
+// ===========================================================================
+
+model Company {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  taxId        String?
+  currency     String   @default("USD")
+  timezone     String   @default("America/Chicago")
+  addressLine1 String?
+  addressLine2 String?
+  city         String?
+  state        String?
+  postalCode   String?
+  country      String?
+  phone        String?
+  email        String?
+  logoUrl      String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  stores           Store[]
+  vendors          Vendor[]
+  recurring        RecurringExpenseTemplate[]
+  payables         Payable[]
+  payments         Payment[]
+  bankAccounts     BankAccount[]
+  salaryImports    SalaryImport[]
+  exceptions       ReconciliationException[]
+  settings         SystemSetting[]
+  financialPeriods FinancialPeriod[]
+
+  @@index([active])
+}
+
+model Store {
+  id           String      @id @default(cuid())
+  companyId    String
+  company      Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  code         String
+  name         String
+  storeNumber  String?
+  addressLine1 String?
+  addressLine2 String?
+  city         String?
+  state        String?
+  postalCode   String?
+  country      String?
+  phone        String?
+  email        String?
+  managerId    String?
+  manager      User?       @relation("StoreManager", fields: [managerId], references: [id], onDelete: SetNull)
+  managerName  String?
+  openingDate  DateTime?
+  closingDate  DateTime?
+  status       StoreStatus @default(ACTIVE)
+  currency     String      @default("USD")
+  notes        String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  userAssignments     UserStoreAssignment[]
+  employees           Employee[]
+  employeeAssignments EmployeeStoreAssignment[]
+  recurring           RecurringExpenseTemplate[]
+  payables            Payable[]
+  salaryRecords       SalaryRecord[]
+  salaryImports       SalaryImport[]
+  bankAccounts        BankAccount[]
+  exceptions          ReconciliationException[]
+  notifications       Notification[]
+
+  @@unique([companyId, code])
+  @@index([companyId, status])
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  key         String           @unique
+  name        String
+  description String?
+  isSystem    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  permissions RolePermission[]
+  users       User[]
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  key         String           @unique
+  group       String
+  description String
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  username           String?   @unique
+  name               String
+  passwordHash       String
+  roleId             String
+  role               Role      @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  isActive           Boolean   @default(true)
+  mustChangePassword Boolean   @default(false)
+  twoFactorEnabled   Boolean   @default(false)
+  twoFactorSecret    String?
+  lastLoginAt        DateTime?
+  failedAttempts     Int       @default(0)
+  lockedUntil        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  storeAssignments         UserStoreAssignment[]
+  managedStores            Store[]                   @relation("StoreManager")
+  sessions                 Session[]
+  loginActivities          LoginActivity[]
+  passwordResets           PasswordResetToken[]
+  payablesCreated          Payable[]                 @relation("PayableCreatedBy")
+  adjustmentsCreated       PayableAdjustment[]       @relation("AdjustmentCreatedBy")
+  adjustmentsApproved      PayableAdjustment[]       @relation("AdjustmentApprovedBy")
+  paymentsRecorded         Payment[]                 @relation("PaymentRecordedBy")
+  paymentsApproved         Payment[]                 @relation("PaymentApprovedBy")
+  salaryImports            SalaryImport[]
+  statementsUploaded       BankStatement[]
+  financialPeriodsClosed   FinancialPeriod[]         @relation("FinancialPeriod_closedByIdToUser")
+  financialPeriodsReopened FinancialPeriod[]         @relation("FinancialPeriod_reopenedByIdToUser")
+  monthlyClosingsClosed    MonthlyClosing[]          @relation("MonthlyClosing_closedByIdToUser")
+  monthlyClosingsReopened  MonthlyClosing[]          @relation("MonthlyClosing_reopenedByIdToUser")
+  attachments              Attachment[]
+  notifications            Notification[]
+  auditLogs                AuditLog[]
+  exceptionsAssigned       ReconciliationException[] @relation("ExceptionAssignedTo")
+  exceptionsResolved       ReconciliationException[] @relation("ExceptionResolvedBy")
+  matchesCreated           ReconciliationMatch[]     @relation("MatchCreatedBy")
+  matchesConfirmed         ReconciliationMatch[]     @relation("MatchConfirmedBy")
+  settingsUpdated          SystemSetting[]           @relation("SettingUpdatedBy")
+
+  @@index([roleId, isActive])
+}
+
+model Session {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  ip         String?
+  userAgent  String?
+  lastSeenAt DateTime  @default(now())
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, expiresAt])
+}
+
+model LoginActivity {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  email     String
+  success   Boolean
+  ip        String?
+  userAgent String?
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model UserStoreAssignment {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, storeId])
+}
+
+// ===========================================================================
+// People & payees
+// ===========================================================================
+
+model Employee {
+  id                  String         @id @default(cuid())
+  employeeNumber      String         @unique
+  name                String
+  storeId             String?
+  store               Store?         @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  email               String?
+  phone               String?
+  employmentStartDate DateTime
+  employmentEndDate   DateTime?
+  status              EmployeeStatus @default(ACTIVE)
+  salaryType          SalaryType     @default(FIXED)
+  fixedSalaryCents    Int?
+  hourlyRateCents     Int?
+  paymentMethod       PaymentMethod?
+  payrollRef          String?
+  bankAccountLast4    String?
+  notes               String?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  storeAssignments EmployeeStoreAssignment[]
+  salaryRecords    SalaryRecord[]
+  payables         Payable[]
+  payments         Payment[]
+
+  @@index([storeId, status])
+}
+
+model EmployeeStoreAssignment {
+  id                String    @id @default(cuid())
+  employeeId        String
+  employee          Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  storeId           String
+  store             Store     @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  effectiveFrom     DateTime
+  effectiveTo       DateTime?
+  allocationPercent Int       @default(100)
+  createdAt         DateTime  @default(now())
+
+  @@unique([employeeId, storeId, effectiveFrom])
+  @@index([storeId, effectiveFrom])
+}
+
+model Vendor {
+  id                     String         @id @default(cuid())
+  companyId              String
+  company                Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  code                   String
+  name                   String
+  category               String?
+  contactName            String?
+  email                  String?
+  phone                  String?
+  address                String?
+  accountNumber          String?
+  preferredPaymentMethod PaymentMethod?
+  defaultTermsDays       Int            @default(30)
+  notes                  String?
+  active                 Boolean        @default(true)
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+
+  aliases   VendorAlias[]
+  recurring RecurringExpenseTemplate[]
+  payables  Payable[]
+  payments  Payment[]
+
+  @@unique([companyId, code])
+  @@index([companyId, name])
+}
+
+model VendorAlias {
+  id       String @id @default(cuid())
+  vendorId String
+  vendor   Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  alias    String
+
+  @@unique([vendorId, alias])
+  @@index([alias])
+}
+
+// ===========================================================================
+// Categories & recurring templates
+// ===========================================================================
+
+model ExpenseCategory {
+  id          String       @id @default(cuid())
+  code        String       @unique
+  name        String
+  description String?
+  defaultType ExpenseType?
+  isSystem    Boolean      @default(false)
+  active      Boolean      @default(true)
+  sortOrder   Int          @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  recurring RecurringExpenseTemplate[]
+  payables  Payable[]
+
+  @@index([active, sortOrder])
+}
+
+model RecurringExpenseTemplate {
+  id                  String           @id @default(cuid())
+  companyId           String
+  company             Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  storeId             String
+  store               Store            @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  categoryId          String
+  category            ExpenseCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  vendorId            String?
+  vendor              Vendor?          @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  name                String
+  expenseType         ExpenseType      @default(FIXED)
+  defaultAmountCents  Int?
+  frequency           BillingFrequency @default(MONTHLY)
+  dueDay              Int              @default(10)
+  startDate           DateTime
+  endDate             DateTime?
+  paymentMethod       PaymentMethod?
+  bankAccountId       String?
+  bankAccount         BankAccount?     @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  accountReference    String?
+  expectedDescription String?
+  notes               String?
+  active              Boolean          @default(true)
+  lastGeneratedYear   Int?
+  lastGeneratedMonth  Int?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  payables    Payable[]
+  attachments Attachment[]
+
+  @@unique([storeId, categoryId, name])
+  @@index([companyId, active])
+  @@index([storeId])
+}
+
+// ===========================================================================
+// Accounts payable
+// ===========================================================================
+
+model Payable {
+  id                  String                    @id @default(cuid())
+  companyId           String
+  company             Company                   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  storeId             String
+  store               Store                     @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  categoryId          String
+  category            ExpenseCategory           @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  vendorId            String?
+  vendor              Vendor?                   @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  employeeId          String?
+  employee            Employee?                 @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  salaryRecordId      String?                   @unique
+  salaryRecord        SalaryRecord?             @relation(fields: [salaryRecordId], references: [id], onDelete: SetNull)
+  recurringTemplateId String?
+  recurringTemplate   RecurringExpenseTemplate? @relation(fields: [recurringTemplateId], references: [id], onDelete: SetNull)
+
+  source        PayableSource @default(MANUAL)
+  billingYear   Int
+  billingMonth  Int
+  invoiceNumber String?
+  invoiceDate   DateTime?
+  dueDate       DateTime
+  description   String
+  notes         String?
+  currency      String        @default("USD")
+
+  originalAmountCents Int @default(0)
+  adjustmentCents     Int @default(0)
+  totalAmountCents    Int @default(0)
+  paidCents           Int @default(0)
+  verifiedCents       Int @default(0)
+  cashVerifiedCents   Int @default(0)
+  reversedCents       Int @default(0)
+
+  obligationStatus ObligationStatus     @default(UPCOMING)
+  paymentStatus    PayablePaymentStatus @default(UNPAID)
+  bankStatus       BankStatus           @default(UNRECONCILED)
+  approvalStatus   ApprovalStatus       @default(NOT_REQUIRED)
+
+  paymentMismatch    Boolean @default(false)
+  duplicateSuspected Boolean @default(false)
+  hasAmount          Boolean @default(true)
+
+  cancelledAt  DateTime?
+  cancelReason String?
+  version      Int       @default(0)
+
+  createdById String?
+  createdBy   User?    @relation("PayableCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  adjustments               PayableAdjustment[]
+  allocations               PaymentAllocation[]
+  reconciliationAllocations ReconciliationAllocation[]
+  exceptions                ReconciliationException[]
+  attachments               Attachment[]
+  notifications             Notification[]
+
+  @@unique([recurringTemplateId, billingYear, billingMonth])
+  @@index([companyId, billingYear, billingMonth])
+  @@index([storeId, dueDate])
+  @@index([storeId, categoryId, billingYear, billingMonth])
+  @@index([paymentStatus, bankStatus])
+  @@index([obligationStatus, dueDate])
+}
+
+model PayableAdjustment {
+  id           String   @id @default(cuid())
+  payableId    String
+  payable      Payable  @relation(fields: [payableId], references: [id], onDelete: Cascade)
+  amountCents  Int
+  reason       String
+  createdById  String?
+  createdBy    User?    @relation("AdjustmentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedById String?
+  approvedBy   User?    @relation("AdjustmentApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  @@index([payableId])
+}
+
+// ===========================================================================
+// Salaries
+// ===========================================================================
+
+model SalaryImport {
+  id               String       @id @default(cuid())
+  companyId        String
+  company          Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  storeId          String?
+  store            Store?       @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  status           ImportStatus @default(UPLOADED)
+  fileName         String
+  storedPath       String?
+  fileHash         String
+  periodYear       Int
+  periodMonth      Int
+  mapping          Json?
+  rowCount         Int          @default(0)
+  validCount       Int          @default(0)
+  errorCount       Int          @default(0)
+  totalSalaryCents Int          @default(0)
+  uploadedById     String?
+  uploadedBy       User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt        DateTime     @default(now())
+  confirmedAt      DateTime?
+
+  rows          SalaryImportRow[]
+  salaryRecords SalaryRecord[]
+
+  @@index([companyId, periodYear, periodMonth])
+  @@index([fileHash])
+}
+
+model SalaryImportRow {
+  id             String       @id @default(cuid())
+  importId       String
+  import         SalaryImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+  rowNumber      Int
+  raw            Json
+  employeeId     String?
+  employeeName   String?
+  storeCode      String?
+  periodYear     Int?
+  periodMonth    Int?
+  netSalaryCents Int?
+  dueDate        DateTime?
+  valid          Boolean      @default(false)
+  errors         Json?
+  salaryRecordId String?
+
+  @@index([importId, rowNumber])
+}
+
+model SalaryRecord {
+  id                     String             @id @default(cuid())
+  employeeId             String
+  employee               Employee           @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  storeId                String
+  store                  Store              @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  periodYear             Int
+  periodMonth            Int
+  workingHours           Int?
+  // Exact fractional hours in 1/100-hour units; preserves the legacy whole-hour field.
+  workingHoursHundredths Int?
+  regularCents           Int?
+  overtimeCents          Int?
+  bonusCents             Int?
+  deductionsCents        Int?
+  netSalaryCents         Int
+  dueDate                DateTime
+  status                 SalaryRecordStatus @default(PENDING)
+  importId               String?
+  import                 SalaryImport?      @relation(fields: [importId], references: [id], onDelete: SetNull)
+  notes                  String?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  payable Payable?
+
+  @@unique([employeeId, storeId, periodYear, periodMonth])
+  @@index([periodYear, periodMonth])
+  @@index([storeId, periodYear, periodMonth])
+}
+
+// ===========================================================================
+// Payments
+// ===========================================================================
+
+model Payment {
+  id                String         @id @default(cuid())
+  reference         String         @unique
+  companyId         String
+  company           Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  payeeType         PayeeType      @default(VENDOR)
+  vendorId          String?
+  vendor            Vendor?        @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  employeeId        String?
+  employee          Employee?      @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  bankAccountId     String?
+  bankAccount       BankAccount?   @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  method            PaymentMethod
+  paymentDate       DateTime
+  amountCents       Int
+  checkNumber       String?
+  achReference      String?
+  transactionRef    String?
+  memo              String?
+  state             PaymentState   @default(RECORDED)
+  verifiedCents     Int            @default(0)
+  cashVerifiedCents Int            @default(0)
+  reversedCents     Int            @default(0)
+  approvalStatus    ApprovalStatus @default(NOT_REQUIRED)
+  recordedById      String?
+  recordedBy        User?          @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  approvedById      String?
+  approvedBy        User?          @relation("PaymentApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt        DateTime?
+  reversalReason    String?
+  reversedAt        DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  allocations               PaymentAllocation[]
+  reconciliations           ReconciliationMatch[]
+  reconciliationAllocations ReconciliationAllocation[]
+  exceptions                ReconciliationException[]
+  attachments               Attachment[]
+
+  @@index([companyId, paymentDate])
+  @@index([bankAccountId, paymentDate])
+  @@index([state])
+}
+
+model PaymentAllocation {
+  id          String   @id @default(cuid())
+  paymentId   String
+  payment     Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  payableId   String
+  payable     Payable  @relation(fields: [payableId], references: [id], onDelete: Restrict)
+  amountCents Int
+  createdAt   DateTime @default(now())
+
+  @@unique([paymentId, payableId])
+  @@index([payableId])
+}
+
+// ===========================================================================
+// Banking
+// ===========================================================================
+
+model BankAccount {
+  id                  String          @id @default(cuid())
+  companyId           String
+  company             Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  institution         String
+  nickname            String
+  type                BankAccountType @default(CHECKING)
+  maskedNumber        String
+  last4               String
+  currency            String          @default("USD")
+  active              Boolean         @default(true)
+  openingBalanceCents Int?
+  lastReconciledAt    DateTime?
+  storeId             String?
+  store               Store?          @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  notes               String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  statements   BankStatement[]
+  transactions BankTransaction[]
+  payments     Payment[]
+  recurring    RecurringExpenseTemplate[]
+
+  @@index([companyId, active])
+}
+
+model BankStatement {
+  id                  String          @id @default(cuid())
+  bankAccountId       String
+  bankAccount         BankAccount     @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+  periodStart         DateTime
+  periodEnd           DateTime
+  openingBalanceCents Int?
+  closingBalanceCents Int?
+  fileName            String
+  storedPath          String?
+  fileHash            String
+  status              StatementStatus @default(UPLOADED)
+  uploadedById        String?
+  uploadedBy          User?           @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  uploadedAt          DateTime        @default(now())
+  transactionCount    Int             @default(0)
+  importedCount       Int             @default(0)
+  createdAt           DateTime        @default(now())
+  notes               String?
+  meta                Json?
+  duplicateOfId       String?
+  duplicateOf         BankStatement?  @relation("BankStatementToBankStatement", fields: [duplicateOfId], references: [id])
+  duplicates          BankStatement[] @relation("BankStatementToBankStatement")
+
+  transactions BankTransaction[]
+  exceptions   ReconciliationException[]
+
+  @@unique([bankAccountId, fileHash])
+  @@index([bankAccountId, periodStart, periodEnd])
+}
+
+model BankTransaction {
+  id                 String              @id @default(cuid())
+  statementId        String
+  statement          BankStatement       @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  bankAccountId      String
+  bankAccount        BankAccount         @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+  transactionDate    DateTime
+  postingDate        DateTime?
+  description        String
+  rawDescription     String?
+  debitCents         Int                 @default(0)
+  creditCents        Int                 @default(0)
+  balanceCents       Int?
+  type               BankTransactionType @default(OTHER)
+  checkNumber        String?
+  reference          String?
+  fingerprint        String
+  reconciledCents    Int                 @default(0)
+  status             BankTxStatus        @default(UNRECONCILED)
+  isInternalTransfer Boolean             @default(false)
+  excludedReason     String?
+  createdAt          DateTime            @default(now())
+
+  reconciliationAllocations ReconciliationAllocation[]
+  matches                   ReconciliationMatch[]
+  exceptions                ReconciliationException[]
+
+  @@unique([bankAccountId, fingerprint])
+  @@index([bankAccountId, transactionDate])
+  @@index([status])
+}
+
+// ===========================================================================
+// Reconciliation
+// ===========================================================================
+
+model ReconciliationMatch {
+  id                String          @id @default(cuid())
+  paymentId         String?
+  payment           Payment?        @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  payableId         String?
+  bankTransactionId String
+  bankTransaction   BankTransaction @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict)
+  amountCents       Int
+  matchType         MatchType       @default(ONE_TO_ONE)
+  confidence        Int             @default(0)
+  confidenceBand    ConfidenceBand  @default(LOW)
+  status            MatchStatus     @default(SUGGESTED)
+  scoreReasons      Json?
+  createdById       String?
+  createdBy         User?           @relation("MatchCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  confirmedById     String?
+  confirmedBy       User?           @relation("MatchConfirmedBy", fields: [confirmedById], references: [id], onDelete: SetNull)
+  confirmedAt       DateTime?
+  reversedAt        DateTime?
+  reversalReason    String?
+  createdAt         DateTime        @default(now())
+
+  allocations ReconciliationAllocation[]
+
+  @@unique([paymentId, bankTransactionId])
+  @@index([status, confidenceBand])
+  @@index([payableId])
+}
+
+model ReconciliationAllocation {
+  id                String              @id @default(cuid())
+  matchId           String
+  match             ReconciliationMatch @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  bankTransactionId String
+  bankTransaction   BankTransaction     @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict)
+  paymentId         String?
+  payment           Payment?            @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  payableId         String?
+  payable           Payable?            @relation(fields: [payableId], references: [id], onDelete: SetNull)
+  amountCents       Int
+  createdAt         DateTime            @default(now())
+
+  @@index([bankTransactionId])
+  @@index([paymentId])
+}
+
+// ===========================================================================
+// Exceptions, audit, notifications
+// ===========================================================================
+
+model ReconciliationException {
+  id                String           @id @default(cuid())
+  dedupeKey         String           @unique
+  type              ExceptionType
+  severity          Severity         @default(MEDIUM)
+  status            ExceptionStatus  @default(OPEN)
+  companyId         String
+  company           Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  storeId           String?
+  store             Store?           @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  payableId         String?
+  payable           Payable?         @relation(fields: [payableId], references: [id], onDelete: SetNull)
+  paymentId         String?
+  payment           Payment?         @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  bankTransactionId String?
+  bankTransaction   BankTransaction? @relation(fields: [bankTransactionId], references: [id], onDelete: SetNull)
+  statementId       String?
+  statement         BankStatement?   @relation(fields: [statementId], references: [id], onDelete: SetNull)
+  amountCents       Int?
+  title             String
+  description       String
+  assignedToId      String?
+  assignedTo        User?            @relation("ExceptionAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  resolutionNotes   String?
+  resolutionAction  String?
+  resolvedById      String?
+  resolvedBy        User?            @relation("ExceptionResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt        DateTime?
+  identifiedAt      DateTime         @default(now())
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  history           Json?
+
+  @@index([status, severity])
+  @@index([companyId, type])
+  @@index([storeId])
+}
+
+model Attachment {
+  id           String   @id @default(cuid())
+  entityType   String
+  entityId     String
+  fileName     String
+  storedPath   String
+  mimeType     String
+  sizeBytes    Int
+  sha256       String?
+  uploadedById String?
+  uploadedBy   User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  payable             Payable?                  @relation(fields: [payableId], references: [id], onDelete: Cascade)
+  payableId           String?
+  payment             Payment?                  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  paymentId           String?
+  recurringTemplate   RecurringExpenseTemplate? @relation(fields: [recurringTemplateId], references: [id], onDelete: Cascade)
+  recurringTemplateId String?
+
+  @@index([entityType, entityId])
+}
+
+model Notification {
+  id         String           @id @default(cuid())
+  dedupeKey  String?
+  userId     String?
+  user       User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storeId    String?
+  store      Store?           @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  payableId  String?
+  payable    Payable?         @relation(fields: [payableId], references: [id], onDelete: SetNull)
+  type       NotificationType
+  severity   Severity         @default(MEDIUM)
+  title      String
+  message    String
+  link       String?
+  readAt     DateTime?
+  resolvedAt DateTime?
+  createdAt  DateTime         @default(now())
+
+  @@index([userId, readAt])
+  @@index([userId, resolvedAt, createdAt])
+  @@index([dedupeKey])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userEmail  String
+  action     String
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  reason     String?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
+model SystemSetting {
+  id          String   @id @default(cuid())
+  companyId   String?
+  company     Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  key         String   @unique
+  value       Json
+  updatedById String?
+  updatedBy   User?    @relation("SettingUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt   DateTime @updatedAt
+
+  @@index([companyId])
+}
+
+model FinancialPeriod {
+  id           String           @id
+  companyId    String
+  year         Int
+  month        Int
+  status       PeriodStatus     @default(OPEN)
+  closedById   String?
+  closedAt     DateTime?
+  reopenedById String?
+  reopenedAt   DateTime?
+  reopenReason String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime
+  closedBy     User?            @relation("FinancialPeriod_closedByIdToUser", fields: [closedById], references: [id])
+  company      Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  reopenedBy   User?            @relation("FinancialPeriod_reopenedByIdToUser", fields: [reopenedById], references: [id])
+  closings     MonthlyClosing[]
+
+  @@unique([companyId, year, month])
+}
+
+model MonthlyClosing {
+  id           String          @id
+  periodId     String
+  closedById   String?
+  closedAt     DateTime        @default(now())
+  checklist    Json
+  snapshot     Json
+  note         String?
+  reopenedAt   DateTime?
+  reopenedById String?
+  reopenReason String?
+  closedBy     User?           @relation("MonthlyClosing_closedByIdToUser", fields: [closedById], references: [id])
+  period       FinancialPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  reopenedBy   User?           @relation("MonthlyClosing_reopenedByIdToUser", fields: [reopenedById], references: [id])
+
+  @@index([periodId])
+}

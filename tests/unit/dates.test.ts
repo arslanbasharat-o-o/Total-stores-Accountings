@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import {
+  agingBucket,
+  daysBetween,
+  daysOverdue,
+  dueDateFor,
+  formatDate,
+  formatDateRangeLabel,
+  InvalidDateInputError,
+  parseDateOnly,
+  periodEnd,
+  periodLabel,
+  resolveDateBounds,
+  toDateInput,
+} from "@/lib/dates";
+
+describe("period helpers", () => {
+  it("labels periods", () => {
+    expect(periodLabel(2026, 11)).toBe("November 2026");
+  });
+
+  it("clamps a due day to the end of the month", () => {
+    expect(dueDateFor(2026, 2, 31).getDate()).toBe(28); // 2026 is not a leap year
+    expect(dueDateFor(2024, 2, 31).getDate()).toBe(29);
+    expect(dueDateFor(2026, 11, 10).getDate()).toBe(10);
+  });
+
+  it("computes the end of month", () => {
+    expect(periodEnd(2026, 11).getDate()).toBe(30);
+  });
+
+  it("rejects impossible calendar dates instead of rolling them into another month", () => {
+    expect(() => parseDateOnly("2026-02-31")).toThrow(InvalidDateInputError);
+    expect(parseDateOnly("2024-02-29").getDate()).toBe(29);
+  });
+});
+
+describe("aging buckets", () => {
+  const asOf = new Date(2026, 10, 30);
+
+  it("classifies not-yet-due balances", () => {
+    expect(agingBucket(new Date(2026, 11, 15), asOf)).toBe("NOT_DUE");
+  });
+
+  it("classifies overdue balances by day range", () => {
+    expect(agingBucket(new Date(2026, 10, 29), asOf)).toBe("1_30");
+    expect(agingBucket(new Date(2026, 9, 15), asOf)).toBe("31_60");
+    expect(agingBucket(new Date(2026, 8, 15), asOf)).toBe("61_90");
+    expect(agingBucket(new Date(2026, 5, 1), asOf)).toBe("OVER_90");
+  });
+
+  it("does not report negative overdue days", () => {
+    expect(daysOverdue(new Date(2026, 11, 31), asOf)).toBe(0);
+    expect(daysOverdue(new Date(2026, 10, 20), asOf)).toBe(10);
+  });
+
+  it("computes calendar day differences", () => {
+    expect(daysBetween(new Date(2026, 10, 1), new Date(2026, 10, 11))).toBe(10);
+  });
+});
+
+describe("date range helpers", () => {
+  it("resolves ordered and single-sided date bounds", () => {
+    const reversed = resolveDateBounds("2026-11-20", "2026-11-05");
+    expect(reversed.from?.getDate()).toBe(5);
+    expect(reversed.to?.getDate()).toBe(20);
+    expect(reversed.from?.getHours()).toBe(0);
+    expect(reversed.to?.getHours()).toBe(23);
+
+    const single = resolveDateBounds("2026-11-12", undefined);
+    expect(single.from?.getDate()).toBe(12);
+    expect(single.to?.getDate()).toBe(12);
+    expect(resolveDateBounds("", "")).toEqual({});
+  });
+
+  it("formats day, month, and cross-year ranges", () => {
+    expect(formatDateRangeLabel(new Date(2026, 10, 5), new Date(2026, 10, 5))).toBe("Nov 5, 2026");
+    expect(formatDateRangeLabel(new Date(2026, 10, 1), new Date(2026, 10, 15))).toBe("Nov 1 – 15, 2026");
+    expect(formatDateRangeLabel(new Date(2026, 9, 20), new Date(2026, 10, 10))).toBe("Oct 20 – Nov 10, 2026");
+    expect(formatDateRangeLabel(new Date(2025, 11, 20), new Date(2026, 0, 5))).toBe("Dec 20, 2025 – Jan 5, 2026");
+  });
+});
+
+describe("business time zone formatting", () => {
+  it("formats timestamps using America/Chicago, including dates near midnight", () => {
+    const lateChicagoEvening = new Date("2026-12-02T03:30:00.000Z");
+    expect(formatDate(lateChicagoEvening)).toBe("Dec 1, 2026");
+    expect(toDateInput(lateChicagoEvening)).toBe("2026-12-01");
+    expect(formatDate("2026-12-02")).toBe("Dec 2, 2026");
+  });
+
+  it("uses Chicago calendar days for date ranges", () => {
+    const start = new Date("2026-12-02T03:30:00.000Z");
+    const end = new Date("2026-12-02T07:00:00.000Z");
+    expect(daysBetween(start, end)).toBe(1);
+    expect(formatDateRangeLabel(start, end)).toBe("Dec 1 – 2, 2026");
+  });
+});

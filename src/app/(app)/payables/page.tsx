@@ -1,0 +1,936 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import type { ColumnDef } from "@tanstack/react-table";
+import { Plus, Search } from "lucide-react";
+import { api, formatApiError, queryString } from "@/lib/client";
+import { formatCents, parseAdjustmentToCents, parseAmountToCents } from "@/lib/money";
+import { formatDate, toDateInput } from "@/lib/dates";
+import { PERMISSIONS } from "@/lib/constants";
+import { hasPermission } from "@/lib/auth/access";
+import { useApp } from "@/components/providers";
+import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
+import { OptionalPeriodPicker, PeriodPicker } from "@/components/period-picker";
+import { PaymentForm } from "@/components/payment-form";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  DataTable,
+  DatePicker,
+  Field,
+  Input,
+  LoadingBlock,
+  Modal,
+  Money,
+  PageHeader,
+  Pagination,
+  Select,
+  StatCard,
+  StatusBadge,
+  Table,
+  Td,
+  Textarea,
+  Th,
+  toast,
+} from "@/components/ui";
+
+interface PayableRow {
+  id: string;
+  storeName: string;
+  category: string;
+  vendor: string | null;
+  employee: string | null;
+  description: string;
+  billingPeriod: string;
+  dueDate: string;
+  totalAmountCents: number;
+  paidCents: number;
+  verifiedCents: number;
+  cashVerifiedCents: number;
+  outstandingCents: number;
+  hasAmount: boolean;
+  status: string;
+}
+
+interface ListResponse {
+  rows: PayableRow[];
+  total: number;
+  page: number;
+  pageCount: number;
+  totals: { total: number; paid: number; verified: number; outstanding: number; awaiting: number; };
+}
+
+interface Option {
+  id: string;
+  code?: string;
+  name: string;
+}
+
+const STATUS_OPTIONS = [
+  { value: "", label: "All statuses" },
+  { value: "AWAITING_AMOUNT", label: "Awaiting amount" },
+  { value: "UPCOMING", label: "Upcoming" },
+  { value: "DUE", label: "Due" },
+  { value: "OVERDUE", label: "Overdue" },
+  { value: "PARTIALLY_PAID", label: "Partially paid" },
+  { value: "MARKED_PAID", label: "Marked paid" },
+  { value: "AWAITING_BANK_CLEARANCE", label: "Awaiting clearance" },
+  { value: "BANK_VERIFIED", label: "Bank verified" },
+  { value: "CASH_EVIDENCE_VERIFIED", label: "Cash verified" },
+];
+
+export default function PayablesPage() {
+  const { companyId, user } = useApp();
+  const [data, setData] = React.useState<ListResponse | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(true);
+
+  const [stores, setStores] = React.useState<Option[]>([]);
+  const [categories, setCategories] = React.useState<Option[]>([]);
+  const [vendors, setVendors] = React.useState<Option[]>([]);
+  const [employees, setEmployees] = React.useState<Option[]>([]);
+
+  const [storeId, setStoreId] = React.useState("");
+  const [categoryId, setCategoryId] = React.useState("");
+  const [status, setStatus] = React.useState("");
+  const [search, setSearch] = React.useState("");
+  const [year, setYear] = React.useState<number | "">("");
+  const [month, setMonth] = React.useState<number | "">("");
+  const [dateFrom, setDateFrom] = React.useState("");
+  const [dateTo, setDateTo] = React.useState("");
+  const [page, setPage] = React.useState(1);
+
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [detailId, setDetailId] = React.useState<string | null>(null);
+  const [paymentFor, setPaymentFor] = React.useState<string | null>(null);
+
+  const canCreate = hasPermission(user, PERMISSIONS.PAYABLE_CREATE);
+
+  React.useEffect(() => {
+    if (!companyId) return;
+    Promise.all([
+      api.get<Option[]>(`/api/stores${queryString({ companyId })}`),
+      api.get<Option[]>("/api/categories"),
+      api.get<Option[]>(`/api/vendors${queryString({ companyId })}`),
+      api.get<{ id: string; name: string; }[]>(`/api/employees${queryString({ companyId })}`),
+    ])
+      .then(([s, c, v, e]) => {
+        setStores(s);
+        setCategories(c);
+        setVendors(v);
+        setEmployees(e.map((row) => ({ id: row.id, name: row.name })));
+      })
+      .catch(() => undefined);
+  }, [companyId]);
+
+  const load = React.useCallback(async () => {
+    if (!companyId) return;
+    setLoading(true);
+    try {
+      const q = queryString({
+        companyId,
+        storeId,
+        categoryId,
+        status,
+        search,
+        year: year || undefined,
+        month: month || undefined,
+        from: dateFrom || undefined,
+        to: dateTo || undefined,
+        page,
+        pageSize: 50,
+      });
+      setData(await api.get<ListResponse>(`/api/payables${q}`));
+      setError(null);
+    } catch (err) {
+      setError(formatApiError(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId, storeId, categoryId, status, search, year, month, dateFrom, dateTo, page]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  React.useEffect(() => {
+    setPage(1);
+  }, [storeId, categoryId, status, search, year, month, dateFrom, dateTo]);
+
+  if (!companyId) return <LoadingBlock />;
+
+  const columns: ColumnDef<PayableRow, unknown>[] = [
+    {
+      accessorKey: "storeName",
+      header: "Store",
+      cell: ({ row }) => (
+        <button
+          type="button"
+          onClick={() => setDetailId(row.original.id)}
+          className="block text-left focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={"View payable for " + row.original.storeName + ": " + row.original.description}
+        >
+          <span className="block text-xs font-medium text-foreground hover:underline">{row.original.storeName}</span>
+        </button>
+      ),
+    },
+    {
+      accessorKey: "description",
+      header: "Bill",
+      cell: ({ row }) => (
+        <div>
+          <p className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.original.description}</p>
+          <p className="text-xs text-muted-foreground">
+            {row.original.category}
+            {row.original.vendor ? ` · ${row.original.vendor}` : ""}
+            {row.original.employee ? ` · ${row.original.employee}` : ""}
+          </p>
+        </div>
+      ),
+    },
+    {
+      accessorKey: "billingPeriod",
+      header: "Period",
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.billingPeriod}</span>,
+    },
+    {
+      accessorKey: "dueDate",
+      header: "Due",
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDate(row.original.dueDate)}</span>,
+    },
+    {
+      accessorKey: "totalAmountCents",
+      header: "Total",
+      meta: { align: "right" },
+      cell: ({ row }) => (row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <Badge tone="amber">No amount</Badge>),
+    },
+    {
+      accessorKey: "paidCents",
+      header: "Paid",
+      meta: { align: "right" },
+      cell: ({ row }) => formatCents(row.original.paidCents),
+    },
+    {
+      id: "verified",
+      accessorFn: (r) => r.verifiedCents + r.cashVerifiedCents,
+      header: "Verified",
+      meta: { align: "right" },
+      cell: ({ row }) => formatCents(row.original.verifiedCents + row.original.cashVerifiedCents),
+    },
+    {
+      accessorKey: "outstandingCents",
+      header: "Outstanding",
+      meta: { align: "right" },
+      cell: ({ row }) => formatCents(row.original.outstandingCents),
+    },
+    {
+      accessorKey: "status",
+      header: "Status",
+      cell: ({ row }) => <StatusBadge status={row.original.status} />,
+    },
+  ];
+
+  return (
+    <div>
+      <PageHeader
+        title="Payables"
+        actions={
+          canCreate ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <SpreadsheetImportButton entity="payables" companyId={companyId} onDone={load} />
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus className="h-4 w-4" strokeWidth={1.5} /> New payable
+              </Button>
+            </div>
+          ) : undefined
+        }
+      />
+
+      {error && (
+        <Alert tone="error" className="mb-4">
+          {error}
+        </Alert>
+      )}
+
+      {data && (
+        <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
+          <StatCard label="Total bills" value={<Money cents={data.totals.total} />} hint={`${data.total} bills`} />
+          <StatCard label="Marked paid" value={<Money cents={data.totals.paid} />} />
+          <StatCard label="Bank verified" value={<Money cents={data.totals.verified} />} tone="success" />
+          <StatCard label="Awaiting clearance" value={<Money cents={data.totals.awaiting} />} tone="warning" />
+          <StatCard label="Outstanding" value={<Money cents={data.totals.outstanding} />} />
+        </div>
+      )}
+
+      <Card className="overflow-hidden">
+        {loading && !data ? (
+          <LoadingBlock />
+        ) : (
+          <>
+            <DataTable
+              ariaLabel="Payables"
+              data={data?.rows ?? []}
+              columns={columns}
+              stickyHeader
+              emptyTitle="No payables match these filters"
+              emptyAction={canCreate ? <Button onClick={() => setCreateOpen(true)}>New payable</Button> : undefined}
+              toolbar={
+                <>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
+                    <Input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search payables"
+                      aria-label="Search payables"
+                      className="h-10 w-56 pl-9 text-sm"
+                    />
+                  </div>
+                  <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
+                    <option value="">All stores</option>
+                    {stores.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by category">
+                    <option value="">All categories</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payable status">
+                    {STATUS_OPTIONS.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </Select>
+                  <OptionalPeriodPicker
+                    month={month}
+                    year={year}
+                    from={dateFrom || undefined}
+                    to={dateTo || undefined}
+                    onChange={({ year: y, month: m, from, to }) => {
+                      setYear(y);
+                      setMonth(m);
+                      setDateFrom(from ?? "");
+                      setDateTo(to ?? "");
+                    }}
+                  />
+                </>
+              }
+            />
+            {data && <Pagination page={data.page} pageCount={data.pageCount} total={data.total} onPage={setPage} />}
+          </>
+        )}
+      </Card>
+
+      <CreatePayableModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onSaved={load}
+        companyId={companyId}
+        stores={stores}
+        categories={categories}
+        vendors={vendors}
+        employees={employees}
+      />
+
+      {detailId && (
+        <PayableDetailModal
+          payableId={detailId}
+          onClose={() => setDetailId(null)}
+          onChanged={load}
+          onRecordPayment={(id) => {
+            setDetailId(null);
+            setPaymentFor(id);
+          }}
+        />
+      )}
+
+      <PaymentForm
+        open={Boolean(paymentFor)}
+        onClose={() => setPaymentFor(null)}
+        onSaved={load}
+        companyId={companyId}
+        preselectedPayableId={paymentFor ?? undefined}
+      />
+    </div>
+  );
+}
+
+function CreatePayableModal({
+  open,
+  onClose,
+  onSaved,
+  companyId,
+  stores,
+  categories,
+  vendors,
+  employees,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+  companyId: string;
+  stores: Option[];
+  categories: Option[];
+  vendors: Option[];
+  employees: Option[];
+}) {
+  const now = React.useMemo(() => new Date(), []);
+  const [form, setForm] = React.useState({
+    storeId: "",
+    categoryId: "",
+    vendorId: "",
+    employeeId: "",
+    billingYear: now.getFullYear(),
+    billingMonth: now.getMonth() + 1,
+    dueDate: toDateInput(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 30)),
+    description: "",
+    amount: "",
+    invoiceNumber: "",
+    notes: "",
+  });
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!open || !companyId) return;
+    api.get<{ defaultDueDays: number }>(`/api/settings/defaults${queryString({ companyId })}`)
+      .then(({ defaultDueDays }) => setForm((current) => ({
+        ...current,
+        dueDate: toDateInput(new Date(now.getFullYear(), now.getMonth(), now.getDate() + defaultDueDays)),
+      })))
+      .catch(() => undefined);
+  }, [open, companyId, now]);
+  const update = (key: keyof typeof form, value: string | number) => setForm((f) => ({ ...f, [key]: value }));
+
+  const submit = async () => {
+    setError(null);
+    if (!form.storeId || !form.categoryId || !form.description || !form.dueDate) {
+      setError("Store, category, description and due date are required.");
+      return;
+    }
+    let amountCents: number | null = null;
+    if (form.amount.trim()) {
+      try {
+        amountCents = parseAmountToCents(form.amount);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Invalid amount");
+        return;
+      }
+    }
+    setLoading(true);
+    try {
+      await api.post("/api/payables", {
+        companyId,
+        storeId: form.storeId,
+        categoryId: form.categoryId,
+        vendorId: form.vendorId || null,
+        employeeId: form.employeeId || null,
+        billingYear: form.billingYear,
+        billingMonth: form.billingMonth,
+        dueDate: form.dueDate,
+        description: form.description,
+        amountCents,
+        invoiceNumber: form.invoiceNumber || null,
+        notes: form.notes || null,
+        source: "MANUAL",
+      });
+      onSaved();
+      toast.success("Payable created");
+      onClose();
+    } catch (err) {
+      const msg = formatApiError(err);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="New payable"
+      width="lg"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={loading}>
+            Cancel
+          </Button>
+          <Button onClick={submit} loading={loading}>
+            Create payable
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {error && <Alert tone="error">{error}</Alert>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Store">
+            <Select value={form.storeId} onChange={(e) => update("storeId", e.target.value)}>
+              <option value="">Select store…</option>
+              {stores.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Category">
+            <Select value={form.categoryId} onChange={(e) => update("categoryId", e.target.value)}>
+              <option value="">Select category…</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Vendor">
+            <Select value={form.vendorId} onChange={(e) => update("vendorId", e.target.value)}>
+              <option value="">None</option>
+              {vendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Employee">
+            <Select value={form.employeeId} onChange={(e) => update("employeeId", e.target.value)}>
+              <option value="">None</option>
+              {employees.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Billing period">
+            <PeriodPicker
+              year={form.billingYear}
+              month={form.billingMonth}
+              allowRange={false}
+              onChange={({ year: y, month: m }) => {
+                update("billingYear", y);
+                update("billingMonth", m);
+              }}
+              compact
+            />
+          </Field>
+          <Field label="Due date">
+            <DatePicker value={form.dueDate} onChange={(val) => update("dueDate", val)} required />
+          </Field>
+          <Field label="Amount" hint="Optional · variable if blank">
+            <Input value={form.amount} onChange={(e) => update("amount", e.target.value)} placeholder="0.00" inputMode="decimal" />
+          </Field>
+          <Field label="Invoice number" hint="Optional">
+            <Input value={form.invoiceNumber} onChange={(e) => update("invoiceNumber", e.target.value)} />
+          </Field>
+        </div>
+        <Field label="Description">
+          <Input value={form.description} onChange={(e) => update("description", e.target.value)} placeholder="e.g. November rent - Store 010" />
+        </Field>
+        <Field label="Notes" hint="Optional">
+          <Textarea value={form.notes} onChange={(e) => update("notes", e.target.value)} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+function PayableDetailModal({
+  payableId,
+  onClose,
+  onChanged,
+  onRecordPayment,
+}: {
+  payableId: string;
+  onClose: () => void;
+  onChanged: () => void;
+  onRecordPayment: (id: string) => void;
+}) {
+  const { user } = useApp();
+  const [detail, setDetail] = React.useState<Record<string, unknown> | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [mode, setMode] = React.useState<"view" | "amount" | "adjust" | "cancel" | "edit">("view");
+  const [amount, setAmount] = React.useState("");
+  const [reason, setReason] = React.useState("");
+  const [edit, setEdit] = React.useState({ description: "", dueDate: "", invoiceNumber: "", amount: "", notes: "" });
+  const [formError, setFormError] = React.useState<string | null>(null);
+
+  const load = React.useCallback(async () => {
+    try {
+      const row = await api.get<Record<string, unknown>>(`/api/payables/${payableId}`);
+      setDetail(row);
+      setEdit({
+        description: String(row.description ?? ""),
+        dueDate: toDateInput(row.dueDate as string),
+        invoiceNumber: String(row.invoiceNumber ?? ""),
+        amount: row.totalAmountCents ? (Number(row.totalAmountCents) / 100).toFixed(2) : "",
+        notes: String(row.notes ?? ""),
+      });
+      setError(null);
+    } catch (err) {
+      setError(formatApiError(err));
+    }
+  }, [payableId]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const after = async () => {
+    await load();
+    onChanged();
+    setMode("view");
+  };
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setFormError(null);
+    try {
+      await fn();
+      await after();
+      toast.success("Payable updated");
+    } catch (err) {
+      const msg = formatApiError(err);
+      setFormError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (error && !detail) {
+    return (
+      <Modal open onClose={onClose} title="Payable" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+        <Alert tone="error">{error}</Alert>
+      </Modal>
+    );
+  }
+  if (!detail) {
+    return (
+      <Modal open onClose={onClose} title="Payable" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+        <LoadingBlock />
+      </Modal>
+    );
+  }
+
+  const row = detail as {
+    id: string;
+    description: string;
+    status: string;
+    obligationStatus: string;
+    paymentStatus: string;
+    bankStatus: string;
+    hasAmount: boolean;
+    totalAmountCents: number;
+    paidCents: number;
+    verifiedCents: number;
+    cashVerifiedCents: number;
+    outstandingCents: number;
+    awaitingClearanceCents: number;
+    dueDate: string;
+    invoiceNumber: string | null;
+    notes: string | null;
+    source: string;
+    store: { code: string; name: string; };
+    category: { name: string; };
+    vendor: { name: string; } | null;
+    employee: { name: string; } | null;
+    adjustments: { id: string; amountCents: number; reason: string; createdAt: string; }[];
+    allocations: { id: string; amountCents: number; payment: { id: string; reference: string; paymentDate: string; method: string; state: string; verifiedCents: number; }; }[];
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`${row.store.name} · ${row.category.name}`}
+      width="xl"
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <StatusBadge status={row.status} />
+          <div className="flex flex-wrap gap-2">
+            {hasPermission(user, PERMISSIONS.PAYMENT_CREATE) && row.hasAmount && row.outstandingCents > 0 && (
+              <Button size="sm" onClick={() => onRecordPayment(row.id)}>
+                Record payment
+              </Button>
+            )}
+            {hasPermission(user, PERMISSIONS.PAYABLE_EDIT) && !row.hasAmount && (
+              <Button size="sm" variant="secondary" onClick={() => setMode("amount")}>
+                Set amount
+              </Button>
+            )}
+            {hasPermission(user, PERMISSIONS.PAYABLE_EDIT) && (
+              <>
+                <Button size="sm" variant="secondary" onClick={() => setMode("edit")}>
+                  Edit
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => setMode("adjust")}>
+                  Adjust
+                </Button>
+              </>
+            )}
+            {hasPermission(user, PERMISSIONS.PAYABLE_CANCEL) && row.obligationStatus !== "CANCELLED" && (
+              <Button size="sm" variant="danger" onClick={() => setMode("cancel")}>
+                Cancel
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" onClick={onClose}>
+              Close
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {formError && <Alert tone="error">{formError}</Alert>}
+        <div>
+          <p className="text-xs font-medium text-muted-foreground">Description</p>
+          <p className="text-sm text-foreground">{row.description}</p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-lg border border-border p-3">
+            <p className="text-xs font-medium text-muted-foreground">Total</p>
+            <p className="mt-1 text-sm font-medium text-foreground tabular-nums">{row.hasAmount ? formatCents(row.totalAmountCents) : "Awaiting amount"}</p>
+          </div>
+          <div className="rounded-lg border border-border p-3">
+            <p className="text-xs font-medium text-muted-foreground">Marked paid</p>
+            <p className="mt-1 text-sm font-medium text-foreground tabular-nums">{formatCents(row.paidCents)}</p>
+          </div>
+          <div className="rounded-lg border border-border p-3">
+            <p className="text-xs font-medium text-muted-foreground">Bank verified</p>
+            <p className="mt-1 text-sm font-medium text-success tabular-nums">{formatCents(row.verifiedCents)}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">Cash {formatCents(row.cashVerifiedCents)}</p>
+          </div>
+          <div className="rounded-lg border border-border p-3">
+            <p className="text-xs font-medium text-muted-foreground">Outstanding</p>
+            <p className="mt-1 text-sm font-medium text-foreground tabular-nums">{formatCents(row.outstandingCents)}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">Clearing {formatCents(row.awaitingClearanceCents)}</p>
+          </div>
+        </div>
+
+        <div className="grid gap-3 text-sm sm:grid-cols-3">
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">Store</p>
+            <p className="text-foreground">{row.store.name}</p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">Payee</p>
+            <p className="text-foreground">{row.vendor?.name ?? row.employee?.name ?? "-"}</p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">Due date</p>
+            <p className="text-foreground">{formatDate(row.dueDate)}</p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">Invoice</p>
+            <p className="text-foreground">{row.invoiceNumber ?? "-"}</p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">Source</p>
+            <p className="text-foreground">{row.source}</p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">Stages</p>
+            <p className="text-xs text-muted-foreground">
+              Obligation {row.obligationStatus} · Payment {row.paymentStatus} · Bank {row.bankStatus}
+            </p>
+          </div>
+        </div>
+
+        {mode === "amount" && (
+          <Card className="p-3">
+            <p className="mb-2 text-xs font-medium text-muted-foreground">Set the variable amount</p>
+            <div className="flex items-end gap-2">
+              <Field label="Amount" className="flex-1">
+                <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" inputMode="decimal" />
+              </Field>
+              <Button
+                loading={busy}
+                onClick={() =>
+                  run(async () => {
+                    const cents = parseAmountToCents(amount);
+                    await api.post(`/api/payables/${row.id}/amount`, { amountCents: cents });
+                  })
+                }
+              >
+                Save amount
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {mode === "adjust" && (
+          <Card className="p-3">
+            <p className="mb-2 text-xs font-medium text-muted-foreground">Adjust the amount</p>
+            <div className="grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
+              <Field label="Signed amount">
+                <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="-25.00" inputMode="decimal" />
+              </Field>
+              <Field label="Reason">
+                <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Late fee correction" />
+              </Field>
+              <div className="flex items-end">
+                <Button
+                  loading={busy}
+                  onClick={() =>
+                    run(async () => {
+                      const cents = parseAdjustmentToCents(amount);
+                      if (!cents) throw new Error("Enter a non-zero adjustment");
+                      if (reason.trim().length < 3) throw new Error("A reason is required");
+                      await api.post(`/api/payables/${row.id}/adjustments`, { amountCents: cents, reason });
+                    })
+                  }
+                >
+                  Apply
+                </Button>
+              </div>
+            </div>
+          </Card>
+        )}
+
+        {mode === "cancel" && (
+          <Card className="p-3">
+            <p className="mb-2 text-xs font-medium text-muted-foreground">Cancel this payable</p>
+            <div className="flex items-end gap-2">
+              <Field label="Reason" className="flex-1">
+                <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Duplicate / entered in error" />
+              </Field>
+              <Button
+                variant="danger"
+                loading={busy}
+                onClick={() =>
+                  run(async () => {
+                    if (reason.trim().length < 3) throw new Error("A cancellation reason is required");
+                    await api.post(`/api/payables/${row.id}/cancel`, { reason });
+                  })
+                }
+              >
+                Cancel payable
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {mode === "edit" && (
+          <Card className="p-3">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label="Description">
+                <Input value={edit.description} onChange={(e) => setEdit((v) => ({ ...v, description: e.target.value }))} />
+              </Field>
+              <Field label="Due date">
+                <DatePicker value={edit.dueDate} onChange={(val) => setEdit((v) => ({ ...v, dueDate: val }))} />
+              </Field>
+              <Field label="Invoice number">
+                <Input value={edit.invoiceNumber} onChange={(e) => setEdit((v) => ({ ...v, invoiceNumber: e.target.value }))} />
+              </Field>
+              <Field label="Amount">
+                <Input value={edit.amount} onChange={(e) => setEdit((v) => ({ ...v, amount: e.target.value }))} inputMode="decimal" />
+              </Field>
+              <Field label="Reason for change" className="sm:col-span-2">
+                <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Required audit reason" />
+              </Field>
+            </div>
+            <div className="mt-2 flex justify-end">
+              <Button
+                loading={busy}
+                onClick={() =>
+                  run(async () => {
+                    if (reason.trim().length < 3) throw new Error("A reason is required for edits");
+                    const payload: Record<string, unknown> = {
+                      description: edit.description,
+                      dueDate: edit.dueDate,
+                      invoiceNumber: edit.invoiceNumber || null,
+                      reason,
+                    };
+                    if (edit.amount.trim()) payload.amountCents = parseAmountToCents(edit.amount);
+                    await api.patch(`/api/payables/${row.id}`, payload);
+                  })
+                }
+              >
+                Save changes
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div>
+            <p className="mb-2 text-xs font-medium text-muted-foreground">Payment history</p>
+            <div className="rounded-lg border border-border">
+              {row.allocations.length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground">No payments recorded yet.</p>
+              ) : (
+                <Table>
+                  <thead>
+                    <tr>
+                      <Th>Reference</Th>
+                      <Th>Date</Th>
+                      <Th>Method</Th>
+                      <Th align="right">Amount</Th>
+                      <Th align="right">Verified</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {row.allocations.map((a) => (
+                      <tr key={a.id}>
+                        <Td>
+                          <Link href={`/payments?focus=${a.payment.id}`} className="text-primary hover:underline">
+                            {a.payment.reference}
+                          </Link>
+                        </Td>
+                        <Td className="text-xs">{formatDate(a.payment.paymentDate)}</Td>
+                        <Td className="text-xs">{a.payment.method}</Td>
+                        <Td align="right">{formatCents(a.amountCents)}</Td>
+                        <Td align="right">{formatCents(a.payment.verifiedCents)}</Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              )}
+            </div>
+          </div>
+          <div>
+            <p className="mb-2 text-xs font-medium text-muted-foreground">Adjustments</p>
+            <div className="rounded-lg border border-border">
+              {row.adjustments.length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground">No adjustments.</p>
+              ) : (
+                <ul className="divide-y divide-border text-sm">
+                  {row.adjustments.map((a) => (
+                    <li key={a.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                      <span className="text-muted-foreground">{a.reason}</span>
+                      <span className={a.amountCents < 0 ? "tabular-nums text-danger" : "tabular-nums text-primary"}>{formatCents(a.amountCents)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {row.notes && (
+          <div>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">Notes</p>
+            <p className="text-sm text-muted-foreground">{row.notes}</p>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}

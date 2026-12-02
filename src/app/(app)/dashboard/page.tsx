@@ -1,0 +1,587 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { Store, Users } from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { api, formatApiError } from "@/lib/client";
+import { formatCents } from "@/lib/money";
+import { useApp } from "@/components/providers";
+import { PeriodPicker, usePeriod } from "@/components/period-picker";
+import {
+  Alert,
+  Card,
+  CardHeader,
+  LoadingBlock,
+  Money,
+  PageHeader,
+  Select,
+  StatusBadge,
+  Table,
+  Td,
+  Th,
+} from "@/components/ui";
+
+interface DashboardData {
+  metrics: {
+    totalPayablesCents: number;
+    totalPaidCents: number;
+    confirmedPaymentsCents: number;
+    waitingConfirmationCents: number;
+    notPaidCents: number;
+    outstandingCents: number;
+    overdueCents: number;
+    partiallyPaidCents: number;
+    unmatchedBankCount: number;
+    unmatchedBankValue: number;
+    storesCount: number;
+    employeesCount: number;
+    awaitingAmountCount: number;
+    payableCount: number;
+    paidCount: number;
+    verifiedCount: number;
+    awaitingCount: number;
+    overdueCount: number;
+  };
+  stageCounts: Record<string, { total: number; notPaid: number; waiting: number; confirmed: number }>;
+  charts: {
+    monthly: { label: string; total: number; paid: number; verified: number }[];
+    categorySeries: { name: string; total: number }[];
+    agingSeries: { bucket: string; key: string; value: number }[];
+  };
+  overdue: {
+    id: string;
+    storeName: string;
+    category: string;
+    description: string;
+    outstanding: number;
+    daysOverdue: number;
+    status: string;
+  }[];
+}
+
+const AGING_COLORS = ["var(--chart-1)", "var(--chart-4)", "var(--chart-2)", "var(--chart-3)"];
+
+function plural(count: number, singular: string, pluralWord = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : pluralWord}`;
+}
+
+function formatAxisDollars(cents: number) {
+  const dollars = cents / 100;
+  if (Math.abs(dollars) >= 1_000_000) return `$${(dollars / 1_000_000).toFixed(1)}M`;
+  if (Math.abs(dollars) >= 1000) return `$${Math.round(dollars / 1000)}k`;
+  return `$${Math.round(dollars)}`;
+}
+
+function CentsTooltip({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: { name: string; value: number; color: string }[];
+  label?: string;
+}) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-float">
+      <p className="mb-2 font-medium text-foreground">{label}</p>
+      {payload.map((entry) => (
+        <p key={entry.name} className="flex items-center justify-between gap-4 text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full" style={{ background: entry.color }} />
+            {entry.name}
+          </span>
+          <span className="font-medium text-foreground tabular-nums">{formatCents(entry.value)}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function StageCard({
+  title,
+  counts,
+}: {
+  title: string;
+  counts: { total: number; notPaid: number; waiting: number; confirmed: number };
+}) {
+  const slices = [
+    { label: "Confirmed", count: counts.confirmed, color: "var(--chart-1)" },
+    { label: "Needs confirmation", count: counts.waiting, color: "var(--chart-2)" },
+    { label: "Not paid", count: counts.notPaid, color: "hsl(var(--muted-foreground) / 0.48)" },
+  ];
+
+  return (
+    <div className="border-b border-border/70 pb-4 last:border-b-0 last:pb-0">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm font-medium text-foreground">{title}</p>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {counts.confirmed}/{counts.total} confirmed
+        </span>
+      </div>
+      <div
+        role="img"
+        aria-label={`${title}: ${slices.map(({ label, count }) => `${count} ${label.toLowerCase()}`).join(", ")}`}
+        className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
+      >
+        {slices.map((slice) =>
+          slice.count > 0 && counts.total > 0 ? (
+            <div
+              key={slice.label}
+              className="h-full"
+              style={{ width: `${(slice.count / counts.total) * 100}%`, backgroundColor: slice.color }}
+            />
+          ) : null,
+        )}
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        {slices.map((item) => (
+          <div key={item.label}>
+            <p className="text-sm font-semibold text-foreground tabular-nums">{item.count}</p>
+            <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+              <span className="size-1.5 rounded-full" style={{ backgroundColor: item.color }} />
+              {item.label}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AttentionItem({
+  href,
+  title,
+  detail,
+  count,
+}: {
+  href: string;
+  title: string;
+  detail: string;
+  count: number;
+}) {
+  return (
+    <Link
+      href={href}
+      className="group flex min-h-16 min-w-0 items-center justify-between gap-4 rounded-lg border border-border/70 bg-background/40 px-4 py-3 shadow-neu-inset transition-[transform,box-shadow,border-color,background-color] duration-150 ease-out active:scale-[0.99] hover:border-primary/50 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+    >
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-foreground">{title}</span>
+        <span className="mt-0.5 block text-xs text-muted-foreground">{detail}</span>
+      </span>
+      <span className="shrink-0 rounded-md bg-muted px-2.5 py-1.5 text-sm font-medium text-foreground shadow-neu tabular-nums">
+        {count}
+      </span>
+    </Link>
+  );
+}
+
+function SummaryCard({
+  href,
+  label,
+  amount,
+  detail,
+  tone = "default",
+}: {
+  href: string;
+  label: string;
+  amount: number;
+  detail: React.ReactNode;
+  tone?: "default" | "warning";
+}) {
+  return (
+    <Link
+      href={href}
+      className="group min-h-28 min-w-0 rounded-xl border border-border bg-card px-4 py-4 shadow-neu transition-[transform,box-shadow,border-color,background-color] duration-150 ease-out active:scale-[0.99] active:shadow-neu-inset hover:border-primary/50 hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:px-5"
+    >
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <p className={`mt-2 text-2xl font-medium tabular-nums ${tone === "warning" ? "text-warning" : "text-foreground"}`}>
+        <Money cents={amount} />
+      </p>
+      <p className="mt-2 text-xs text-muted-foreground">{detail}</p>
+    </Link>
+  );
+}
+
+export default function DashboardPage() {
+  const { companyId } = useApp();
+  const [period, setPeriod] = usePeriod();
+  const [storeId, setStoreId] = React.useState("");
+  const [stores, setStores] = React.useState<{ id: string; name: string }[]>([]);
+  const [data, setData] = React.useState<DashboardData | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(true);
+
+  React.useEffect(() => {
+    if (!companyId) return;
+    api
+      .get<{ id: string; name: string }[]>(`/api/stores?companyId=${companyId}`)
+      .then(setStores)
+      .catch(() => setStores([]));
+  }, [companyId]);
+
+  const load = React.useCallback(async () => {
+    if (!companyId) return;
+    setLoading(true);
+    try {
+      const q = new URLSearchParams({ companyId, year: String(period.year), month: String(period.month) });
+      if (period.from) q.set("from", period.from);
+      if (period.to) q.set("to", period.to);
+      if (storeId) q.set("storeId", storeId);
+      setData(await api.get<DashboardData>(`/api/reports/dashboard?${q.toString()}`));
+      setError(null);
+    } catch (err) {
+      setError(formatApiError(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId, period.year, period.month, period.from, period.to, storeId]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (loading && !data) return <LoadingBlock label="Loading dashboard…" />;
+  if (!companyId) return <Alert tone="warning">This account is not linked to a company.</Alert>;
+  if (!data) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title="Dashboard" />
+        {error && <Alert tone="error" title="Dashboard could not load">{error}</Alert>}
+      </div>
+    );
+  }
+
+  const { metrics } = data;
+  const totalObligations = metrics.totalPayablesCents;
+  const percent = (amount: number) =>
+    totalObligations > 0 ? Math.max(0, Math.min(100, (amount / totalObligations) * 100)) : 0;
+  const confirmedPct = Math.round(percent(metrics.confirmedPaymentsCents));
+  const waitingPct = Math.round(percent(metrics.waitingConfirmationCents));
+  const notPaidPct = totalObligations > 0 ? Math.max(0, 100 - confirmedPct - waitingPct) : 0;
+  const maxCategoryTotal = Math.max(1, ...data.charts.categorySeries.map((category) => category.total));
+  const monthlyActivity = data.charts.monthly.filter((month) => month.total > 0 || month.paid > 0 || month.verified > 0);
+  const attentionGroupCount = [
+    metrics.overdueCount,
+    metrics.awaitingAmountCount,
+    metrics.awaitingCount,
+    metrics.unmatchedBankCount,
+  ].filter((count) => count > 0).length;
+  const attentionCount =
+    metrics.overdueCount + metrics.awaitingAmountCount + metrics.awaitingCount + metrics.unmatchedBankCount;
+
+  return (
+    <div className="dashboard-page pb-8">
+      <PageHeader
+        title="Dashboard"
+        actions={
+          <>
+            <Select
+              value={storeId}
+              onChange={(event) => setStoreId(event.target.value)}
+              className="h-10 w-auto text-sm"
+              aria-label="Filter by store"
+            >
+              <option value="">All stores</option>
+              {stores.map((store) => (
+                <option key={store.id} value={store.id}>
+                  {store.name}
+                </option>
+              ))}
+            </Select>
+            <PeriodPicker
+              year={period.year}
+              month={period.month}
+              from={period.from}
+              to={period.to}
+              onChange={setPeriod}
+              compact
+              size="compact"
+            />
+          </>
+        }
+      />
+
+      {error && <Alert tone="error" className="mb-5">{error}</Alert>}
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <SummaryCard
+          href="/payables"
+          label="Bills this period"
+          amount={metrics.totalPayablesCents}
+          detail={plural(metrics.payableCount, "bill")}
+        />
+        <SummaryCard
+          href="/payments"
+          label="Payments recorded"
+          amount={metrics.totalPaidCents}
+          detail={`${plural(metrics.paidCount, "bill")} have a payment recorded`}
+        />
+        <SummaryCard
+          href="/reconciliation"
+          label="Payments confirmed"
+          amount={metrics.confirmedPaymentsCents}
+          detail={`${plural(metrics.verifiedCount, "bill")} have a confirmed payment`}
+        />
+        <SummaryCard
+          href={metrics.overdueCount > 0 ? "/payables?status=OVERDUE" : "/payables"}
+          label="Still to pay"
+          amount={metrics.outstandingCents}
+          detail={
+            metrics.overdueCents > 0 ? (
+              <span className="font-medium text-danger">{formatCents(metrics.overdueCents)} past due</span>
+            ) : (
+              "No bills past due"
+            )
+          }
+          tone={metrics.overdueCents > 0 ? "warning" : "default"}
+        />
+      </div>
+
+      <Card className="mt-4 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h2 className="text-sm font-medium text-foreground">Payment progress</h2>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <Link href="/stores" className="inline-flex items-center gap-1.5 hover:text-primary">
+              <Store className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {plural(metrics.storesCount, "store")} active
+            </Link>
+            <Link href="/employees" className="inline-flex items-center gap-1.5 hover:text-primary">
+              <Users className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {plural(metrics.employeesCount, "employee")} active
+            </Link>
+          </div>
+        </div>
+
+        <div
+          role="img"
+          aria-label={`Payment progress: ${confirmedPct}% confirmed, ${waitingPct}% paid and waiting for confirmation, ${notPaidPct}% not paid`}
+          className="mt-4 flex h-3 w-full overflow-hidden rounded-full bg-muted"
+        >
+          {confirmedPct > 0 && <div className="h-full bg-[var(--chart-1)]" style={{ width: `${percent(metrics.confirmedPaymentsCents)}%` }} />}
+          {waitingPct > 0 && <div className="h-full bg-[var(--chart-2)]" style={{ width: `${percent(metrics.waitingConfirmationCents)}%` }} />}
+          {notPaidPct > 0 && <div className="h-full bg-muted-foreground/35" style={{ width: `${percent(metrics.notPaidCents)}%` }} />}
+        </div>
+
+        <div className="mt-4 grid gap-3 text-xs sm:grid-cols-3">
+          {[
+            { label: "Confirmed", amount: metrics.confirmedPaymentsCents, color: "var(--chart-1)", pct: confirmedPct },
+            { label: "Paid, needs confirmation", amount: metrics.waitingConfirmationCents, color: "var(--chart-2)", pct: waitingPct },
+            { label: "Not paid", amount: metrics.notPaidCents, color: "hsl(var(--muted-foreground))", pct: notPaidPct },
+          ].map((item) => (
+            <div key={item.label} className="flex items-start justify-between gap-3">
+              <span className="flex items-center gap-2 text-muted-foreground">
+                <span className="mt-0.5 size-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
+                <span>{item.label}</span>
+              </span>
+              <span className="text-right font-medium text-foreground tabular-nums">
+                {formatCents(item.amount)} <span className="font-normal text-muted-foreground">({item.pct}%)</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card className="mt-4">
+        <CardHeader
+          title="Needs attention"
+          action={<span className="text-xs text-muted-foreground">{attentionCount} items</span>}
+        />
+        <div className={`grid gap-2 p-4 ${attentionGroupCount <= 1 ? "grid-cols-1" : "sm:grid-cols-2"}`}>
+          {metrics.overdueCount > 0 && (
+            <AttentionItem
+              href="/payables?status=OVERDUE"
+              title="Overdue bills"
+              detail={`${formatCents(metrics.overdueCents)} still unpaid`}
+              count={metrics.overdueCount}
+            />
+          )}
+          {metrics.awaitingAmountCount > 0 && (
+            <AttentionItem
+              href="/payables?status=AWAITING_AMOUNT"
+              title="Bills missing an amount"
+              detail="Add the bill total before recording payment"
+              count={metrics.awaitingAmountCount}
+            />
+          )}
+          {metrics.awaitingCount > 0 && (
+            <AttentionItem
+              href="/reconciliation"
+              title="Payments waiting for confirmation"
+              detail={`${formatCents(metrics.waitingConfirmationCents)} still needs a statement match or cash proof`}
+              count={metrics.awaitingCount}
+            />
+          )}
+          {metrics.unmatchedBankCount > 0 && (
+            <AttentionItem
+              href="/reconciliation"
+              title="Statement payments without a match"
+              detail={`${formatCents(metrics.unmatchedBankValue)} across all stores in this period`}
+              count={metrics.unmatchedBankCount}
+            />
+          )}
+          {attentionCount === 0 && (
+            <p className="rounded-md bg-muted/35 px-4 py-5 text-sm text-muted-foreground sm:col-span-2">
+              Nothing needs attention for this period.
+            </p>
+          )}
+        </div>
+      </Card>
+
+      <div className="mt-6 grid gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(320px,1fr)]">
+        <Card className="flex min-w-0 flex-col">
+          <CardHeader title="Bills and payments by month" />
+          {monthlyActivity.length === 0 ? (
+            <p className="px-5 py-16 text-center text-sm text-muted-foreground">No bill activity in these months yet.</p>
+          ) : (
+            <div className="h-[320px] w-full min-w-0 px-3 py-4 sm:px-4">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={monthlyActivity}
+                  margin={{ top: 12, right: 12, left: 4, bottom: 8 }}
+                  barGap={4}
+                  barCategoryGap="24%"
+                  accessibilityLayer={false}
+                >
+                  <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.6} vertical={false} />
+                  <XAxis dataKey="label" tickLine={false} axisLine={false} />
+                  <YAxis tickFormatter={formatAxisDollars} tickLine={false} axisLine={false} width={56} />
+                  <Tooltip content={<CentsTooltip />} cursor={false} />
+                  <Legend
+                    iconType="square"
+                    iconSize={8}
+                    wrapperStyle={{ fontSize: 12, paddingTop: 10 }}
+                    formatter={(value) => <span className="text-xs text-muted-foreground">{value}</span>}
+                  />
+                  <Bar dataKey="total" name="Bills" fill="hsl(var(--muted-foreground) / 0.45)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                  <Bar dataKey="paid" name="Payments recorded" fill="var(--chart-2)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                  <Bar dataKey="verified" name="Confirmed" fill="var(--chart-1)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </Card>
+
+        <Card className="flex min-w-0 flex-col">
+          <CardHeader
+            title="Payment status by type"
+            action={
+              <Link href="/payables" className="text-xs font-medium text-primary hover:underline">
+                View bills
+              </Link>
+            }
+          />
+          <div className="space-y-4 p-4 sm:p-5">
+            <StageCard title="All bills" counts={data.stageCounts.all} />
+            <StageCard title="Rent" counts={data.stageCounts.rent} />
+            <StageCard title="Salaries" counts={data.stageCounts.salaries} />
+          </div>
+        </Card>
+      </div>
+
+      <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        <Card className="min-w-0">
+          <CardHeader title="Bills by category" />
+          <div className="p-4 sm:p-5">
+            {data.charts.categorySeries.length === 0 ? (
+              <p className="py-12 text-center text-sm text-muted-foreground">No bills in this period yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {data.charts.categorySeries.slice(0, 7).map((category) => (
+                  <div key={category.name}>
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <span className="line-clamp-2 min-w-0 break-words font-medium hyphens-auto text-pretty text-foreground">{category.name}</span>
+                      <Money cents={category.total} className="shrink-0 font-medium text-foreground" />
+                    </div>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-sm bg-muted">
+                      <div
+                        className="h-full rounded-full bg-[var(--chart-1)]"
+                        style={{ width: `${Math.max(2, (category.total / maxCategoryTotal) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </Card>
+
+        <Card className="flex min-w-0 flex-col">
+          <CardHeader title="How late are unpaid bills?" />
+          <div className="min-h-[260px] w-full min-w-0 flex-1 px-3 py-4 sm:px-4">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={data.charts.agingSeries}
+                layout="vertical"
+                margin={{ top: 8, right: 16, left: 4, bottom: 6 }}
+                barCategoryGap="28%"
+                accessibilityLayer={false}
+              >
+                <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.6} horizontal={false} />
+                <XAxis type="number" tickFormatter={formatAxisDollars} tickLine={false} axisLine={false} />
+                <YAxis type="category" dataKey="bucket" width={112} tickMargin={8} tickLine={false} axisLine={false} />
+                <Tooltip content={<CentsTooltip />} cursor={false} />
+                <Bar dataKey="value" name="Still to pay" radius={[0, 4, 4, 0]} maxBarSize={24}>
+                  {data.charts.agingSeries.map((entry, index) => (
+                    <Cell key={entry.key} fill={AGING_COLORS[index % AGING_COLORS.length]} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      </div>
+
+      {data.overdue.length > 0 && (
+        <Card className="mt-6 overflow-hidden">
+          <CardHeader
+            title="Overdue bills"
+            action={
+              <Link href="/payables?status=OVERDUE" className="text-xs font-medium text-primary hover:underline">
+                View all
+              </Link>
+            }
+          />
+          <div className="overflow-x-auto">
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Store</Th>
+                  <Th>Bill</Th>
+                  <Th align="right">Still to pay</Th>
+                  <Th align="right">Days late</Th>
+                  <Th>Status</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.overdue.map((row) => (
+                  <tr key={row.id} className="hover:bg-muted/40">
+                    <Td><span className="text-xs font-medium text-foreground">{row.storeName}</span></Td>
+                    <Td>
+                      <p className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.description}</p>
+                      <p className="text-xs text-muted-foreground">{row.category}</p>
+                    </Td>
+                    <Td align="right" className="font-medium text-foreground">{formatCents(row.outstanding)}</Td>
+                    <Td align="right" className="text-muted-foreground">{row.daysOverdue}</Td>
+                    <Td><StatusBadge status={row.status} /></Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}

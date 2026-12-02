@@ -1,0 +1,726 @@
+import { prisma } from "@/lib/db";
+import type { AuthUser } from "@/lib/auth/access";
+import { accessibleStoreFilter } from "@/lib/auth/access";
+import {
+  AGING_LABELS,
+  agingBucket,
+  daysOverdue,
+  formatDateRangeLabel,
+  monthName,
+  periodEnd,
+  periodLabel,
+  periodStart,
+} from "@/lib/dates";
+import { awaitingClearanceCents, outstandingCents } from "@/server/services/payables";
+import { derivePayableStatus, type DisplayStatus } from "@/lib/status";
+import { assertBankAccountAccess, assertCompanyAccess } from "@/server/access";
+import { ApiError } from "@/lib/errors";
+
+export interface ReportFilters {
+  companyId: string;
+  storeId?: string;
+  year: number;
+  month: number;
+  from?: Date;
+  to?: Date;
+  categoryId?: string;
+  status?: string;
+  method?: string;
+  bankAccountId?: string;
+  yearToDate?: boolean;
+}
+
+function scopedStore(user: AuthUser, storeId?: string) {
+  const accessible = accessibleStoreFilter(user);
+  if (storeId) {
+    if (accessible.id && !accessible.id.in.includes(storeId)) return { id: "__none__" };
+    return { id: storeId };
+  }
+  return accessible;
+}
+
+function periodWhere(filters: ReportFilters, user: AuthUser) {
+  assertCompanyAccess(user, filters.companyId);
+  if (filters.from && Number.isNaN(filters.from.getTime())) throw new ApiError(400, "Invalid report start date", "invalid_date");
+  if (filters.to && Number.isNaN(filters.to.getTime())) throw new ApiError(400, "Invalid report end date", "invalid_date");
+  if (filters.from && filters.to && filters.from > filters.to) throw new ApiError(400, "Report start date must be before end date", "invalid_date");
+  if (!Number.isInteger(filters.year) || filters.year < 2000 || filters.year > 2100 || !Number.isInteger(filters.month) || filters.month < 1 || filters.month > 12) {
+    throw new ApiError(400, "Invalid report period", "invalid_period");
+  }
+  const dateFilter =
+    filters.from || filters.to
+      ? {
+          dueDate: {
+            ...(filters.from ? { gte: filters.from } : {}),
+            ...(filters.to ? { lte: filters.to } : {}),
+          },
+        }
+      : {
+          billingYear: filters.year,
+          billingMonth: filters.month,
+        };
+  return {
+    companyId: filters.companyId,
+    cancelledAt: null,
+    ...dateFilter,
+    store: scopedStore(user, filters.storeId),
+    ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
+  };
+}
+
+export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
+  const where = periodWhere(filters, user);
+  const bankScope = user.roleKey === "STORE_MANAGER" || user.storeIds.length > 0
+    ? { storeId: { in: user.storeIds.length ? user.storeIds : ["__none__"] } }
+    : {};
+  if (filters.bankAccountId) {
+    const account = await prisma.bankAccount.findUnique({ where: { id: filters.bankAccountId } });
+    if (!account) throw new ApiError(404, "Bank account not found", "not_found");
+    if (account.companyId !== filters.companyId) throw new ApiError(400, "Bank account belongs to a different company", "wrong_company");
+    assertBankAccountAccess(user, account);
+  }
+  const payables = await prisma.payable.findMany({
+    where,
+    include: { store: true, category: true },
+    orderBy: { dueDate: "asc" },
+  });
+
+  const categories = await prisma.expenseCategory.findMany();
+  const rentCat = categories.find((c) => c.code === "RENT");
+  const salaryCat = categories.find((c) => c.code === "SALARIES");
+
+  let totalPayablesCents = 0;
+  let totalPaidCents = 0;
+  let totalVerifiedCents = 0;
+  let confirmedPaymentsCents = 0;
+  let waitingConfirmationCents = 0;
+  let notPaidCents = 0;
+  let outstandingCentsTotal = 0;
+  let awaitingClearanceTotal = 0;
+  let overdueCentsTotal = 0;
+  let partiallyPaidCents = 0;
+  let overpaidCents = 0;
+  let awaitingAmountCount = 0;
+
+  for (const p of payables) {
+    if (!p.hasAmount) awaitingAmountCount += 1;
+    totalPayablesCents += p.totalAmountCents;
+    totalPaidCents += p.paidCents;
+    totalVerifiedCents += p.verifiedCents + p.cashVerifiedCents;
+    const obligationCents = Math.max(0, p.totalAmountCents);
+    const recordedForBillCents = Math.min(obligationCents, Math.max(0, p.paidCents));
+    const confirmedForBillCents = Math.min(
+      recordedForBillCents,
+      Math.max(0, p.verifiedCents + p.cashVerifiedCents),
+    );
+    confirmedPaymentsCents += confirmedForBillCents;
+    waitingConfirmationCents += recordedForBillCents - confirmedForBillCents;
+    notPaidCents += obligationCents - recordedForBillCents;
+    outstandingCentsTotal += outstandingCents(p);
+    awaitingClearanceTotal += awaitingClearanceCents(p);
+    if (p.obligationStatus === "OVERDUE") overdueCentsTotal += outstandingCents(p);
+    if (p.paidCents > 0 && p.paidCents < p.totalAmountCents) partiallyPaidCents += p.paidCents;
+    if (p.paidCents > p.totalAmountCents) overpaidCents += p.paidCents - p.totalAmountCents;
+  }
+
+  const [storesCount, employeesCount] = await Promise.all([
+    prisma.store.count({ where: { companyId: filters.companyId, ...scopedStore(user, filters.storeId) } }),
+    prisma.employee.count({
+      where: {
+        status: "ACTIVE",
+        store: { companyId: filters.companyId, ...scopedStore(user, filters.storeId) },
+      },
+    }),
+  ]);
+
+  const monthStart = filters.from ?? periodStart(filters.year, filters.month);
+  const monthEnd = filters.to ?? periodEnd(filters.year, filters.month);
+
+  const bankTx = await prisma.bankTransaction.findMany({
+    where: {
+      bankAccount: { companyId: filters.companyId, ...bankScope, ...(filters.bankAccountId ? { id: filters.bankAccountId } : {}) },
+      transactionDate: { gte: monthStart, lte: monthEnd },
+      debitCents: { gt: 0 },
+      isInternalTransfer: false,
+      status: { not: "EXCLUDED" },
+    },
+    select: { debitCents: true, reconciledCents: true },
+  });
+  const unmatchedBank = bankTx.filter((t) => t.reconciledCents < t.debitCents);
+  const unmatchedBankValue = unmatchedBank.reduce((s, t) => s + (t.debitCents - t.reconciledCents), 0);
+
+  const rent = payables.filter((p) => p.categoryId === rentCat?.id);
+  const salaries = payables.filter((p) => p.categoryId === salaryCat?.id);
+
+  const countStage = (list: typeof payables) => ({
+    total: list.length,
+    notPaid: list.filter((p) => p.paidCents <= 0).length,
+    waiting: list.filter((p) => p.paidCents > 0 && (!p.hasAmount || awaitingClearanceCents(p) > 0)).length,
+    confirmed: list.filter(
+      (p) => p.hasAmount && p.paidCents > 0 && awaitingClearanceCents(p) === 0,
+    ).length,
+  });
+
+  // Six-month trend ending at the selected period.
+  const trendPeriods: { year: number; month: number }[] = [];
+  for (let i = 5; i >= 0; i -= 1) {
+    const d = new Date(filters.year, filters.month - 1 - i, 1);
+    trendPeriods.push({ year: d.getFullYear(), month: d.getMonth() + 1 });
+  }
+  const trendPayables = await prisma.payable.findMany({
+    where: {
+      companyId: filters.companyId,
+      cancelledAt: null,
+      store: scopedStore(user, filters.storeId),
+      ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
+      OR: trendPeriods.map((p) => ({ billingYear: p.year, billingMonth: p.month })),
+    },
+    select: {
+      billingYear: true,
+      billingMonth: true,
+      totalAmountCents: true,
+      paidCents: true,
+      verifiedCents: true,
+      cashVerifiedCents: true,
+      hasAmount: true,
+      categoryId: true,
+    },
+  });
+
+  const monthly = trendPeriods.map((p) => {
+    const rows = trendPayables.filter((r) => r.billingYear === p.year && r.billingMonth === p.month);
+    const total = rows.reduce((s, r) => s + r.totalAmountCents, 0);
+    const paid = rows.reduce((s, r) => s + Math.min(r.totalAmountCents, Math.max(0, r.paidCents)), 0);
+    const verified = rows.reduce(
+      (s, r) =>
+        s +
+        Math.min(
+          r.totalAmountCents,
+          Math.max(0, r.paidCents),
+          Math.max(0, r.verifiedCents + r.cashVerifiedCents),
+        ),
+      0,
+    );
+    const outstanding = rows.reduce((s, r) => s + Math.max(0, r.totalAmountCents - r.paidCents), 0);
+    const salary = rows.filter((r) => r.categoryId === salaryCat?.id).reduce((s, r) => s + r.totalAmountCents, 0);
+    return {
+      year: p.year,
+      month: p.month,
+      label: `${monthName(p.month).slice(0, 3)} ${String(p.year).slice(2)}`,
+      total,
+      paid,
+      verified,
+      outstanding,
+      salary,
+    };
+  });
+
+  const categoryBreakdown = payables.reduce<Record<string, { name: string; total: number; paid: number; verified: number }>>(
+    (acc, p) => {
+      const key = p.category.name;
+      acc[key] = acc[key] ?? { name: key, total: 0, paid: 0, verified: 0 };
+      acc[key].total += p.totalAmountCents;
+      acc[key].paid += p.paidCents;
+      acc[key].verified += p.verifiedCents + p.cashVerifiedCents;
+      return acc;
+    },
+    {},
+  );
+  const categorySeries = Object.values(categoryBreakdown).sort((a, b) => b.total - a.total);
+
+  const storeBreakdown = payables.reduce<Record<string, { name: string; total: number; paid: number; outstanding: number }>>(
+    (acc, p) => {
+      const key = p.storeId;
+      acc[key] = acc[key] ?? { name: p.store.name, total: 0, paid: 0, outstanding: 0 };
+      acc[key].total += p.totalAmountCents;
+      acc[key].paid += p.paidCents;
+      acc[key].outstanding += outstandingCents(p);
+      return acc;
+    },
+    {},
+  );
+  const storeSeries = Object.values(storeBreakdown).sort((a, b) => b.total - a.total);
+
+  // Aging across all open balances (not restricted to the selected month).
+  const openPayables = await prisma.payable.findMany({
+    where: {
+      companyId: filters.companyId,
+      cancelledAt: null,
+      hasAmount: true,
+      store: scopedStore(user, filters.storeId),
+    },
+    select: { totalAmountCents: true, paidCents: true, dueDate: true },
+  });
+  const aging = { NOT_DUE: 0, "1_30": 0, "31_60": 0, "61_90": 0, OVER_90: 0 } as Record<string, number>;
+  for (const p of openPayables) {
+    const outstanding = Math.max(0, p.totalAmountCents - p.paidCents);
+    if (outstanding <= 0) continue;
+    aging[agingBucket(p.dueDate)] += outstanding;
+  }
+  const agingSeries = Object.entries(aging).map(([key, value]) => ({ bucket: AGING_LABELS[key], key, value }));
+
+  const overdueRows = payables
+    .filter((p) => p.obligationStatus === "OVERDUE")
+    .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime());
+
+  return {
+    period: {
+      year: filters.year,
+      month: filters.month,
+      label:
+        filters.from && filters.to
+          ? formatDateRangeLabel(filters.from, filters.to)
+          : periodLabel(filters.year, filters.month),
+    },
+    filters,
+    metrics: {
+      totalPayablesCents,
+      totalPaidCents,
+      totalVerifiedCents,
+      confirmedPaymentsCents,
+      waitingConfirmationCents,
+      notPaidCents,
+      outstandingCents: outstandingCentsTotal,
+      awaitingClearanceCents: awaitingClearanceTotal,
+      overdueCents: overdueCentsTotal,
+      partiallyPaidCents,
+      overpaidCents,
+      unmatchedBankCount: unmatchedBank.length,
+      unmatchedBankValue,
+      salaryObligationsCents: salaries.reduce((s, p) => s + p.totalAmountCents, 0),
+      rentObligationsCents: rent.reduce((s, p) => s + p.totalAmountCents, 0),
+      storesCount,
+      employeesCount,
+      awaitingAmountCount,
+      payableCount: payables.length,
+      paidCount: payables.filter((p) => p.paidCents > 0).length,
+      verifiedCount: payables.filter(
+        (p) => p.hasAmount && p.paidCents > 0 && awaitingClearanceCents(p) === 0,
+      ).length,
+      awaitingCount: payables.filter(
+        (p) => p.paidCents > 0 && p.hasAmount && awaitingClearanceCents(p) > 0,
+      ).length,
+      overdueCount: overdueRows.length,
+    },
+    stageCounts: {
+      all: countStage(payables),
+      rent: countStage(rent),
+      salaries: countStage(salaries),
+    },
+    charts: {
+      monthly,
+      categorySeries,
+      storeSeries,
+      agingSeries,
+    },
+    overdue: overdueRows.slice(0, 8).map((p) => ({
+      id: p.id,
+      storeName: p.store.name,
+      category: p.category.name,
+      description: p.description,
+      dueDate: p.dueDate,
+      outstanding: outstandingCents(p),
+      daysOverdue: daysOverdue(p.dueDate),
+      status: derivePayableStatus(p),
+    })),
+  };
+}
+
+export interface PayableReportRow {
+  id: string;
+  storeName: string;
+  category: string;
+  vendor: string | null;
+  employee: string | null;
+  description: string;
+  billingPeriod: string;
+  invoiceNumber: string | null;
+  dueDate: Date;
+  totalAmountCents: number;
+  paidCents: number;
+  verifiedCents: number;
+  cashVerifiedCents: number;
+  outstandingCents: number;
+  awaitingClearanceCents: number;
+  obligationStatus: string;
+  paymentStatus: string;
+  bankStatus: string;
+  status: DisplayStatus;
+  daysOverdue: number;
+  source: string;
+}
+
+export async function getPayableReportRows(
+  user: AuthUser,
+  filters: ReportFilters & { paymentStatus?: string; bankStatus?: string },
+): Promise<PayableReportRow[]> {
+  const where = {
+    ...periodWhere(filters, user),
+    ...(filters.paymentStatus ? { paymentStatus: filters.paymentStatus as never } : {}),
+    ...(filters.bankStatus ? { bankStatus: filters.bankStatus as never } : {}),
+  };
+  const rows = await prisma.payable.findMany({
+    where,
+    include: { store: true, category: true, vendor: true, employee: true },
+    orderBy: [{ store: { code: "asc" } }, { dueDate: "asc" }],
+  });
+  const result: PayableReportRow[] = [];
+  for (const p of rows) {
+    const status = derivePayableStatus(p);
+    if (filters.status && filters.status !== status) continue;
+    result.push({
+      id: p.id,
+      storeName: p.store.name,
+      category: p.category.name,
+      vendor: p.vendor?.name ?? null,
+      employee: p.employee?.name ?? null,
+      description: p.description,
+      billingPeriod: periodLabel(p.billingYear, p.billingMonth),
+      invoiceNumber: p.invoiceNumber,
+      dueDate: p.dueDate,
+      totalAmountCents: p.totalAmountCents,
+      paidCents: p.paidCents,
+      verifiedCents: p.verifiedCents,
+      cashVerifiedCents: p.cashVerifiedCents,
+      outstandingCents: outstandingCents(p),
+      awaitingClearanceCents: awaitingClearanceCents(p),
+      obligationStatus: p.obligationStatus,
+      paymentStatus: p.paymentStatus,
+      bankStatus: p.bankStatus,
+      status,
+      daysOverdue: p.obligationStatus === "OVERDUE" ? daysOverdue(p.dueDate) : 0,
+      source: p.source,
+    });
+  }
+  return result;
+}
+
+export function summarizeRows(rows: PayableReportRow[]) {
+  return {
+    count: rows.length,
+    total: rows.reduce((s, r) => s + r.totalAmountCents, 0),
+    paid: rows.reduce((s, r) => s + r.paidCents, 0),
+    verified: rows.reduce((s, r) => s + r.verifiedCents + r.cashVerifiedCents, 0),
+    outstanding: rows.reduce((s, r) => s + r.outstandingCents, 0),
+    awaiting: rows.reduce((s, r) => s + r.awaitingClearanceCents, 0),
+  };
+}
+
+export async function getAgingReport(
+  user: AuthUser,
+  filters: Pick<ReportFilters, "companyId" | "storeId" | "categoryId">,
+) {
+  assertCompanyAccess(user, filters.companyId);
+  const payables = await prisma.payable.findMany({
+    where: {
+      companyId: filters.companyId,
+      cancelledAt: null,
+      hasAmount: true,
+      store: scopedStore(user, filters.storeId),
+      ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
+    },
+    include: { store: true, category: true },
+  });
+  const buckets = ["NOT_DUE", "1_30", "31_60", "61_90", "OVER_90"] as const;
+  const byStore = new Map<
+    string,
+    { storeName: string; buckets: Record<string, number>; total: number; months: number }
+  >();
+  for (const p of payables) {
+    const outstanding = Math.max(0, p.totalAmountCents - p.paidCents);
+    if (outstanding <= 0) continue;
+    const bucket = agingBucket(p.dueDate);
+    const entry =
+      byStore.get(p.storeId) ??
+      { storeName: p.store.name, buckets: { NOT_DUE: 0, "1_30": 0, "31_60": 0, "61_90": 0, OVER_90: 0 }, total: 0, months: 0 };
+    entry.buckets[bucket] += outstanding;
+    entry.total += outstanding;
+    if (bucket !== "NOT_DUE") entry.months += 1;
+    byStore.set(p.storeId, entry);
+  }
+  const rows = [...byStore.values()].sort((a, b) => b.total - a.total);
+  const totals = { NOT_DUE: 0, "1_30": 0, "31_60": 0, "61_90": 0, OVER_90: 0, total: 0 };
+  for (const row of rows) {
+    for (const b of buckets) totals[b] += row.buckets[b];
+    totals.total += row.total;
+  }
+  return { rows, totals, buckets: buckets.map((b) => ({ key: b, label: AGING_LABELS[b] })) };
+}
+
+export interface MatrixCell {
+  total: number;
+  paid: number;
+  verified: number;
+  awaiting: number;
+  outstanding: number;
+  count: number;
+  status: DisplayStatus | "NONE";
+}
+
+export interface MatrixRow {
+  storeId: string;
+  storeName: string;
+  cells: Record<string, MatrixCell>;
+  totals: MatrixCell;
+}
+
+const MATRIX_COLUMNS = [
+  { key: "rent", label: "Rent", code: "RENT" },
+  { key: "electricity", label: "Electricity", code: "ELECTRICITY" },
+  { key: "internet", label: "Internet", code: "INTERNET" },
+  { key: "alarm", label: "Alarm", code: "ALARM" },
+  { key: "salaries", label: "Salaries", code: "SALARIES" },
+  { key: "other", label: "Other Expenses", code: null },
+];
+
+function emptyCell(): MatrixCell {
+  return { total: 0, paid: 0, verified: 0, awaiting: 0, outstanding: 0, count: 0, status: "NONE" };
+}
+
+export async function getExpenseMatrix(user: AuthUser, filters: ReportFilters) {
+  const payables = await prisma.payable.findMany({
+    where: periodWhere({ ...filters, categoryId: undefined }, user),
+    include: { store: true, category: true },
+  });
+  const categories = await prisma.expenseCategory.findMany({ orderBy: { sortOrder: "asc" } });
+  const codeByCategoryId = new Map(categories.map((c) => [c.id, c.code]));
+  const stores = await prisma.store.findMany({
+    where: { companyId: filters.companyId, ...scopedStore(user, filters.storeId) },
+    orderBy: { code: "asc" },
+  });
+
+  const rows: MatrixRow[] = stores.map((store) => ({
+    storeId: store.id,
+    storeName: store.name,
+    cells: Object.fromEntries(MATRIX_COLUMNS.map((c) => [c.key, emptyCell()])),
+    totals: emptyCell(),
+  }));
+  const rowByStore = new Map(rows.map((r) => [r.storeId, r]));
+
+  for (const p of payables) {
+    const row = rowByStore.get(p.storeId);
+    if (!row) continue;
+    const code = codeByCategoryId.get(p.categoryId) ?? "OTHER";
+    const column = MATRIX_COLUMNS.find((c) => c.code === code) ?? MATRIX_COLUMNS.find((c) => c.key === "other")!;
+    const target = row.cells[column.key];
+    const add = (cell: MatrixCell) => {
+      cell.total += p.totalAmountCents;
+      cell.paid += p.paidCents;
+      cell.verified += p.verifiedCents + p.cashVerifiedCents;
+      cell.awaiting += awaitingClearanceCents(p);
+      cell.outstanding += outstandingCents(p);
+      cell.count += 1;
+    };
+    add(target);
+    add(row.totals);
+  }
+
+  const statusFor = (cell: MatrixCell): DisplayStatus | "NONE" => {
+    if (cell.count === 0) return "NONE";
+    if (cell.total === 0 && cell.count > 0) return "AWAITING_AMOUNT";
+    if (cell.verified >= cell.total && cell.total > 0) return "BANK_VERIFIED";
+    if (cell.paid >= cell.total && cell.total > 0) return "MARKED_PAID";
+    if (cell.paid > 0) return "PARTIALLY_PAID";
+    return cell.outstanding > 0 ? "OVERDUE" : "UPCOMING";
+  };
+  for (const row of rows) {
+    for (const key of Object.keys(row.cells)) row.cells[key].status = statusFor(row.cells[key]);
+    row.totals.status = statusFor(row.totals);
+  }
+
+  const columnTotals = Object.fromEntries(MATRIX_COLUMNS.map((c) => [c.key, emptyCell()]));
+  const grand = emptyCell();
+  for (const row of rows) {
+    for (const column of MATRIX_COLUMNS) {
+      const source = row.cells[column.key];
+      const target = columnTotals[column.key];
+      target.total += source.total;
+      target.paid += source.paid;
+      target.verified += source.verified;
+      target.awaiting += source.awaiting;
+      target.outstanding += source.outstanding;
+      target.count += source.count;
+    }
+    grand.total += row.totals.total;
+    grand.paid += row.totals.paid;
+    grand.verified += row.totals.verified;
+    grand.awaiting += row.totals.awaiting;
+    grand.outstanding += row.totals.outstanding;
+    grand.count += row.totals.count;
+  }
+
+  return {
+    columns: MATRIX_COLUMNS,
+    rows,
+    columnTotals,
+    grand,
+    period: {
+      year: filters.year,
+      month: filters.month,
+      label:
+        filters.from && filters.to
+          ? formatDateRangeLabel(filters.from, filters.to)
+          : periodLabel(filters.year, filters.month),
+    },
+  };
+}
+
+export async function getStoreFinancialProfile(user: AuthUser, storeId: string) {
+  const store = await prisma.store.findFirst({
+    where: { id: storeId, ...accessibleStoreFilter(user) },
+    select: {
+      id: true,
+      companyId: true,
+      name: true,
+      city: true,
+      state: true,
+      status: true,
+      manager: { select: { name: true } },
+      employees: { where: { status: "ACTIVE" }, select: { id: true, name: true } },
+      recurring: {
+        where: { active: true },
+        select: { id: true, name: true, category: { select: { name: true } }, vendor: { select: { name: true } } },
+      },
+      payables: {
+        orderBy: { dueDate: "desc" },
+        take: 200,
+        select: {
+          id: true,
+          totalAmountCents: true,
+          paidCents: true,
+          verifiedCents: true,
+          cashVerifiedCents: true,
+          dueDate: true,
+          obligationStatus: true,
+          billingYear: true,
+          billingMonth: true,
+        },
+      },
+    },
+  });
+  if (!store) return null;
+  assertCompanyAccess(user, store.companyId);
+  const outstanding = store.payables.reduce((s, p) => s + outstandingCents(p), 0);
+  const overdue = store.payables.filter((p) => p.obligationStatus === "OVERDUE");
+  const verified = store.payables.reduce((s, p) => s + p.verifiedCents + p.cashVerifiedCents, 0);
+  const monthly = new Map<string, number>();
+  for (const p of store.payables) {
+    const key = `${p.billingYear}-${String(p.billingMonth).padStart(2, "0")}`;
+    monthly.set(key, (monthly.get(key) ?? 0) + p.totalAmountCents);
+  }
+
+  const allocations = await prisma.paymentAllocation.aggregate({
+    where: { payable: { storeId } },
+    _sum: { amountCents: true },
+  });
+
+  return {
+    store,
+    summary: {
+      outstandingCents: outstanding,
+      overdueCents: overdue.reduce((s, p) => s + outstandingCents(p), 0),
+      overdueCount: overdue.length,
+      verifiedCents: verified,
+      recordedCents: allocations._sum.amountCents ?? 0,
+      payableCount: store.payables.length,
+    },
+    monthly: [...monthly.entries()]
+      .sort()
+      .slice(-12)
+      .map(([key, value]) => ({ key, value })),
+  };
+}
+
+export async function getMonthlyExpenseComparison(user: AuthUser, companyId: string, year: number, month: number) {
+  assertCompanyAccess(user, companyId);
+  if (!Number.isInteger(year) || year < 2000 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
+    throw new ApiError(400, "Invalid comparison period", "invalid_period");
+  }
+  const periods = [0, 1, 2, 3].map((i) => {
+    const d = new Date(year, month - 1 - i, 1);
+    return { year: d.getFullYear(), month: d.getMonth() + 1 };
+  });
+  const payables = await prisma.payable.findMany({
+    where: {
+      companyId,
+      cancelledAt: null,
+      store: accessibleStoreFilter(user),
+      OR: periods.map((p) => ({ billingYear: p.year, billingMonth: p.month })),
+    },
+    include: { category: true, store: true },
+  });
+  const rows = periods.map((p) => {
+    const list = payables.filter((x) => x.billingYear === p.year && x.billingMonth === p.month);
+    return {
+      ...p,
+      label: periodLabel(p.year, p.month),
+      total: list.reduce((s, x) => s + x.totalAmountCents, 0),
+      paid: list.reduce((s, x) => s + x.paidCents, 0),
+      verified: list.reduce((s, x) => s + x.verifiedCents + x.cashVerifiedCents, 0),
+      outstanding: list.reduce((s, x) => s + outstandingCents(x), 0),
+    };
+  });
+  return { rows, categories: [...new Set(payables.map((p) => p.category.name))] };
+}
+
+export async function getReconciliationOverview(user: AuthUser, companyId: string) {
+  assertCompanyAccess(user, companyId);
+  const scopedBanks = user.roleKey === "STORE_MANAGER" || user.storeIds.length > 0
+    ? { storeId: { in: user.storeIds.length ? user.storeIds : ["__none__"] } }
+    : {};
+  const scopedStores = scopedStore(user);
+  const restrictedByStore = user.roleKey === "STORE_MANAGER" || user.storeIds.length > 0;
+  const [matches, exceptions, unmatched, statements] = await Promise.all([
+    prisma.reconciliationMatch.findMany({
+      where: {
+        bankTransaction: { bankAccount: { companyId, ...scopedBanks } },
+        ...(restrictedByStore
+          ? {
+              OR: [
+                {
+                  payment: {
+                    allocations: {
+                      some: { payable: { store: scopedStores } },
+                      every: { payable: { store: scopedStores } },
+                    },
+                  },
+                },
+                { paymentId: null },
+              ],
+            }
+          : {}),
+      },
+      include: { payment: true, bankTransaction: { include: { bankAccount: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    }),
+    prisma.reconciliationException.findMany({
+      where: {
+        companyId,
+        status: { in: ["OPEN", "IN_REVIEW", "REOPENED"] },
+        ...(restrictedByStore ? { OR: [{ storeId: { in: user.storeIds } }] } : {}),
+      },
+      include: { store: true, payable: true, payment: true, bankTransaction: true },
+      orderBy: [{ severity: "desc" }, { identifiedAt: "desc" }],
+      take: 200,
+    }),
+    prisma.bankTransaction.findMany({
+      where: {
+        bankAccount: { companyId, ...scopedBanks },
+        status: { in: ["UNRECONCILED", "PARTIALLY_RECONCILED"] },
+        debitCents: { gt: 0 },
+        isInternalTransfer: false,
+      },
+      include: { bankAccount: true },
+      orderBy: { transactionDate: "desc" },
+      take: 200,
+    }),
+    prisma.bankStatement.findMany({
+      where: { bankAccount: { companyId, ...scopedBanks } },
+      include: { bankAccount: true, _count: { select: { transactions: true } } },
+      orderBy: { periodStart: "desc" },
+      take: 50,
+    }),
+  ]);
+  return { matches, exceptions, unmatched, statements };
+}

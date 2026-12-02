@@ -1,0 +1,259 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { prisma } from "@/lib/db";
+import {
+  confirmSalaryImport,
+  previewSalaryImport,
+  salaryPreviewForClient,
+  suggestSalaryMapping,
+} from "@/server/services/salary";
+import { listSalaryRecords } from "@/server/services/salaryQuery";
+import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
+
+const HEADERS = ["Employee Name", "Store Code", "Net Salary Payable", "Due Date"];
+const MAPPING = { employeeName: 0, storeCode: 1, net: 2, dueDate: 3 };
+
+let fixture: BaseFixture;
+let adminAuth: BaseFixture["users"]["admin"]["auth"];
+
+beforeEach(async () => {
+  await resetDb();
+  fixture = await seedBase();
+  adminAuth = fixture.users.admin.auth;
+});
+
+async function seedEmployee() {
+  return prisma.employee.create({
+    data: {
+      employeeNumber: "EMP-001",
+      name: "Alice Doe",
+      storeId: fixture.storeA.id,
+      employmentStartDate: new Date(2024, 0, 1),
+      salaryType: "FIXED",
+      fixedSalaryCents: 350_000,
+    },
+  });
+}
+
+async function runImport(rows: unknown[][], fileHash: string, fileName = "salaries.csv") {
+  const preview = await previewSalaryImport(adminAuth, {
+    companyId: fixture.companyId,
+    periodYear: 2026,
+    periodMonth: 11,
+    headers: HEADERS,
+    rows,
+    mapping: MAPPING,
+  });
+  const result = await confirmSalaryImport(adminAuth, {
+    companyId: fixture.companyId,
+    periodYear: 2026,
+    periodMonth: 11,
+    fileName,
+    storedPath: null,
+    fileHash,
+    headers: HEADERS,
+    rows,
+    mapping: MAPPING,
+    preview,
+  });
+  return { preview, result };
+}
+
+describe("Salary import — column mapping", () => {
+  it("recognises the standard template headers", () => {
+    const mapping = suggestSalaryMapping(HEADERS);
+    expect(mapping.employeeName).toBe(0);
+    expect(mapping.storeCode).toBe(1);
+    expect(mapping.net).toBe(2);
+    expect(mapping.dueDate).toBe(3);
+  });
+});
+
+describe("Salary import — creates salary obligations", () => {
+  it("matches by employee and store names and keeps internal numbers out of the client preview", async () => {
+    const alice = await seedEmployee();
+    await prisma.employee.create({
+      data: {
+        employeeNumber: "EMP-002",
+        name: "Bob Smith",
+        storeId: fixture.storeA.id,
+        employmentStartDate: new Date(2024, 0, 1),
+        salaryType: "FIXED",
+        fixedSalaryCents: 300_000,
+      },
+    });
+    const headers = [...HEADERS, "Employee ID"];
+    const preview = await previewSalaryImport(adminAuth, {
+      companyId: fixture.companyId,
+      periodYear: 2026,
+      periodMonth: 11,
+      headers,
+      rows: [["Alice Doe", "STORE-001", "3,500.00", "2026-11-30", "EMP-002"]],
+      mapping: { ...MAPPING, employeeId: 4 },
+    });
+    const clientPreview = salaryPreviewForClient(preview);
+
+    expect(preview.rows[0].employeeDbId).toBe(alice.id);
+    expect(clientPreview.rows[0]).toMatchObject({ employeeName: "Alice Doe", storeName: "Downtown" });
+    expect(clientPreview.rows[0]).not.toHaveProperty("employeeDbId");
+    expect(clientPreview.rows[0]).not.toHaveProperty("employeeNumber");
+    expect(clientPreview.rows[0]).not.toHaveProperty("storeCode");
+    expect(JSON.stringify(clientPreview)).not.toContain("EMP-001");
+    expect(JSON.stringify(clientPreview)).not.toContain("STORE-001");
+  });
+
+  it("creates a salary record and a linked payable, never marking it paid", async () => {
+    await seedEmployee();
+    const { preview, result } = await runImport([["Alice Doe", "STORE-001", "3,500.00", "2026-11-30"]], "hash-1");
+
+    expect(preview.validCount).toBe(1);
+    expect(preview.errorCount).toBe(0);
+    expect(result.created).toBe(1);
+
+    const record = await prisma.salaryRecord.findFirstOrThrow({
+      where: { periodYear: 2026, periodMonth: 11 },
+      include: { payable: true },
+    });
+    expect(record.netSalaryCents).toBe(350_000);
+    expect(record.status).toBe("PENDING");
+    expect(record.payable).not.toBeNull();
+    expect(record.payable?.source).toBe("SALARY");
+    expect(record.payable?.totalAmountCents).toBe(350_000);
+    expect(record.payable?.paidCents).toBe(0);
+    expect(record.payable?.paymentStatus).toBe("UNPAID");
+    expect(record.payable?.bankStatus).toBe("UNRECONCILED");
+  });
+
+  it("calculates hourly pay from decimal hours and the saved hourly rate", async () => {
+    await prisma.employee.create({
+      data: {
+        employeeNumber: "EMP-HOURLY-001",
+        name: "Hourly Worker",
+        storeId: fixture.storeA.id,
+        employmentStartDate: new Date(2024, 0, 1),
+        salaryType: "HOURLY",
+        hourlyRateCents: 2_500,
+      },
+    });
+    const headers = ["Employee Name", "Store Code", "Working Hours", "Overtime", "Bonus", "Deductions"];
+    const mapping = { employeeName: 0, storeCode: 1, workingHours: 2, overtime: 3, bonus: 4, deductions: 5 };
+    const rows = [["Hourly Worker", "STORE-001", "160.5", "100", "50", "25"]];
+    const preview = await previewSalaryImport(adminAuth, {
+      companyId: fixture.companyId,
+      periodYear: 2026,
+      periodMonth: 11,
+      headers,
+      rows,
+      mapping,
+    });
+
+    expect(preview.rows[0].netSalaryCents).toBe(413_750);
+    expect(preview.rows[0].warnings[0]).toContain("160.5 hours");
+
+    const result = await confirmSalaryImport(adminAuth, {
+      companyId: fixture.companyId,
+      periodYear: 2026,
+      periodMonth: 11,
+      fileName: "hourly.csv",
+      storedPath: null,
+      fileHash: "hourly-hash",
+      headers,
+      rows,
+      mapping,
+      preview,
+    });
+    expect(result.created).toBe(1);
+    const record = await prisma.salaryRecord.findFirstOrThrow({ include: { payable: true } });
+    expect(record.workingHours).toBe(161);
+    expect(record.workingHoursHundredths).toBe(16_050);
+    expect((await listSalaryRecords(adminAuth, { companyId: fixture.companyId }))[0].workingHours).toBe(160.5);
+    expect(record.regularCents).toBe(401_250);
+    expect(record.netSalaryCents).toBe(413_750);
+    expect(record.payable?.totalAmountCents).toBe(413_750);
+  });
+
+  it("requires hours and a saved hourly rate when an hourly net amount is omitted", async () => {
+    await prisma.employee.create({
+      data: {
+        employeeNumber: "EMP-HOURLY-002",
+        name: "Hourly Worker",
+        storeId: fixture.storeA.id,
+        employmentStartDate: new Date(2024, 0, 1),
+        salaryType: "HOURLY",
+        hourlyRateCents: null,
+      },
+    });
+    const preview = await previewSalaryImport(adminAuth, {
+      companyId: fixture.companyId,
+      periodYear: 2026,
+      periodMonth: 11,
+      headers: ["Employee Name", "Store Code", "Working Hours"],
+      rows: [["Hourly Worker", "STORE-001", 160]],
+      mapping: { employeeName: 0, storeCode: 1, workingHours: 2 },
+    });
+
+    expect(preview.errorCount).toBe(1);
+    expect(preview.rows[0].errors).toContain("This employee needs a valid hourly rate before salary can be calculated");
+  });
+
+  it("rejects the exact same file a second time", async () => {
+    await seedEmployee();
+    await runImport([["Alice Doe", "STORE-001", "3,500.00", "2026-11-30"]], "hash-same");
+    const { result } = await runImport([["Alice Doe", "STORE-001", "3,500.00", "2026-11-30"]], "hash-same");
+
+    expect(result.duplicateFile).toBe(true);
+    expect(result.created).toBe(0);
+    expect(await prisma.salaryRecord.count()).toBe(1);
+    expect(await prisma.payable.count()).toBe(1);
+  });
+
+  it("updates the existing unpaid obligation when a corrected sheet is imported", async () => {
+    await seedEmployee();
+    await runImport([["Alice Doe", "STORE-001", "3,500.00", "2026-11-30"]], "hash-a");
+    const { result } = await runImport([["Alice Doe", "STORE-001", "3,800.00", "2026-11-30"]], "hash-b");
+
+    expect(result.created).toBe(0);
+    expect(result.updated).toBe(1);
+    expect(await prisma.salaryRecord.count()).toBe(1);
+    expect(await prisma.payable.count()).toBe(1);
+
+    const payable = await prisma.payable.findFirstOrThrow();
+    expect(payable.totalAmountCents).toBe(380_000);
+    expect(payable.paidCents).toBe(0);
+  });
+
+  it("reports invalid rows without creating obligations", async () => {
+    await seedEmployee();
+    const preview = await previewSalaryImport(adminAuth, {
+      companyId: fixture.companyId,
+      periodYear: 2026,
+      periodMonth: 11,
+      headers: HEADERS,
+      rows: [
+        ["Nobody Here", "STORE-001", "1,000.00", "2026-11-30"],
+        ["Alice Doe", "STORE-999", "2,000.00", "2026-11-30"],
+      ],
+      mapping: MAPPING,
+    });
+    expect(preview.errorCount).toBe(2);
+    expect(await prisma.salaryRecord.count()).toBe(0);
+
+    // Confirming a file with no valid rows is rejected outright.
+    await expect(
+      confirmSalaryImport(adminAuth, {
+        companyId: fixture.companyId,
+        periodYear: 2026,
+        periodMonth: 11,
+        fileName: "invalid.csv",
+        storedPath: null,
+        fileHash: "hash-errors",
+        headers: HEADERS,
+        rows: [
+          ["Nobody Here", "STORE-001", "1,000.00", "2026-11-30"],
+          ["Alice Doe", "STORE-999", "2,000.00", "2026-11-30"],
+        ],
+        mapping: MAPPING,
+        preview,
+      }),
+    ).rejects.toMatchObject({ code: "no_valid_rows" });
+  });
+});

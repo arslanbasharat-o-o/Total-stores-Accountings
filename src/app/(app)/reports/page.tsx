@@ -1,0 +1,678 @@
+"use client";
+
+import * as React from "react";
+import { FileSpreadsheet, FileText, RefreshCw } from "lucide-react";
+import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
+import { formatCents } from "@/lib/money";
+import { formatDate } from "@/lib/dates";
+import { PERMISSIONS } from "@/lib/constants";
+import { hasPermission } from "@/lib/auth/access";
+import { useApp } from "@/components/providers";
+import { PeriodPicker, usePeriod } from "@/components/period-picker";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  EmptyState,
+  LoadingBlock,
+  Money,
+  PageHeader,
+  Select,
+  StatCard,
+  StatusBadge,
+  TabNav,
+  Table,
+  Td,
+  Th,
+} from "@/components/ui";
+
+interface Option {
+  id: string;
+  name: string;
+}
+
+interface PayableReportRow {
+  id: string;
+  storeName: string;
+  category: string;
+  vendor: string | null;
+  employee: string | null;
+  description: string;
+  billingPeriod: string;
+  invoiceNumber: string | null;
+  dueDate: string;
+  totalAmountCents: number;
+  paidCents: number;
+  verifiedCents: number;
+  cashVerifiedCents: number;
+  outstandingCents: number;
+  awaitingClearanceCents: number;
+  obligationStatus: string;
+  paymentStatus: string;
+  bankStatus: string;
+  status: string;
+  daysOverdue: number;
+  source: string;
+}
+
+interface PayablesReport {
+  rows: PayableReportRow[];
+  summary: { count: number; total: number; paid: number; verified: number; outstanding: number; awaiting: number; };
+}
+
+interface AgingRow {
+  storeName: string;
+  buckets: Record<string, number>;
+  total: number;
+  months: number;
+}
+
+interface AgingReport {
+  rows: AgingRow[];
+  totals: Record<string, number>;
+  buckets: { key: string; label: string; }[];
+}
+
+interface MatrixCell {
+  total: number;
+  paid: number;
+  verified: number;
+  awaiting: number;
+  outstanding: number;
+  count: number;
+  status: string;
+}
+
+interface MatrixRow {
+  storeId: string;
+  storeName: string;
+  cells: Record<string, MatrixCell>;
+  totals: MatrixCell;
+}
+
+interface MatrixReport {
+  columns: { key: string; label: string; code: string | null; }[];
+  rows: MatrixRow[];
+  columnTotals: Record<string, MatrixCell>;
+  grand: MatrixCell;
+  period: { year: number; month: number; label: string; };
+}
+
+interface ComparisonReport {
+  rows: { year: number; month: number; label: string; total: number; paid: number; verified: number; outstanding: number; }[];
+  categories: string[];
+}
+
+interface StoreProfile {
+  store: {
+    id: string;
+    name: string;
+    city: string | null;
+    state: string | null;
+    status: string;
+    manager: { name: string; } | null;
+    employees: { id: string; name: string; }[];
+    recurring: { id: string; name: string; category: { name: string; }; vendor: { name: string; } | null; }[];
+  };
+  summary: {
+    outstandingCents: number;
+    overdueCents: number;
+    overdueCount: number;
+    verifiedCents: number;
+    recordedCents: number;
+    payableCount: number;
+  };
+  monthly: { key: string; value: number; }[];
+}
+
+type Tab = "payables" | "aging" | "matrix" | "comparison" | "store";
+
+export default function ReportsPage() {
+  const { companyId, user } = useApp();
+  const [tab, setTab] = React.useState<Tab>("payables");
+  const [period, setPeriod] = usePeriod();
+  const [stores, setStores] = React.useState<Option[]>([]);
+  const [categories, setCategories] = React.useState<Option[]>([]);
+  const [storeId, setStoreId] = React.useState("");
+  const [categoryId, setCategoryId] = React.useState("");
+
+  const [payables, setPayables] = React.useState<PayablesReport | null>(null);
+  const [aging, setAging] = React.useState<AgingReport | null>(null);
+  const [matrix, setMatrix] = React.useState<MatrixReport | null>(null);
+  const [comparison, setComparison] = React.useState<ComparisonReport | null>(null);
+  const [profile, setProfile] = React.useState<StoreProfile | null>(null);
+  const [profileStoreId, setProfileStoreId] = React.useState("");
+
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const canExport = hasPermission(user, PERMISSIONS.REPORT_EXPORT);
+
+  React.useEffect(() => {
+    if (!companyId) return;
+    Promise.all([
+      api.get<Option[]>(`/api/stores${queryString({ companyId })}`),
+      api.get<Option[]>("/api/categories"),
+    ])
+      .then(([s, c]) => {
+        setStores(s);
+        setCategories(c);
+        if (s.length && !profileStoreId) setProfileStoreId(s[0].id);
+      })
+      .catch(() => undefined);
+  }, [companyId, profileStoreId]);
+
+  const load = React.useCallback(async () => {
+    if (!companyId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      if (tab === "payables") {
+        setPayables(
+          await api.get<PayablesReport>(
+            `/api/reports/payables${queryString({
+              companyId,
+              year: period.year,
+              month: period.month,
+              from: period.from,
+              to: period.to,
+              storeId,
+              categoryId,
+            })}`,
+          ),
+        );
+      } else if (tab === "aging") {
+        setAging(
+          await api.get<AgingReport>(
+            `/api/reports/aging${queryString({ companyId, year: period.year, month: period.month, storeId, categoryId })}`,
+          ),
+        );
+      } else if (tab === "matrix") {
+        setMatrix(
+          await api.get<MatrixReport>(
+            `/api/reports/matrix${queryString({
+              companyId,
+              year: period.year,
+              month: period.month,
+              from: period.from,
+              to: period.to,
+              storeId,
+            })}`,
+          ),
+        );
+      } else if (tab === "comparison") {
+        setComparison(
+          await api.get<ComparisonReport>(
+            `/api/reports/comparison${queryString({ companyId, year: period.year, month: period.month })}`,
+          ),
+        );
+      } else if (tab === "store" && profileStoreId) {
+        setProfile(await api.get<StoreProfile>(`/api/reports/store-profile${queryString({ storeId: profileStoreId })}`));
+      }
+    } catch (err) {
+      setError(formatApiError(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId, tab, period.year, period.month, period.from, period.to, storeId, categoryId, profileStoreId]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (!companyId) return <LoadingBlock />;
+
+  const exportReport = (type: Tab, format: "xlsx" | "pdf") => {
+    downloadFile(
+      `/api/reports/export${queryString({
+        companyId,
+        type,
+        format,
+        year: period.year,
+        month: period.month,
+        from: period.from,
+        to: period.to,
+        storeId: type === "store" ? profileStoreId : storeId,
+        categoryId,
+      })}`,
+    );
+  };
+
+  return (
+    <div>
+      <PageHeader
+        title="Reports"
+        actions={
+          canExport ? (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={() => exportReport(tab, "xlsx")} disabled={tab === "store" && !profileStoreId}>
+                <FileSpreadsheet className="h-4 w-4" strokeWidth={1.5} /> Export Excel
+              </Button>
+              <Button variant="secondary" onClick={() => exportReport(tab, "pdf")} disabled={tab === "store" && !profileStoreId}>
+                <FileText className="h-4 w-4" strokeWidth={1.5} /> Export PDF
+              </Button>
+            </div>
+          ) : undefined
+        }
+      />
+
+      {error && (
+        <Alert tone="error" className="mb-4">
+          {error}
+        </Alert>
+      )}
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <TabNav
+          tabs={[
+            { key: "payables", label: "Payables" },
+            { key: "aging", label: "Aging" },
+            { key: "matrix", label: "Expense matrix" },
+            { key: "comparison", label: "Comparison" },
+            { key: "store", label: "Store profile" },
+          ]}
+          active={tab}
+          onChange={(key) => setTab(key as Tab)}
+        />
+      </div>
+
+      <div className="mb-6 flex flex-wrap items-center gap-2">
+        {tab !== "store" && tab !== "comparison" && (
+          <PeriodPicker
+            year={period.year}
+            month={period.month}
+            from={period.from}
+            to={period.to}
+            onChange={setPeriod}
+            size="compact"
+          />
+        )}
+        {tab !== "store" && tab !== "comparison" && (
+          <>
+            <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter reports by store">
+              <option value="">All stores</option>
+              {stores.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </Select>
+            {tab !== "matrix" && (
+              <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter reports by category">
+                <option value="">All categories</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </>
+        )}
+        {tab === "comparison" && (
+          <PeriodPicker
+            year={period.year}
+            month={period.month}
+            allowRange={false}
+            onChange={setPeriod}
+            size="compact"
+          />
+        )}
+        {tab === "store" && (
+          <Select value={profileStoreId} onChange={(e) => setProfileStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Choose a store for the store profile">
+            <option value="">Select a store</option>
+            {stores.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </Select>
+        )}
+        <Button variant="secondary" size="sm" onClick={load} loading={loading}>
+          <RefreshCw className="size-4" strokeWidth={1.75} />
+          Refresh
+        </Button>
+      </div>
+
+      {loading && !dataForTab(tab, { payables, aging, matrix, comparison, profile }) ? (
+        <LoadingBlock />
+      ) : tab === "payables" ? (
+        <PayablesTab data={payables} />
+      ) : tab === "aging" ? (
+        <AgingTab data={aging} />
+      ) : tab === "matrix" ? (
+        <MatrixTab data={matrix} />
+      ) : tab === "comparison" ? (
+        <ComparisonTab data={comparison} />
+      ) : (
+        <StoreTab data={profile} />
+      )}
+    </div>
+  );
+}
+
+function dataForTab(
+  tab: Tab,
+  state: {
+    payables: PayablesReport | null;
+    aging: AgingReport | null;
+    matrix: MatrixReport | null;
+    comparison: ComparisonReport | null;
+    profile: StoreProfile | null;
+  },
+): unknown {
+  if (tab === "payables") return state.payables;
+  if (tab === "aging") return state.aging;
+  if (tab === "matrix") return state.matrix;
+  if (tab === "comparison") return state.comparison;
+  return state.profile;
+}
+
+function PayablesTab({ data }: { data: PayablesReport | null; }) {
+  if (!data) return <EmptyState title="Report data is not available" />;
+  return (
+    <>
+      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
+        <StatCard label="Payables" value={data.summary.count} />
+        <StatCard label="Total" value={<Money cents={data.summary.total} />} />
+        <StatCard label="Marked paid" value={<Money cents={data.summary.paid} />} />
+        <StatCard label="Verified" value={<Money cents={data.summary.verified} />} tone="success" />
+        <StatCard label="Outstanding" value={<Money cents={data.summary.outstanding} />} tone="warning" />
+      </div>
+      <Card className="overflow-hidden">
+        {data.rows.length === 0 ? (
+          <EmptyState title="No payables for this period" />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Store</Th>
+                <Th>Bill</Th>
+                <Th>Period</Th>
+                <Th>Due</Th>
+                <Th align="right">Total</Th>
+                <Th align="right">Paid</Th>
+                <Th align="right">Verified</Th>
+                <Th align="right">Outstanding</Th>
+                <Th>Status</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row) => (
+                <tr key={row.id} className="hover:bg-muted/40">
+                  <Td>
+                    <span className="text-xs font-medium text-foreground">{row.storeName}</span>
+                  </Td>
+                  <Td>
+                    <p className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.description}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {row.category}
+                      {row.vendor ? ` · ${row.vendor}` : ""}
+                      {row.employee ? ` · ${row.employee}` : ""}
+                    </p>
+                  </Td>
+                  <Td className="whitespace-nowrap text-xs">{row.billingPeriod}</Td>
+                  <Td className="whitespace-nowrap text-xs">
+                    {formatDate(row.dueDate)}
+                    {row.daysOverdue > 0 && <span className="ml-1 text-xs font-medium text-danger">{row.daysOverdue}d</span>}
+                  </Td>
+                  <Td align="right">{formatCents(row.totalAmountCents)}</Td>
+                  <Td align="right">{formatCents(row.paidCents)}</Td>
+                  <Td align="right">{formatCents(row.verifiedCents + row.cashVerifiedCents)}</Td>
+                  <Td align="right">{formatCents(row.outstandingCents)}</Td>
+                  <Td>
+                    <StatusBadge status={row.status} />
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function AgingTab({ data }: { data: AgingReport | null; }) {
+  if (!data) return <EmptyState title="Aging data is not available" description="Refresh this report or choose a different date range." />;
+  return (
+    <>
+      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-6">
+        <StatCard label="Not due" value={<Money cents={data.totals.NOT_DUE ?? 0} />} />
+        <StatCard label="1–30 days" value={<Money cents={data.totals["1_30"] ?? 0} />} tone="warning" />
+        <StatCard label="31–60 days" value={<Money cents={data.totals["31_60"] ?? 0} />} tone="warning" />
+        <StatCard label="61–90 days" value={<Money cents={data.totals["61_90"] ?? 0} />} tone="danger" />
+        <StatCard label="Over 90 days" value={<Money cents={data.totals.OVER_90 ?? 0} />} tone="danger" />
+        <StatCard label="Total outstanding" value={<Money cents={data.totals.total ?? 0} />} />
+      </div>
+      <Card className="overflow-hidden">
+        <CardHeader title="Aging by store" />
+        {data.rows.length === 0 ? (
+          <EmptyState title="Nothing is outstanding" />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Store</Th>
+                {data.buckets.map((b) => (
+                  <Th key={b.key} align="right">
+                    {b.label}
+                  </Th>
+                ))}
+                <Th align="right">Total</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row, index) => (
+                <tr key={`${row.storeName}-${index}`} className="hover:bg-muted/40">
+                  <Td>
+                    <span className="text-xs font-medium text-foreground">{row.storeName}</span>
+                  </Td>
+                  {data.buckets.map((b) => (
+                    <Td key={b.key} align="right" className={row.buckets[b.key] > 0 ? "" : "text-muted-foreground"}>
+                      {formatCents(row.buckets[b.key] ?? 0)}
+                    </Td>
+                  ))}
+                  <Td align="right" className="font-medium text-foreground">
+                    {formatCents(row.total)}
+                  </Td>
+                </tr>
+              ))}
+              <tr className="bg-muted/40 font-medium text-foreground">
+                <Td>Total</Td>
+                {data.buckets.map((b) => (
+                  <Td key={b.key} align="right">
+                    {formatCents(data.totals[b.key] ?? 0)}
+                  </Td>
+                ))}
+                <Td align="right">{formatCents(data.totals.total ?? 0)}</Td>
+              </tr>
+            </tbody>
+          </Table>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function MatrixTab({ data }: { data: MatrixReport | null; }) {
+  if (!data) return <EmptyState title="Expense data is not available" />;
+  return (
+    <>
+      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
+        <StatCard label="Period" value={data.period.label} />
+        <StatCard label="Total expenses" value={<Money cents={data.grand.total} />} />
+        <StatCard label="Marked paid" value={<Money cents={data.grand.paid} />} />
+        <StatCard label="Verified" value={<Money cents={data.grand.verified} />} tone="success" />
+        <StatCard label="Outstanding" value={<Money cents={data.grand.outstanding} />} tone="warning" />
+      </div>
+      <Card className="overflow-hidden">
+        <CardHeader title="Expense matrix by store and category" />
+        {data.rows.length === 0 ? (
+          <EmptyState title="No expenses for this period" />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Store</Th>
+                {data.columns.map((c) => (
+                  <Th key={c.key} align="right">
+                    {c.label}
+                  </Th>
+                ))}
+                <Th align="right">Total</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row) => (
+                <tr key={row.storeId} className="hover:bg-muted/40">
+                  <Td>
+                    <span className="text-xs font-medium text-foreground">{row.storeName}</span>
+                  </Td>
+                  {data.columns.map((c) => {
+                    const cell = row.cells[c.key];
+                    return (
+                      <Td key={c.key} align="right" className={cell.count === 0 ? "text-muted-foreground" : ""}>
+                        {cell.count === 0 ? "-" : formatCents(cell.total)}
+                        {cell.count > 0 && cell.total === 0 && <span className="ml-1 text-xs text-warning">var</span>}
+                      </Td>
+                    );
+                  })}
+                  <Td align="right" className="font-medium text-foreground">
+                    {formatCents(row.totals.total)}
+                  </Td>
+                </tr>
+              ))}
+              <tr className="bg-muted/40 font-medium text-foreground">
+                <Td>Total</Td>
+                {data.columns.map((c) => (
+                  <Td key={c.key} align="right">
+                    {formatCents(data.columnTotals[c.key]?.total ?? 0)}
+                  </Td>
+                ))}
+                <Td align="right">{formatCents(data.grand.total)}</Td>
+              </tr>
+            </tbody>
+          </Table>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function ComparisonTab({ data }: { data: ComparisonReport | null; }) {
+  if (!data) return <EmptyState title="Comparison data is not available" description="Choose a different month or refresh the report." />;
+  const max = Math.max(1, ...data.rows.map((r) => r.total));
+  return (
+    <Card>
+      <CardHeader title="Month-over-month comparison" />
+      <div className="space-y-4 p-5">
+        {data.rows.map((row) => (
+          <div key={`${row.year}-${row.month}`}>
+            <div className="mb-1 flex items-center justify-between text-xs">
+              <span className="font-medium text-foreground">{row.label}</span>
+              <span className="text-foreground tabular-nums">{formatCents(row.total)}</span>
+            </div>
+            <div className="h-2.5 w-full overflow-hidden rounded-sm bg-muted">
+              <div className="h-full rounded-sm bg-primary" style={{ width: `${Math.round((row.total / max) * 100)}%` }} />
+            </div>
+            <div className="mt-1.5 flex gap-4 text-xs text-muted-foreground tabular-nums">
+              <span>Paid {formatCents(row.paid)}</span>
+              <span>Verified {formatCents(row.verified)}</span>
+              <span>Outstanding {formatCents(row.outstanding)}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+function StoreTab({ data }: { data: StoreProfile | null; }) {
+  if (!data) return <EmptyState title="Choose a store" />;
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        <StatCard label="Outstanding" value={<Money cents={data.summary.outstandingCents} />} tone="warning" />
+        <StatCard
+          label="Overdue"
+          value={<Money cents={data.summary.overdueCents} />}
+          hint={`${data.summary.overdueCount} ${data.summary.overdueCount === 1 ? "bill" : "bills"}`}
+          tone="danger"
+        />
+        <StatCard label="Verified" value={<Money cents={data.summary.verifiedCents} />} tone="success" />
+        <StatCard label="Payables" value={data.summary.payableCount} />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader title={data.store.name} />
+          <div className="grid gap-3 p-5 text-sm sm:grid-cols-2">
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Location</p>
+              <p className="text-foreground">{[data.store.city, data.store.state].filter(Boolean).join(", ") || "-"}</p>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Status</p>
+              <p className="text-foreground">{data.store.status}</p>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Manager</p>
+              <p className="text-foreground">{data.store.manager?.name ?? "-"}</p>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Active employees</p>
+              <p className="text-foreground tabular-nums">{data.store.employees.length}</p>
+            </div>
+          </div>
+        </Card>
+
+        <Card>
+          <CardHeader title="Monthly expense history" />
+          <div className="space-y-2 p-5">
+            {data.monthly.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No billing history</p>
+            ) : (
+              data.monthly.map((m) => (
+                <div key={m.key} className="flex items-center justify-between text-sm">
+                  <span className="text-xs text-muted-foreground">{m.key}</span>
+                  <span className="text-foreground tabular-nums">{formatCents(m.value)}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </Card>
+      </div>
+
+      <Card className="overflow-hidden">
+        <CardHeader title="Recurring templates" />
+        {data.store.recurring.length === 0 ? (
+          <EmptyState title="No active recurring templates" />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Template</Th>
+                <Th>Category</Th>
+                <Th>Vendor</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.store.recurring.map((r) => (
+                <tr key={r.id}>
+                  <Td className="text-xs">{r.name}</Td>
+                  <Td>
+                    <Badge tone="blue">{r.category.name}</Badge>
+                  </Td>
+                  <Td className="text-xs">{r.vendor?.name ?? "-"}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+    </div>
+  );
+}

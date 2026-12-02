@@ -1,0 +1,123 @@
+import { prisma } from "@/lib/db";
+import { accessibleStoreFilter, canAccessStore, type AuthUser } from "@/lib/auth/access";
+import { periodEnd, periodStart } from "@/lib/dates";
+import { ApiError } from "@/lib/errors";
+import { assertBankAccountAccess, assertCompanyAccess } from "@/server/access";
+
+interface PaymentListFilters {
+  companyId: string;
+  storeId?: string;
+  method?: string;
+  state?: string;
+  bankAccountId?: string;
+  year?: number;
+  month?: number;
+  from?: Date;
+  to?: Date;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+  unreconciledOnly?: boolean;
+}
+
+export async function listPayments(user: AuthUser, filters: PaymentListFilters) {
+  assertCompanyAccess(user, filters.companyId);
+  if (filters.storeId && !canAccessStore(user, filters.storeId)) {
+    throw new ApiError(403, "You do not have access to this store", "store_forbidden");
+  }
+  const page = Math.max(1, filters.page ?? 1);
+  const pageSize = Math.min(200, Math.max(1, filters.pageSize ?? 50));
+  const scope = filters.storeId ? { id: filters.storeId } : accessibleStoreFilter(user);
+  if (filters.bankAccountId) {
+    const account = await prisma.bankAccount.findUnique({ where: { id: filters.bankAccountId } });
+    if (!account) throw new ApiError(404, "Bank account not found", "not_found");
+    if (account.companyId !== filters.companyId) {
+      throw new ApiError(400, "Bank account belongs to a different company", "wrong_company");
+    }
+    assertBankAccountAccess(user, account);
+  }
+  const hasDateRange = Boolean(filters.from || filters.to);
+  const where = {
+    companyId: filters.companyId,
+    ...(filters.method ? { method: filters.method as never } : {}),
+    ...(filters.state ? { state: filters.state as never } : {}),
+    ...(filters.bankAccountId ? { bankAccountId: filters.bankAccountId } : {}),
+    ...(hasDateRange
+      ? {
+          paymentDate: {
+            ...(filters.from ? { gte: filters.from } : {}),
+            ...(filters.to ? { lte: filters.to } : {}),
+          },
+        }
+      : filters.year && filters.month
+        ? { paymentDate: { gte: periodStart(filters.year, filters.month), lte: periodEnd(filters.year, filters.month) } }
+        : {}),
+    ...(filters.unreconciledOnly ? { verifiedCents: { lt: prisma.payment.fields.amountCents } } : {}),
+    allocations: {
+      some: { payable: { store: scope as never } },
+      every: { payable: { store: scope as never } },
+    },
+    ...(filters.search
+      ? {
+          OR: [
+            { reference: { contains: filters.search, mode: "insensitive" as const } },
+            { memo: { contains: filters.search, mode: "insensitive" as const } },
+            { checkNumber: { contains: filters.search, mode: "insensitive" as const } },
+            { vendor: { is: { name: { contains: filters.search, mode: "insensitive" as const } } } },
+            { employee: { is: { name: { contains: filters.search, mode: "insensitive" as const } } } },
+          ],
+        }
+      : {}),
+  };
+
+  const [rows, total] = await Promise.all([
+    prisma.payment.findMany({
+      where,
+      include: {
+        vendor: { select: { id: true, name: true } },
+        employee: { select: { id: true, name: true } },
+        bankAccount: { select: { id: true, nickname: true, last4: true, type: true } },
+        allocations: {
+          include: { payable: { include: { store: { select: { id: true, name: true } }, category: { select: { name: true } } } } },
+        },
+        recordedBy: { select: { name: true } },
+      },
+      orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+    prisma.payment.count({ where }),
+  ]);
+
+  return {
+    rows: rows.map((p) => ({
+      id: p.id,
+      reference: p.reference,
+      paymentDate: p.paymentDate,
+      method: p.method,
+      state: p.state,
+      approvalStatus: p.approvalStatus,
+      amountCents: p.amountCents,
+      verifiedCents: p.verifiedCents,
+      cashVerifiedCents: p.cashVerifiedCents,
+      unverifiedCents: p.method === "CASH" ? 0 : Math.max(0, p.amountCents - p.verifiedCents),
+      checkNumber: p.checkNumber,
+      memo: p.memo,
+      vendor: p.vendor?.name ?? null,
+      employee: p.employee?.name ?? null,
+      bankAccount: p.bankAccount ? `${p.bankAccount.nickname} ••••${p.bankAccount.last4}` : null,
+      recordedBy: p.recordedBy?.name ?? null,
+      allocations: p.allocations.map((a) => ({
+        payableId: a.payableId,
+        amountCents: a.amountCents,
+        storeName: a.payable.store.name,
+        category: a.payable.category.name,
+        description: a.payable.description,
+      })),
+    })),
+    total,
+    page,
+    pageSize,
+    pageCount: Math.max(1, Math.ceil(total / pageSize)),
+  };
+}

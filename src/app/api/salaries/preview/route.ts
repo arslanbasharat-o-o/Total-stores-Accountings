@@ -1,0 +1,31 @@
+import { NextResponse } from "next/server";
+import { withApi, requireApiUser, ApiError } from "@/lib/api";
+import { PERMISSIONS } from "@/lib/constants";
+import { fileFromForm, formNumber, formString, readForm } from "@/server/upload";
+import { parseSpreadsheet } from "@/server/import/tabular";
+import { previewSalaryImport, salaryPreviewForClient, suggestSalaryMapping } from "@/server/services/salary";
+
+export const runtime = "nodejs";
+
+export const POST = withApi(async (req) => {
+  const user = await requireApiUser(PERMISSIONS.SALARY_IMPORT);
+  const form = await readForm(req);
+  const companyId = formString(form, "companyId");
+  const year = formNumber(form, "year");
+  const month = formNumber(form, "month");
+  if (!companyId || !year || !month) {
+    throw new ApiError(400, "companyId, year and month are required", "invalid");
+  }
+  const { fileName, buffer } = await fileFromForm(form);
+  const table = await parseSpreadsheet(buffer, fileName);
+  const mapping = suggestSalaryMapping(table.headers);
+  const preview = await previewSalaryImport(user, {
+    companyId,
+    periodYear: Math.trunc(year),
+    periodMonth: Math.trunc(month),
+    headers: table.headers,
+    rows: table.rows,
+    mapping,
+  });
+  return NextResponse.json({ data: { fileName, headers: table.headers, mapping, preview: salaryPreviewForClient(preview) } });
+});

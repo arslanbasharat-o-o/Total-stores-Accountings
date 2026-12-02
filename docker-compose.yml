@@ -1,0 +1,85 @@
+# ---------------------------------------------------------------------------
+# Total Stores Management — local / single-host deployment
+#
+# Quick start:
+#   export SESSION_SECRET="$(openssl rand -base64 48)"
+#   export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+#   docker compose up -d --build
+#   docker compose logs -f app
+#   open http://localhost:3000/login
+#
+# Initialize a new, empty application database once:
+#   docker compose --profile bootstrap run --rm bootstrap
+#
+# The app image contains the Prisma CLI, so migrations and first-run setup
+# happen inside the container. See docs/deployment.md for the full runbook.
+# ---------------------------------------------------------------------------
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: totalstores
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting Compose}
+      POSTGRES_DB: total_stores
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # Keep database access on the host; it is not exposed to the network.
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U totalstores -d total_stores"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      TZ: America/Chicago
+      DATABASE_URL: postgresql://totalstores:${POSTGRES_PASSWORD}@db:5432/total_stores?schema=public
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET before starting the app}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+      STORAGE_DIR: /app/storage/uploads
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_STATEMENT_MODEL: ${OPENAI_STATEMENT_MODEL:-gpt-6.2-sol}
+      OPENAI_MATCH_MODEL: ${OPENAI_MATCH_MODEL:-gpt-6.2-sol}
+    ports:
+      - "3000:3000"
+    volumes:
+      # A named volume keeps uploads writable by the non-root app user.
+      - uploads:/app/storage/uploads
+    command: >
+      sh -c "npx prisma migrate deploy && npm start"
+
+  # One-time administrator setup. Run explicitly:
+  #   docker compose --profile bootstrap run --rm bootstrap
+  bootstrap:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["bootstrap"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      TZ: America/Chicago
+      DATABASE_URL: postgresql://totalstores:${POSTGRES_PASSWORD}@db:5432/total_stores?schema=public
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    command: >
+      sh -c 'npx prisma migrate deploy && npm run bootstrap'
+
+volumes:
+  pgdata:
+  uploads:

@@ -1,0 +1,590 @@
+import { randomBytes } from "crypto";
+import { prisma } from "@/lib/db";
+import { ApiError } from "@/lib/errors";
+import { writeAudit } from "@/lib/audit";
+import { canAccessStore, hasPermission, type AuthUser } from "@/lib/auth/access";
+import { PERMISSIONS } from "@/lib/constants";
+import { parseDateOnly } from "@/lib/dates";
+import { assertBankAccountAccess, assertCompanyAccess, assertStoreAccess } from "@/server/access";
+import { MAX_AMOUNT_CENTS } from "@/lib/money";
+
+function actor(auth: AuthUser, permission: string) {
+  if (!hasPermission(auth, permission)) {
+    throw new ApiError(403, "You do not have permission to perform this action", "forbidden");
+  }
+}
+
+function optionalText(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  const str = String(value).trim();
+  return str === "" ? null : str;
+}
+
+function requireText(value: unknown, label: string): string {
+  const str = optionalText(value);
+  if (!str) throw new ApiError(400, `${label} is required`, "invalid");
+  return str;
+}
+
+function optionalInt(value: unknown): number | null {
+  if (value === undefined || value === null || value === "") return null;
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) throw new ApiError(400, "A whole-number value is required", "invalid_number");
+  return n;
+}
+
+function enumValue<T extends string>(value: unknown, allowed: readonly T[], fallback: T, label: string): T {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value !== "string" || !allowed.includes(value as T)) throw new ApiError(400, `${label} is invalid`, "invalid_enum");
+  return value as T;
+}
+
+function optionalEnum<T extends string>(value: unknown, allowed: readonly T[], label: string): T | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || !allowed.includes(value as T)) throw new ApiError(400, `${label} is invalid`, "invalid_enum");
+  return value as T;
+}
+
+function strictBoolean(value: unknown, fallback: boolean, label: string): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== "boolean") throw new ApiError(400, `${label} must be a boolean`, "invalid");
+  return value;
+}
+
+function internalCode(prefix: "EMP" | "ST") {
+  return `${prefix}-${randomBytes(8).toString("hex").toUpperCase()}`;
+}
+
+// Stores
+
+export async function listStores(user: AuthUser, companyId: string) {
+  assertCompanyAccess(user, companyId);
+  const scope = user.roleKey === "STORE_MANAGER" ? { id: { in: user.storeIds.length ? user.storeIds : ["__none__"] } } : user.storeIds.length ? { id: { in: user.storeIds } } : {};
+  const stores = await prisma.store.findMany({
+    where: { companyId, ...(scope.id ? { id: scope.id } : {}) },
+    include: {
+      _count: { select: { employees: true, payables: true, recurring: true } },
+      manager: { select: { id: true, name: true, email: true } },
+    },
+    orderBy: { code: "asc" },
+  });
+  return stores.map((store) => {
+    const { code, storeNumber, ...publicStore } = store;
+    void code;
+    void storeNumber;
+    return publicStore;
+  });
+}
+
+export async function createStore(auth: AuthUser, input: Record<string, unknown>) {
+  actor(auth, PERMISSIONS.STORE_MANAGE);
+  const companyId = requireText(input.companyId, "Company");
+  assertCompanyAccess(auth, companyId);
+  const company = await prisma.company.findUnique({ where: { id: companyId }, select: { currency: true } });
+  if (!company) throw new ApiError(404, "Company not found", "not_found");
+  const code = (optionalText(input.code) ?? internalCode("ST")).toUpperCase();
+  const openingDate = input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
+  const store = await prisma.$transaction(async (tx) => {
+    const created = await tx.store.create({
+      data: {
+      companyId,
+      code,
+      name: requireText(input.name, "Store name"),
+      storeNumber: optionalText(input.storeNumber),
+      addressLine1: optionalText(input.addressLine1),
+      addressLine2: optionalText(input.addressLine2),
+      city: optionalText(input.city),
+      state: optionalText(input.state),
+      postalCode: optionalText(input.postalCode),
+      country: optionalText(input.country),
+      phone: optionalText(input.phone),
+      email: optionalText(input.email),
+      managerId: optionalText(input.managerId),
+      managerName: optionalText(input.managerName),
+      openingDate,
+      status: enumValue(input.status, ["ACTIVE", "INACTIVE", "CLOSED"] as const, "ACTIVE", "Store status") as never,
+      currency: input.currency ? requireText(input.currency, "Currency").toUpperCase() : company.currency,
+      notes: optionalText(input.notes),
+      },
+    });
+    await writeAudit({
+      userId: auth.id,
+      userEmail: auth.email,
+      action: "STORE_CREATED",
+      entityType: "Store",
+      entityId: created.id,
+      after: created,
+    }, tx);
+    return created;
+  });
+  return { id: store.id, name: store.name };
+}
+
+export async function updateStore(auth: AuthUser, storeId: string, input: Record<string, unknown>) {
+  actor(auth, PERMISSIONS.STORE_MANAGE);
+  const before = await prisma.store.findUnique({ where: { id: storeId } });
+  if (!before) throw new ApiError(404, "Store not found", "not_found");
+  assertCompanyAccess(auth, before.companyId);
+  assertStoreAccess(auth, storeId);
+  const openingDate = input.openingDate === undefined ? before.openingDate : input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
+  const closingDate = input.closingDate === undefined ? before.closingDate : input.closingDate ? parseDateOnly(String(input.closingDate)) : null;
+  if (openingDate && closingDate && closingDate < openingDate) throw new ApiError(400, "Closing date cannot be before opening date", "invalid_date");
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await tx.store.update({
+      where: { id: storeId },
+      data: {
+      name: input.name ? requireText(input.name, "Store name") : before.name,
+      storeNumber: input.storeNumber === undefined ? before.storeNumber : optionalText(input.storeNumber),
+      addressLine1: input.addressLine1 === undefined ? before.addressLine1 : optionalText(input.addressLine1),
+      addressLine2: input.addressLine2 === undefined ? before.addressLine2 : optionalText(input.addressLine2),
+      city: input.city === undefined ? before.city : optionalText(input.city),
+      state: input.state === undefined ? before.state : optionalText(input.state),
+      postalCode: input.postalCode === undefined ? before.postalCode : optionalText(input.postalCode),
+      country: input.country === undefined ? before.country : optionalText(input.country),
+      phone: input.phone === undefined ? before.phone : optionalText(input.phone),
+      email: input.email === undefined ? before.email : optionalText(input.email),
+      managerId: input.managerId === undefined ? before.managerId : optionalText(input.managerId),
+      managerName: input.managerName === undefined ? before.managerName : optionalText(input.managerName),
+      openingDate,
+      closingDate,
+      status: enumValue(input.status, ["ACTIVE", "INACTIVE", "CLOSED"] as const, before.status, "Store status") as never,
+      currency: input.currency ? requireText(input.currency, "Currency").toUpperCase() : before.currency,
+      notes: input.notes === undefined ? before.notes : optionalText(input.notes),
+      },
+    });
+    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "STORE_UPDATED", entityType: "Store", entityId: storeId, before, after: result }, tx);
+    return result;
+  });
+  return { id: updated.id, name: updated.name };
+}
+
+// Employees
+
+export async function listEmployees(user: AuthUser, filters: { companyId: string; storeId?: string; search?: string; status?: string }) {
+  assertCompanyAccess(user, filters.companyId);
+  if (filters.storeId && !canAccessStore(user, filters.storeId)) {
+    throw new ApiError(403, "You do not have access to this store", "store_forbidden");
+  }
+  const storeScope =
+    user.roleKey === "STORE_MANAGER"
+      ? { in: user.storeIds.length ? user.storeIds : ["__none__"] }
+      : filters.storeId
+        ? filters.storeId
+        : user.storeIds.length
+          ? { in: user.storeIds }
+          : undefined;
+  const employees = await prisma.employee.findMany({
+    where: {
+      store: { companyId: filters.companyId, ...(storeScope ? { id: storeScope } : {}) },
+      ...(filters.status ? { status: filters.status as never } : {}),
+      ...(filters.search
+        ? {
+            OR: [
+              { name: { contains: filters.search, mode: "insensitive" } },
+              { employeeNumber: { contains: filters.search, mode: "insensitive" } },
+            ],
+          }
+        : {}),
+    },
+    include: { store: { select: { id: true, name: true } } },
+    orderBy: [{ status: "asc" }, { name: "asc" }],
+  });
+  return employees.map((employee) => {
+    const { employeeNumber, ...publicEmployee } = employee;
+    void employeeNumber;
+    return publicEmployee;
+  });
+}
+
+export async function createEmployee(auth: AuthUser, input: Record<string, unknown>) {
+  actor(auth, PERMISSIONS.EMPLOYEE_MANAGE);
+  const storeId = requireText(input.storeId, "Store");
+  const store = await prisma.store.findUnique({ where: { id: storeId }, select: { companyId: true } });
+  if (!store) throw new ApiError(404, "Store not found", "not_found");
+  assertCompanyAccess(auth, store.companyId);
+  assertStoreAccess(auth, storeId);
+  const employmentStartDate = input.employmentStartDate ? parseDateOnly(String(input.employmentStartDate)) : new Date();
+  const employmentEndDate = input.employmentEndDate ? parseDateOnly(String(input.employmentEndDate)) : null;
+  if (employmentEndDate && employmentEndDate < employmentStartDate) throw new ApiError(400, "Employment end date cannot be before start date", "invalid_date");
+  const fixedSalaryCents = optionalInt(input.fixedSalaryCents);
+  const hourlyRateCents = optionalInt(input.hourlyRateCents);
+  if (fixedSalaryCents !== null && (fixedSalaryCents <= 0 || fixedSalaryCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Monthly salary must be a supported positive amount", "invalid_amount");
+  if (hourlyRateCents !== null && (hourlyRateCents <= 0 || hourlyRateCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Hourly rate must be a supported positive amount", "invalid_amount");
+  const employee = await prisma.$transaction(async (tx) => {
+    const created = await tx.employee.create({
+      data: {
+        employeeNumber: optionalText(input.employeeNumber) ?? internalCode("EMP"),
+        name: requireText(input.name, "Employee name"),
+        storeId,
+        email: optionalText(input.email),
+        phone: optionalText(input.phone),
+        employmentStartDate,
+        employmentEndDate,
+        status: enumValue(input.status, ["ACTIVE", "ON_LEAVE", "TERMINATED"] as const, "ACTIVE", "Employee status") as never,
+        salaryType: enumValue(input.salaryType, ["FIXED", "HOURLY"] as const, "FIXED", "Salary type") as never,
+        fixedSalaryCents,
+        hourlyRateCents,
+        paymentMethod: optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
+        payrollRef: optionalText(input.payrollRef),
+        bankAccountLast4: optionalText(input.bankAccountLast4),
+        notes: optionalText(input.notes),
+      },
+    });
+    await tx.employeeStoreAssignment.create({
+      data: { employeeId: created.id, storeId, effectiveFrom: employmentStartDate, allocationPercent: 100 },
+    });
+    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "EMPLOYEE_CREATED", entityType: "Employee", entityId: created.id, after: created }, tx);
+    return created;
+  });
+  return { id: employee.id, name: employee.name };
+}
+
+export async function updateEmployee(auth: AuthUser, employeeId: string, input: Record<string, unknown>) {
+  actor(auth, PERMISSIONS.EMPLOYEE_MANAGE);
+  const before = await prisma.employee.findUnique({ where: { id: employeeId }, include: { storeAssignments: true } });
+  if (!before) throw new ApiError(404, "Employee not found", "not_found");
+  const linkedStoreIds = [...new Set([before.storeId, ...before.storeAssignments.map((assignment) => assignment.storeId)].filter((id): id is string => Boolean(id)))];
+  const linkedStores = linkedStoreIds.length ? await prisma.store.findMany({ where: { id: { in: linkedStoreIds } }, select: { id: true, companyId: true } }) : [];
+  if (!linkedStores.length && auth.roleKey !== "SUPER_ADMIN") throw new ApiError(403, "Unassigned employees can only be managed by a super administrator", "company_forbidden");
+  for (const linkedStore of linkedStores) {
+    assertCompanyAccess(auth, linkedStore.companyId);
+    assertStoreAccess(auth, linkedStore.id);
+  }
+  const employeeCompanyIds = [...new Set(linkedStores.map((store) => store.companyId))];
+  if (employeeCompanyIds.length > 1) throw new ApiError(409, "Employee assignments span multiple companies", "invalid_employee_scope");
+  const nextStoreId = input.storeId === undefined ? before.storeId : requireText(input.storeId, "Store");
+  if (nextStoreId) {
+    const nextStore = await prisma.store.findUnique({ where: { id: nextStoreId }, select: { companyId: true } });
+    if (!nextStore) throw new ApiError(404, "Store not found", "not_found");
+    assertCompanyAccess(auth, nextStore.companyId);
+    assertStoreAccess(auth, nextStoreId);
+    if (employeeCompanyIds[0] && nextStore.companyId !== employeeCompanyIds[0]) throw new ApiError(400, "An employee cannot be moved to another company", "invalid_employee_scope");
+  }
+  const employmentStartDate = input.employmentStartDate ? parseDateOnly(String(input.employmentStartDate)) : before.employmentStartDate;
+  const employmentEndDate = input.employmentEndDate === undefined ? before.employmentEndDate : input.employmentEndDate ? parseDateOnly(String(input.employmentEndDate)) : null;
+  if (employmentEndDate && employmentEndDate < employmentStartDate) throw new ApiError(400, "Employment end date cannot be before start date", "invalid_date");
+  const fixedSalaryCents = input.fixedSalaryCents === undefined ? before.fixedSalaryCents : optionalInt(input.fixedSalaryCents);
+  const hourlyRateCents = input.hourlyRateCents === undefined ? before.hourlyRateCents : optionalInt(input.hourlyRateCents);
+  if (fixedSalaryCents !== null && (fixedSalaryCents <= 0 || fixedSalaryCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Monthly salary must be a supported positive amount", "invalid_amount");
+  if (hourlyRateCents !== null && (hourlyRateCents <= 0 || hourlyRateCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Hourly rate must be a supported positive amount", "invalid_amount");
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`employee-update:${employeeId}`})) IS NOT NULL AS locked`;
+    if (before.storeId && nextStoreId !== before.storeId) {
+      const effectiveTo = new Date();
+      effectiveTo.setHours(0, 0, 0, 0);
+      effectiveTo.setMilliseconds(effectiveTo.getMilliseconds() - 1);
+      await tx.employeeStoreAssignment.updateMany({
+        where: { employeeId, storeId: before.storeId, effectiveTo: null },
+        data: { effectiveTo },
+      });
+      if (nextStoreId) {
+        const assignment = await tx.employeeStoreAssignment.findFirst({
+          where: { employeeId, storeId: nextStoreId, effectiveTo: null },
+        });
+        if (!assignment) await tx.employeeStoreAssignment.create({ data: { employeeId, storeId: nextStoreId, effectiveFrom: new Date(), allocationPercent: 100 } });
+      }
+    }
+    const result = await tx.employee.update({
+      where: { id: employeeId },
+      data: {
+        name: input.name ? requireText(input.name, "Employee name") : before.name,
+        storeId: nextStoreId,
+        email: input.email === undefined ? before.email : optionalText(input.email),
+        phone: input.phone === undefined ? before.phone : optionalText(input.phone),
+        employmentStartDate,
+        employmentEndDate,
+        status: enumValue(input.status, ["ACTIVE", "ON_LEAVE", "TERMINATED"] as const, before.status, "Employee status") as never,
+        salaryType: enumValue(input.salaryType, ["FIXED", "HOURLY"] as const, before.salaryType, "Salary type") as never,
+        fixedSalaryCents,
+        hourlyRateCents,
+        paymentMethod: input.paymentMethod === undefined ? before.paymentMethod : optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
+        payrollRef: input.payrollRef === undefined ? before.payrollRef : optionalText(input.payrollRef),
+        bankAccountLast4: input.bankAccountLast4 === undefined ? before.bankAccountLast4 : optionalText(input.bankAccountLast4),
+        notes: input.notes === undefined ? before.notes : optionalText(input.notes),
+      },
+    });
+    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "EMPLOYEE_UPDATED", entityType: "Employee", entityId: employeeId, before, after: result }, tx);
+    return result;
+  });
+  return { id: updated.id, name: updated.name };
+}
+
+// Vendors
+
+export async function listVendors(user: AuthUser, filters: { companyId: string; search?: string; activeOnly?: boolean }) {
+  assertCompanyAccess(user, filters.companyId);
+  return prisma.vendor.findMany({
+    where: {
+      companyId: filters.companyId,
+      ...(filters.activeOnly ? { active: true } : {}),
+      ...(filters.search
+        ? {
+            OR: [
+              { name: { contains: filters.search, mode: "insensitive" } },
+              { code: { contains: filters.search, mode: "insensitive" } },
+              { accountNumber: { contains: filters.search, mode: "insensitive" } },
+            ],
+          }
+        : {}),
+    },
+    include: { aliases: true, _count: { select: { payables: true, recurring: true } } },
+    orderBy: { name: "asc" },
+  });
+}
+
+// Categories
+
+export async function listCategories(activeOnly = false) {
+  return prisma.expenseCategory.findMany({
+    where: activeOnly ? { active: true } : undefined,
+    orderBy: { sortOrder: "asc" },
+    include: { _count: { select: { payables: true, recurring: true } } },
+  });
+}
+
+// Recurring templates
+
+export async function listRecurring(user: AuthUser, companyId: string, storeId?: string) {
+  assertCompanyAccess(user, companyId);
+  if (storeId && !canAccessStore(user, storeId)) {
+    throw new ApiError(403, "You do not have access to this store", "store_forbidden");
+  }
+  const storeScope =
+    user.roleKey === "STORE_MANAGER"
+      ? { in: user.storeIds.length ? user.storeIds : ["__none__"] }
+      : storeId
+        ? storeId
+        : user.storeIds.length
+          ? { in: user.storeIds }
+          : undefined;
+  return prisma.recurringExpenseTemplate.findMany({
+    where: { companyId, ...(storeScope ? { storeId: storeScope } : {}) },
+    include: {
+      store: { select: { id: true, name: true } },
+      category: true,
+      vendor: true,
+      bankAccount: true,
+    },
+    orderBy: [{ active: "desc" }, { store: { code: "asc" } }, { name: "asc" }],
+  });
+}
+
+export async function createRecurring(auth: AuthUser, input: Record<string, unknown>) {
+  actor(auth, PERMISSIONS.RECURRING_MANAGE);
+  const companyId = requireText(input.companyId, "Company");
+  const storeId = requireText(input.storeId, "Store");
+  const store = await prisma.store.findUnique({ where: { id: storeId }, select: { companyId: true } });
+  if (!store || store.companyId !== companyId) throw new ApiError(400, "Store does not belong to this company", "invalid");
+  assertCompanyAccess(auth, companyId);
+  assertStoreAccess(auth, storeId);
+  const vendorId = optionalText(input.vendorId);
+  if (vendorId) {
+    const vendor = await prisma.vendor.findFirst({ where: { id: vendorId, companyId, active: true }, select: { id: true } });
+    if (!vendor) throw new ApiError(400, "Vendor is missing, inactive, or belongs to another company", "invalid_vendor");
+  }
+  const categoryId = requireText(input.categoryId, "Category");
+  const category = await prisma.expenseCategory.findUnique({ where: { id: categoryId }, select: { active: true } });
+  if (!category || !category.active) throw new ApiError(400, "Expense category is missing or inactive", "invalid_category");
+  const bankAccountId = optionalText(input.bankAccountId);
+  if (bankAccountId) {
+    const bankAccount = await prisma.bankAccount.findUnique({ where: { id: bankAccountId }, select: { companyId: true, storeId: true } });
+    if (!bankAccount || bankAccount.companyId !== companyId) throw new ApiError(400, "Bank account does not belong to this company", "invalid");
+    assertBankAccountAccess(auth, bankAccount);
+    if (bankAccount.storeId && bankAccount.storeId !== storeId) throw new ApiError(400, "Bank account is assigned to a different store", "wrong_account");
+  }
+  const expenseType = enumValue(input.expenseType, ["FIXED", "VARIABLE", "ONE_TIME"] as const, "FIXED", "Expense type");
+  const frequency = enumValue(input.frequency, ["MONTHLY", "QUARTERLY", "SEMI_ANNUAL", "ANNUAL", "WEEKLY"] as const, "MONTHLY", "Billing frequency");
+  const paymentMethod = optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method");
+  const defaultAmountCents = optionalInt(input.defaultAmountCents);
+  if (defaultAmountCents !== null && (defaultAmountCents <= 0 || defaultAmountCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Default amount must be a supported positive amount", "invalid_amount");
+  if (expenseType === "FIXED" && defaultAmountCents === null) throw new ApiError(400, "Fixed expenses need a default amount", "invalid_amount");
+  const dueDay = optionalInt(input.dueDay) ?? 10;
+  if (dueDay < 1 || dueDay > 31) throw new ApiError(400, "Due day must be between 1 and 31", "invalid_due_day");
+  const startDate = input.startDate ? parseDateOnly(String(input.startDate)) : new Date();
+  const endDate = input.endDate ? parseDateOnly(String(input.endDate)) : null;
+  if (endDate && endDate < startDate) throw new ApiError(400, "End date cannot be before start date", "invalid_date");
+  const recurring = await prisma.$transaction(async (tx) => {
+    const created = await tx.recurringExpenseTemplate.create({
+      data: {
+        companyId,
+        storeId,
+        categoryId,
+        vendorId,
+        name: requireText(input.name, "Template name"),
+        expenseType: expenseType as never,
+        defaultAmountCents,
+        frequency: frequency as never,
+        dueDay,
+        startDate,
+        endDate,
+        paymentMethod: paymentMethod as never,
+        bankAccountId,
+        accountReference: optionalText(input.accountReference),
+        expectedDescription: optionalText(input.expectedDescription),
+        notes: optionalText(input.notes),
+      },
+    });
+    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "RECURRING_CREATED", entityType: "RecurringExpenseTemplate", entityId: created.id, after: created }, tx);
+    return created;
+  });
+  return recurring;
+}
+
+export async function updateRecurring(auth: AuthUser, templateId: string, input: Record<string, unknown>) {
+  actor(auth, PERMISSIONS.RECURRING_MANAGE);
+  const before = await prisma.recurringExpenseTemplate.findUnique({ where: { id: templateId } });
+  if (!before) throw new ApiError(404, "Recurring template not found", "not_found");
+  assertCompanyAccess(auth, before.companyId);
+  assertStoreAccess(auth, before.storeId);
+  const nextStoreId = input.storeId === undefined ? before.storeId : requireText(input.storeId, "Store");
+  if (nextStoreId !== before.storeId) {
+    const store = await prisma.store.findUnique({ where: { id: nextStoreId }, select: { companyId: true } });
+    if (!store || store.companyId !== before.companyId) throw new ApiError(400, "Store does not belong to this company", "invalid");
+    assertStoreAccess(auth, nextStoreId);
+  }
+  const nextVendorId = input.vendorId === undefined ? before.vendorId : optionalText(input.vendorId);
+  if (nextVendorId) {
+    const vendor = await prisma.vendor.findFirst({ where: { id: nextVendorId, companyId: before.companyId, active: true }, select: { id: true } });
+    if (!vendor) throw new ApiError(400, "Vendor is missing, inactive, or belongs to another company", "invalid_vendor");
+  }
+  const nextCategoryId = input.categoryId === undefined ? before.categoryId : requireText(input.categoryId, "Category");
+  const category = await prisma.expenseCategory.findUnique({ where: { id: nextCategoryId }, select: { active: true } });
+  if (!category || !category.active) throw new ApiError(400, "Expense category is missing or inactive", "invalid_category");
+  const nextBankAccountId = input.bankAccountId === undefined ? before.bankAccountId : optionalText(input.bankAccountId);
+  if (nextBankAccountId) {
+    const bankAccount = await prisma.bankAccount.findUnique({ where: { id: nextBankAccountId }, select: { companyId: true, storeId: true } });
+    if (!bankAccount || bankAccount.companyId !== before.companyId) throw new ApiError(400, "Bank account does not belong to this company", "invalid");
+    assertBankAccountAccess(auth, bankAccount);
+    if (bankAccount.storeId && bankAccount.storeId !== nextStoreId) throw new ApiError(400, "Bank account is assigned to a different store", "wrong_account");
+  }
+  const expenseType = enumValue(input.expenseType, ["FIXED", "VARIABLE", "ONE_TIME"] as const, before.expenseType, "Expense type");
+  const frequency = enumValue(input.frequency, ["MONTHLY", "QUARTERLY", "SEMI_ANNUAL", "ANNUAL", "WEEKLY"] as const, before.frequency, "Billing frequency");
+  const paymentMethod = input.paymentMethod === undefined ? before.paymentMethod : optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method");
+  const defaultAmountCents = input.defaultAmountCents === undefined ? before.defaultAmountCents : optionalInt(input.defaultAmountCents);
+  if (defaultAmountCents !== null && (defaultAmountCents <= 0 || defaultAmountCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Default amount must be a supported positive amount", "invalid_amount");
+  if (expenseType === "FIXED" && defaultAmountCents === null) throw new ApiError(400, "Fixed expenses need a default amount", "invalid_amount");
+  const dueDay = input.dueDay === undefined ? before.dueDay : optionalInt(input.dueDay) ?? before.dueDay;
+  if (dueDay < 1 || dueDay > 31) throw new ApiError(400, "Due day must be between 1 and 31", "invalid_due_day");
+  const startDate = input.startDate ? parseDateOnly(String(input.startDate)) : before.startDate;
+  const endDate = input.endDate === undefined ? before.endDate : input.endDate ? parseDateOnly(String(input.endDate)) : null;
+  if (endDate && endDate < startDate) throw new ApiError(400, "End date cannot be before start date", "invalid_date");
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await tx.recurringExpenseTemplate.update({
+      where: { id: templateId },
+      data: {
+      name: input.name ? requireText(input.name, "Template name") : before.name,
+      storeId: nextStoreId,
+      vendorId: nextVendorId,
+      categoryId: nextCategoryId,
+      expenseType: expenseType as never,
+      defaultAmountCents,
+      frequency: frequency as never,
+      dueDay,
+      startDate,
+      endDate,
+      paymentMethod: paymentMethod as never,
+      bankAccountId: nextBankAccountId,
+      accountReference: input.accountReference === undefined ? before.accountReference : optionalText(input.accountReference),
+      expectedDescription: input.expectedDescription === undefined ? before.expectedDescription : optionalText(input.expectedDescription),
+      notes: input.notes === undefined ? before.notes : optionalText(input.notes),
+      active: strictBoolean(input.active, before.active, "Active"),
+      },
+    });
+    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "RECURRING_UPDATED", entityType: "RecurringExpenseTemplate", entityId: templateId, before, after: result }, tx);
+    return result;
+  });
+  return updated;
+}
+
+// Bank accounts
+
+export async function listBankAccounts(user: AuthUser, companyId: string) {
+  assertCompanyAccess(user, companyId);
+  const storeScope = user.storeIds.length > 0 || user.roleKey === "STORE_MANAGER"
+    ? { in: user.storeIds.length ? user.storeIds : ["__none__"] }
+    : undefined;
+  return prisma.bankAccount.findMany({
+    where: {
+      companyId,
+      ...(storeScope ? { storeId: storeScope } : {}),
+    },
+    include: {
+      store: { select: { id: true, name: true } },
+      _count: { select: { statements: true, transactions: true, payments: true } },
+    },
+    orderBy: [{ active: "desc" }, { nickname: "asc" }],
+  });
+}
+
+export async function createBankAccount(auth: AuthUser, input: Record<string, unknown>) {
+  actor(auth, PERMISSIONS.BANKACCOUNT_MANAGE);
+  const last4 = requireText(input.last4, "Last four digits");
+  if (!/^\d{4}$/.test(last4)) throw new ApiError(400, "Last four digits must be exactly four numbers", "invalid");
+  const companyId = requireText(input.companyId, "Company");
+  assertCompanyAccess(auth, companyId);
+  const company = await prisma.company.findUnique({ where: { id: companyId }, select: { currency: true } });
+  if (!company) throw new ApiError(404, "Company not found", "not_found");
+  const storeId = optionalText(input.storeId);
+  assertBankAccountAccess(auth, { companyId, storeId });
+  if (storeId) {
+    const store = await prisma.store.findUnique({ where: { id: storeId }, select: { companyId: true } });
+    if (!store || store.companyId !== companyId) throw new ApiError(400, "Store does not belong to this company", "invalid");
+    assertStoreAccess(auth, storeId);
+  }
+  const accountType = enumValue(input.type, ["CHECKING", "SAVINGS", "CREDIT_CARD", "DEBIT_CARD", "OTHER"] as const, "CHECKING", "Bank account type");
+  const account = await prisma.$transaction(async (tx) => {
+    const created = await tx.bankAccount.create({
+      data: {
+      companyId,
+      institution: requireText(input.institution, "Institution"),
+      nickname: requireText(input.nickname, "Nickname"),
+      type: accountType as never,
+      maskedNumber: `••••${last4}`,
+      last4,
+      currency: input.currency ? requireText(input.currency, "Currency").toUpperCase() : company.currency,
+      openingBalanceCents: optionalInt(input.openingBalanceCents),
+      storeId,
+      notes: optionalText(input.notes),
+      },
+    });
+    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "BANK_ACCOUNT_CREATED", entityType: "BankAccount", entityId: created.id, after: created }, tx);
+    return created;
+  });
+  return account;
+}
+
+export async function updateBankAccount(auth: AuthUser, accountId: string, input: Record<string, unknown>) {
+  actor(auth, PERMISSIONS.BANKACCOUNT_MANAGE);
+  const before = await prisma.bankAccount.findUnique({ where: { id: accountId } });
+  if (!before) throw new ApiError(404, "Bank account not found", "not_found");
+  assertBankAccountAccess(auth, before);
+  const nextStoreId = input.storeId === undefined ? before.storeId : optionalText(input.storeId);
+  assertBankAccountAccess(auth, { companyId: before.companyId, storeId: nextStoreId });
+  if (nextStoreId) {
+    const store = await prisma.store.findUnique({ where: { id: nextStoreId }, select: { companyId: true } });
+    if (!store || store.companyId !== before.companyId) throw new ApiError(400, "Store does not belong to this company", "invalid");
+    assertStoreAccess(auth, nextStoreId);
+  }
+  const last4 = input.last4 ? requireText(input.last4, "Last four digits") : before.last4;
+  if (!/^\d{4}$/.test(last4)) throw new ApiError(400, "Last four digits must be exactly four numbers", "invalid");
+  const accountType = enumValue(input.type, ["CHECKING", "SAVINGS", "CREDIT_CARD", "DEBIT_CARD", "OTHER"] as const, before.type, "Bank account type");
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await tx.bankAccount.update({
+      where: { id: accountId },
+      data: {
+      institution: input.institution ? requireText(input.institution, "Institution") : before.institution,
+      nickname: input.nickname ? requireText(input.nickname, "Nickname") : before.nickname,
+      type: accountType as never,
+      maskedNumber: `••••${last4}`,
+      last4,
+      openingBalanceCents: input.openingBalanceCents === undefined ? before.openingBalanceCents : optionalInt(input.openingBalanceCents),
+      storeId: nextStoreId,
+      notes: input.notes === undefined ? before.notes : optionalText(input.notes),
+      active: strictBoolean(input.active, before.active, "Active"),
+      },
+    });
+    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "BANK_ACCOUNT_UPDATED", entityType: "BankAccount", entityId: accountId, before, after: result }, tx);
+    return result;
+  });
+  return updated;
+}

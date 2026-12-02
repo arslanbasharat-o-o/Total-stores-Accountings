@@ -1,0 +1,364 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { prisma } from "@/lib/db";
+import { derivePayableStatus } from "@/lib/status";
+import {
+  createPayable,
+  cancelPayable,
+  generateRecurringPayables,
+  setVariableAmount,
+} from "@/server/services/payables";
+import { recordPayment, reversePayment, verifyCashPayment } from "@/server/services/payments";
+import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
+
+const DAY = 24 * 60 * 60 * 1000;
+const future = () => new Date(Date.now() + 30 * DAY);
+const today = () => new Date();
+
+let fixture: BaseFixture;
+
+beforeEach(async () => {
+  await resetDb();
+  fixture = await seedBase();
+});
+
+async function makePayable(amountCents: number | null = 10_000) {
+  return createPayable(fixture.users.admin.auth, {
+    companyId: fixture.companyId,
+    storeId: fixture.storeA.id,
+    categoryId: fixture.categories.RENT,
+    vendorId: fixture.vendorId,
+    billingYear: 2026,
+    billingMonth: 11,
+    dueDate: future(),
+    description: "November rent — Downtown",
+    amountCents,
+    source: "MANUAL",
+  });
+}
+
+describe("Scenario A — the three-stage lifecycle", () => {
+  it("records a payment but never treats it as bank verified", async () => {
+    const payable = await makePayable(10_000);
+    expect(payable.paymentStatus).toBe("UNPAID");
+    expect(payable.bankStatus).toBe("UNRECONCILED");
+
+    const payment = await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 10_000 }],
+      paymentDate: today(),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+    expect(payment.amountCents).toBe(10_000);
+
+    const after = await prisma.payable.findUniqueOrThrow({ where: { id: payable.id } });
+    expect(after.paidCents).toBe(10_000);
+    expect(after.paymentStatus).toBe("PAID");
+    expect(after.bankStatus).toBe("UNRECONCILED"); // stage 3 has NOT happened
+    expect(after.verifiedCents).toBe(0);
+    expect(derivePayableStatus(after)).toBe("MARKED_PAID");
+  });
+});
+
+describe("Scenario E — partial payments", () => {
+  it("accumulates partial payments and only settles when fully paid", async () => {
+    const payable = await makePayable(10_000);
+
+    await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 4_000 }],
+      paymentDate: today(),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+    let row = await prisma.payable.findUniqueOrThrow({ where: { id: payable.id } });
+    expect(row.paidCents).toBe(4_000);
+    expect(row.paymentStatus).toBe("PARTIALLY_PAID");
+    expect(row.totalAmountCents - row.paidCents).toBe(6_000);
+
+    await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 6_000 }],
+      paymentDate: today(),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+    row = await prisma.payable.findUniqueOrThrow({ where: { id: payable.id } });
+    expect(row.paidCents).toBe(10_000);
+    expect(row.paymentStatus).toBe("PAID");
+  });
+});
+
+describe("Scenario G — cash is verified by evidence, not by amount", () => {
+  it("keeps a cash payment unverified until evidence is recorded", async () => {
+    const payable = await makePayable(10_000);
+    const payment = await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 10_000 }],
+      paymentDate: today(),
+      method: "CASH",
+      memo: "Cash handed to vendor",
+    });
+
+    let row = await prisma.payable.findUniqueOrThrow({ where: { id: payable.id } });
+    expect(row.paidCents).toBe(10_000);
+    expect(row.bankStatus).toBe("UNRECONCILED");
+    expect(derivePayableStatus(row)).toBe("MARKED_PAID");
+
+    await Promise.all([
+      verifyCashPayment(fixture.users.admin.auth, payment.id, "Signed receipt #123 held by store manager"),
+      verifyCashPayment(fixture.users.admin.auth, payment.id, "Signed receipt #123 held by store manager"),
+    ]);
+    row = await prisma.payable.findUniqueOrThrow({ where: { id: payable.id } });
+    expect(row.cashVerifiedCents).toBe(10_000);
+    expect(row.bankStatus).toBe("CASH_EVIDENCE_VERIFIED");
+    expect(row.bankStatus).not.toBe("RECONCILED");
+    expect(derivePayableStatus(row)).toBe("CASH_EVIDENCE_VERIFIED");
+    expect(await prisma.auditLog.count({ where: { action: "CASH_EVIDENCE_VERIFIED", entityId: payment.id } })).toBe(1);
+  });
+});
+
+describe("Scenario F — overpayment guard", () => {
+  it("rejects overpayment unless explicitly allowed", async () => {
+    const payable = await makePayable(10_000);
+
+    await expect(
+      recordPayment(fixture.users.admin.auth, {
+        payableIds: [payable.id],
+        allocations: [{ payableId: payable.id, amountCents: 12_000 }],
+        paymentDate: today(),
+        method: "ACH",
+        bankAccountId: fixture.bankAccountId,
+      }),
+    ).rejects.toMatchObject({ code: "overpayment" });
+
+    await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 12_000 }],
+      paymentDate: today(),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+      allowOverpayment: true,
+    });
+    const row = await prisma.payable.findUniqueOrThrow({ where: { id: payable.id } });
+    expect(row.paidCents).toBe(12_000);
+    expect(row.paymentStatus).toBe("OVERPAID");
+  });
+
+  it("requires payment approval permission for overpayment and duplicate overrides", async () => {
+    const payable = await makePayable(10_000);
+    const base = {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 12_000 }],
+      paymentDate: today(),
+      method: "ACH" as const,
+      bankAccountId: fixture.bankAccountId,
+    };
+
+    await expect(
+      recordPayment(fixture.users.accountant.auth, { ...base, allowOverpayment: true }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      recordPayment(fixture.users.accountant.auth, { ...base, overrideDuplicate: true }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+  });
+});
+
+describe("Scenario H — reversals reopen the obligation", () => {
+  it("removes the paid amount and shows a reversed payment", async () => {
+    const payable = await makePayable(10_000);
+    const payment = await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 10_000 }],
+      paymentDate: today(),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+
+    await reversePayment(fixture.users.admin.auth, payment.id, "Bank returned the ACH");
+
+    const row = await prisma.payable.findUniqueOrThrow({ where: { id: payable.id } });
+    const reversed = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(reversed.state).toBe("REVERSED");
+    expect(row.paidCents).toBe(0);
+    expect(row.reversedCents).toBe(10_000);
+    expect(derivePayableStatus(row)).toBe("PAYMENT_REVERSED");
+  });
+});
+
+describe("Scenario I — variable expenses need their amount first", () => {
+  it("cannot be paid until the amount is entered", async () => {
+    const payable = await makePayable(null);
+    expect(payable.hasAmount).toBe(false);
+    expect(payable.obligationStatus).toBe("AWAITING_AMOUNT");
+
+    await expect(
+      recordPayment(fixture.users.admin.auth, {
+        payableIds: [payable.id],
+        allocations: [{ payableId: payable.id, amountCents: 5_500 }],
+        paymentDate: today(),
+        method: "ACH",
+        bankAccountId: fixture.bankAccountId,
+      }),
+    ).rejects.toMatchObject({ code: "awaiting_amount" });
+
+    const updated = await setVariableAmount(fixture.users.admin.auth, payable.id, 5_500);
+    expect(updated.hasAmount).toBe(true);
+    expect(updated.totalAmountCents).toBe(5_500);
+  });
+});
+
+describe("Scenario J — store scoping", () => {
+  it("blocks a store manager from creating payables in an unassigned store", async () => {
+    await expect(
+      createPayable(fixture.users.storeManager.auth, {
+        companyId: fixture.companyId,
+        storeId: fixture.storeB.id,
+        categoryId: fixture.categories.RENT,
+        billingYear: 2026,
+        billingMonth: 11,
+        dueDate: future(),
+        description: "Airport rent",
+        amountCents: 9_000,
+      }),
+    ).rejects.toMatchObject({ code: "store_forbidden" });
+
+    const allowed = await createPayable(fixture.users.storeManager.auth, {
+      companyId: fixture.companyId,
+      storeId: fixture.storeA.id,
+      categoryId: fixture.categories.RENT,
+      billingYear: 2026,
+      billingMonth: 11,
+      dueDate: future(),
+      description: "Downtown rent",
+      amountCents: 9_000,
+    });
+    expect(allowed.storeId).toBe(fixture.storeA.id);
+  });
+});
+
+describe("Concurrent payable lifecycle changes", () => {
+  it("serializes a payment against cancellation so a paid payable cannot be cancelled", async () => {
+    const payable = await makePayable(10_000);
+    const [paymentResult, cancelResult] = await Promise.allSettled([
+      recordPayment(fixture.users.admin.auth, {
+        payableIds: [payable.id],
+        allocations: [{ payableId: payable.id, amountCents: 10_000 }],
+        paymentDate: today(),
+        method: "ACH",
+        bankAccountId: fixture.bankAccountId,
+      }),
+      cancelPayable(fixture.users.admin.auth, payable.id, "Cancelled during concurrency check"),
+    ]);
+    const final = await prisma.payable.findUniqueOrThrow({ where: { id: payable.id } });
+
+    expect(Boolean(final.cancelledAt && final.paidCents > 0)).toBe(false);
+    expect(Number(paymentResult.status === "fulfilled") + Number(cancelResult.status === "fulfilled")).toBe(1);
+    if (paymentResult.status === "fulfilled") {
+      expect(final.paidCents).toBe(10_000);
+      expect(final.cancelledAt).toBeNull();
+      expect(cancelResult).toMatchObject({ status: "rejected", reason: { code: "paid" } });
+    } else {
+      expect(paymentResult).toMatchObject({ status: "rejected", reason: { code: "cancelled" } });
+      expect(final.cancelledAt).toBeInstanceOf(Date);
+      expect(final.paidCents).toBe(0);
+    }
+  });
+});
+
+describe("Scenario K — duplicate payment protection", () => {
+  it("blocks an exact duplicate unless the user overrides", async () => {
+    // Leave outstanding balance after each part-payment so duplicate
+    // protection is what rejects the second attempt (not the overpayment guard).
+    const payable = await makePayable(30_000);
+    const date = today();
+
+    await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 10_000 }],
+      paymentDate: date,
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+
+    await expect(
+      recordPayment(fixture.users.admin.auth, {
+        payableIds: [payable.id],
+        allocations: [{ payableId: payable.id, amountCents: 10_000 }],
+        paymentDate: date,
+        method: "ACH",
+        bankAccountId: fixture.bankAccountId,
+      }),
+    ).rejects.toMatchObject({ code: "duplicate_payment" });
+
+    const override = await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 10_000 }],
+      paymentDate: date,
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+      overrideDuplicate: true,
+    });
+    expect(override.id).toBeTruthy();
+  });
+});
+
+describe("Scenario D — recurring generation is idempotent", () => {
+  it("creates one payable per template per period", async () => {
+    const template = await prisma.recurringExpenseTemplate.create({
+      data: {
+        companyId: fixture.companyId,
+        storeId: fixture.storeA.id,
+        categoryId: fixture.categories.RENT,
+        name: "Monthly rent",
+        expenseType: "FIXED",
+        defaultAmountCents: 250_000,
+        frequency: "MONTHLY",
+        dueDay: 5,
+        startDate: new Date(2026, 0, 1),
+      },
+    });
+
+    const first = await generateRecurringPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 11,
+    });
+    expect(first.created).toBe(1);
+
+    const second = await generateRecurringPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 11,
+    });
+    expect(second.created).toBe(0);
+    expect(second.skippedExisting).toBe(1);
+    expect(
+      await prisma.payable.count({ where: { recurringTemplateId: template.id, billingYear: 2026, billingMonth: 11 } }),
+    ).toBe(1);
+  });
+
+  it("creates a variable payable awaiting an amount", async () => {
+    const template = await prisma.recurringExpenseTemplate.create({
+      data: {
+        companyId: fixture.companyId,
+        storeId: fixture.storeA.id,
+        categoryId: fixture.categories.ELECTRICITY,
+        name: "Electricity",
+        expenseType: "VARIABLE",
+        frequency: "MONTHLY",
+        dueDay: 15,
+        startDate: new Date(2026, 0, 1),
+      },
+    });
+    const result = await generateRecurringPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 11,
+    });
+    expect(result.created).toBe(1);
+    const generated = await prisma.payable.findFirstOrThrow({ where: { recurringTemplateId: template.id } });
+    expect(generated.hasAmount).toBe(false);
+    expect(generated.obligationStatus).toBe("AWAITING_AMOUNT");
+  });
+});

@@ -1,0 +1,110 @@
+import { prisma } from "@/lib/db";
+import { ApiError } from "@/lib/errors";
+import { periodEnd, periodStart } from "@/lib/dates";
+import { type AuthUser } from "@/lib/auth/access";
+import { assertBankAccountAccess, assertCompanyAccess } from "@/server/access";
+
+function bankAccountScope(user: AuthUser) {
+  if (user.roleKey === "STORE_MANAGER" || user.storeIds.length > 0) {
+    return { storeId: { in: user.storeIds.length ? user.storeIds : ["__none__"] } };
+  }
+  return {};
+}
+
+export async function listStatements(user: AuthUser, companyId: string, from?: Date, to?: Date) {
+  assertCompanyAccess(user, companyId);
+  return prisma.bankStatement.findMany({
+    where: {
+      bankAccount: { companyId, ...bankAccountScope(user) },
+      ...(from || to
+        ? {
+            ...(to ? { periodStart: { lte: to } } : {}),
+            ...(from ? { periodEnd: { gte: from } } : {}),
+          }
+        : {}),
+    },
+    include: {
+      bankAccount: { select: { id: true, nickname: true, institution: true, last4: true, type: true } },
+      uploadedBy: { select: { name: true } },
+      _count: { select: { transactions: true } },
+    },
+    orderBy: { periodStart: "desc" },
+  });
+}
+
+export async function getStatementDetail(user: AuthUser, statementId: string) {
+  const statement = await prisma.bankStatement.findUnique({
+    where: { id: statementId },
+    include: {
+      bankAccount: true,
+      uploadedBy: { select: { name: true } },
+      transactions: {
+        orderBy: [{ transactionDate: "asc" }, { createdAt: "asc" }],
+        include: {
+          matches: {
+            include: { payment: { select: { id: true, reference: true, amountCents: true } } },
+          },
+        },
+      },
+    },
+  });
+  if (!statement) throw new ApiError(404, "Statement not found", "not_found");
+  assertBankAccountAccess(user, statement.bankAccount);
+  return statement;
+}
+
+export async function statementCoverage(
+  user: AuthUser,
+  companyId: string,
+  year: number,
+  month: number,
+  from?: Date,
+  to?: Date,
+) {
+  assertCompanyAccess(user, companyId);
+  const start = from ?? periodStart(year, month);
+  const end = to ?? periodEnd(year, month);
+  const accounts = await prisma.bankAccount.findMany({
+    where: {
+      companyId,
+      ...bankAccountScope(user),
+      active: true,
+      OR: [
+        { statements: { some: { periodStart: { lte: end }, periodEnd: { gte: start } } } },
+        { transactions: { some: { transactionDate: { gte: start, lte: end } } } },
+        { payments: { some: { paymentDate: { gte: start, lte: end } } } },
+      ],
+    },
+    include: {
+      statements: {
+        where: { periodStart: { lte: end }, periodEnd: { gte: start } },
+        select: { id: true, periodStart: true, periodEnd: true, status: true },
+      },
+      _count: {
+        select: {
+          transactions: { where: { transactionDate: { gte: start, lte: end } } },
+        },
+      },
+    },
+    orderBy: { nickname: "asc" },
+  });
+  return accounts.map((a) => ({ ...a, covered: a.statements.length > 0 }));
+}
+
+export async function statementSummary(user: AuthUser, companyId: string) {
+  assertCompanyAccess(user, companyId);
+  const accountFilter = { companyId, ...bankAccountScope(user) };
+  const [statements, transactions, reconciled, accounts] = await Promise.all([
+    prisma.bankStatement.count({ where: { bankAccount: accountFilter } }),
+    prisma.bankTransaction.count({ where: { bankAccount: accountFilter } }),
+    prisma.bankTransaction.count({ where: { bankAccount: accountFilter, status: "RECONCILED" } }),
+    prisma.bankAccount.count({
+      where: {
+        ...accountFilter,
+        active: true,
+        OR: [{ statements: { some: {} } }, { transactions: { some: {} } }, { payments: { some: {} } }],
+      },
+    }),
+  ]);
+  return { statements, transactions, reconciled, unreconciled: transactions - reconciled, accounts };
+}

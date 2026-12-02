@@ -1,0 +1,326 @@
+"use client";
+
+import * as React from "react";
+import { api, formatApiError, queryString } from "@/lib/client";
+import { formatCents, parseAmountToCents } from "@/lib/money";
+import { toDateInput } from "@/lib/dates";
+import { Alert, Button, DatePicker, EmptyState, Field, Input, Modal, Select, Textarea, toast } from "@/components/ui";
+
+interface PayableOption {
+  id: string;
+  storeName: string;
+  category: string;
+  description: string;
+  billingPeriod: string;
+  outstandingCents: number;
+  totalAmountCents: number;
+  paidCents: number;
+  hasAmount: boolean;
+  status: string;
+}
+
+interface BankAccountOption {
+  id: string;
+  nickname: string;
+  institution: string;
+  last4: string;
+  type: string;
+}
+
+const METHODS = [
+  { value: "ACH", label: "ACH" },
+  { value: "CHECK", label: "Check" },
+  { value: "WIRE", label: "Wire transfer" },
+  { value: "CREDIT_CARD", label: "Credit card" },
+  { value: "DEBIT_CARD", label: "Debit card" },
+  { value: "ONLINE", label: "Online payment" },
+  { value: "CASH", label: "Cash" },
+  { value: "OTHER", label: "Other" },
+];
+
+export function PaymentForm({
+  open,
+  onClose,
+  onSaved,
+  companyId,
+  preselectedPayableId,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+  companyId: string;
+  preselectedPayableId?: string;
+}) {
+  const [payables, setPayables] = React.useState<PayableOption[]>([]);
+  const [accounts, setAccounts] = React.useState<BankAccountOption[]>([]);
+  const [selected, setSelected] = React.useState<Record<string, string>>({});
+  const [search, setSearch] = React.useState("");
+  const [method, setMethod] = React.useState("ACH");
+  const [paymentDate, setPaymentDate] = React.useState(toDateInput(new Date()));
+  const [bankAccountId, setBankAccountId] = React.useState("");
+  const [checkNumber, setCheckNumber] = React.useState("");
+  const [reference, setReference] = React.useState("");
+  const [memo, setMemo] = React.useState("");
+  const [allowOverpayment, setAllowOverpayment] = React.useState(false);
+  const [loading, setLoading] = React.useState(false);
+  const [loadingOptions, setLoadingOptions] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const loadOptions = React.useCallback(async () => {
+    if (!companyId) return;
+    setLoadingOptions(true);
+    try {
+      const params = queryString({ companyId, pageSize: 200 });
+      const [payableData, accountData] = await Promise.all([
+        api.get<{ rows: PayableOption[]; }>(`/api/payables${params}`),
+        api.get<BankAccountOption[]>(`/api/bank-accounts${queryString({ companyId })}`),
+      ]);
+      const openPayables = payableData.rows.filter(
+        (row) => row.hasAmount && row.outstandingCents > 0 && row.status !== "CANCELLED" && row.status !== "BANK_VERIFIED",
+      );
+      setPayables(openPayables);
+      setAccounts(accountData.filter((a) => a.type !== "OTHER"));
+      setSelected((current) => {
+        if (preselectedPayableId) {
+          const target = openPayables.find((p) => p.id === preselectedPayableId);
+          if (target) return { [target.id]: (target.outstandingCents / 100).toFixed(2) };
+        }
+        return current;
+      });
+    } catch (err) {
+      setError(formatApiError(err));
+    } finally {
+      setLoadingOptions(false);
+    }
+  }, [companyId, preselectedPayableId]);
+
+  React.useEffect(() => {
+    if (open) {
+      setError(null);
+      void loadOptions();
+    }
+  }, [open, loadOptions]);
+
+  const toggle = (row: PayableOption) => {
+    setSelected((current) => {
+      const next = { ...current };
+      if (next[row.id]) delete next[row.id];
+      else next[row.id] = (row.outstandingCents / 100).toFixed(2);
+      return next;
+    });
+  };
+
+  const chosen = payables.filter((p) => selected[p.id] !== undefined);
+  const totalCents = chosen.reduce((sum, row) => {
+    try {
+      return sum + Math.max(0, parseAmountToCents(selected[row.id] ?? "0"));
+    } catch {
+      return sum;
+    }
+  }, 0);
+
+  const submit = async () => {
+    setError(null);
+    if (!chosen.length) {
+      setError("Select at least one payable to pay.");
+      return;
+    }
+    let allocations: { payableId: string; amountCents: number; }[];
+    try {
+      allocations = chosen.map((row) => ({
+        payableId: row.id,
+        amountCents: parseAmountToCents(selected[row.id] ?? "0"),
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Invalid amount");
+      return;
+    }
+    if (allocations.some((a) => !Number.isInteger(a.amountCents) || a.amountCents <= 0)) {
+      setError("Each selected payable needs a positive amount.");
+      return;
+    }
+    setLoading(true);
+    try {
+      await api.post("/api/payments", {
+        payableIds: allocations.map((a) => a.payableId),
+        allocations,
+        amountCents: totalCents,
+        paymentDate,
+        method,
+        bankAccountId: method === "CASH" ? null : bankAccountId || null,
+        checkNumber: method === "CHECK" ? checkNumber || null : null,
+        achReference: method === "ACH" ? reference || null : null,
+        transactionRef: reference || null,
+        memo: memo || null,
+        allowOverpayment,
+      });
+      setSelected({});
+      setMemo("");
+      setCheckNumber("");
+      setReference("");
+      onSaved();
+      toast.success("Payment recorded");
+      onClose();
+    } catch (err) {
+      const msg = formatApiError(err);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const filtered = payables.filter((row) => {
+    if (!search) return true;
+    const hay = `${row.storeName} ${row.category} ${row.description} ${row.billingPeriod}`.toLowerCase();
+    return hay.includes(search.toLowerCase());
+  });
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Record a payment"
+      width="xl"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={loading}>
+            Cancel
+          </Button>
+          <Button onClick={submit} loading={loading} disabled={!chosen.length}>
+            Record payment {chosen.length ? `· ${formatCents(totalCents)}` : ""}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {error && <Alert tone="error">{error}</Alert>}
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Payment date">
+            <DatePicker value={paymentDate} onChange={setPaymentDate} required />
+          </Field>
+          <Field label="Method">
+            <Select value={method} onChange={(e) => setMethod(e.target.value)}>
+              {METHODS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Statement source" hint={method === "CASH" ? "Not used for cash" : "Optional"}>
+            <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} disabled={method === "CASH"}>
+              <option value="">Choose later</option>
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.nickname} ••••{account.last4}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+
+        <div className={method === "CHECK" ? "grid gap-3 sm:grid-cols-2" : undefined}>
+          {method === "CHECK" && (
+            <Field label="Check number">
+              <Input value={checkNumber} onChange={(e) => setCheckNumber(e.target.value)} placeholder="1042" />
+            </Field>
+          )}
+          <Field label="Reference / ACH trace" hint="Optional">
+            <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Bank trace or reference" />
+          </Field>
+        </div>
+
+        <Field label="Memo" hint="Optional">
+          <Textarea value={memo} onChange={(e) => setMemo(e.target.value)} />
+        </Field>
+
+        <div>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-muted-foreground">
+              Select payables{chosen.length ? ` · ${chosen.length} selected` : ""}
+            </p>
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search bills"
+              className="h-10 w-56 text-sm"
+            />
+          </div>
+          <div className="max-h-72 overflow-y-auto rounded-lg border border-border">
+            {loadingOptions ? (
+              <p className="p-4 text-sm text-muted-foreground">Loading payables…</p>
+            ) : filtered.length === 0 ? (
+              <EmptyState
+                title={search ? "No bills match that search" : "No bills ready for payment"}
+                action={search ? <Button size="sm" variant="secondary" onClick={() => setSearch("")}>Clear search</Button> : undefined}
+              />
+            ) : (
+              <table className="w-full text-left text-sm">
+                <thead className="sticky top-0 bg-muted/40 text-xs font-medium text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="w-8 px-3 py-2"><span className="sr-only">Select payable</span></th>
+                    <th scope="col" className="px-3 py-2">Store</th>
+                    <th scope="col" className="px-3 py-2">Bill</th>
+                    <th scope="col" className="px-3 py-2 text-right">Outstanding</th>
+                    <th scope="col" className="px-3 py-2 text-right">Pay now</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((row) => {
+                    const active = selected[row.id] !== undefined;
+                    return (
+                      <tr key={row.id} className={active ? "bg-primary/10 [&>td]:border-y [&>td]:border-primary/40 [&>td:first-child]:border-l-2 [&>td:first-child]:border-l-primary" : "hover:bg-muted/40"}>
+                        <td className="px-3 py-2">
+                          <input
+                            type="checkbox"
+                            checked={active}
+                            onChange={() => toggle(row)}
+                            className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            aria-label={"Select " + row.description + " for payment"}
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <p className="text-xs font-medium text-foreground">{row.storeName}</p>
+                          <p className="text-xs text-muted-foreground">{row.billingPeriod}</p>
+                        </td>
+                        <td className="px-3 py-2">
+                          <p className="line-clamp-2 max-w-[240px] break-words hyphens-auto text-pretty text-foreground">{row.description}</p>
+                          <p className="text-xs text-muted-foreground">{row.category}</p>
+                        </td>
+                        <td className="px-3 py-2 text-right text-xs tabular-nums">{formatCents(row.outstandingCents)}</td>
+                        <td className="px-3 py-2 text-right">
+                          <Input
+                            type="text"
+                            inputMode="decimal"
+                            value={selected[row.id] ?? ""}
+                            onChange={(e) => setSelected((current) => ({ ...current, [row.id]: e.target.value }))}
+                            disabled={!active}
+                            aria-label={"Amount to pay for " + row.description}
+                            className="h-10 w-24 text-right text-sm"
+                            placeholder="0.00"
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={allowOverpayment}
+            onChange={(e) => setAllowOverpayment(e.target.checked)}
+            className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          Allow an overpayment (creates a credit on the obligation)
+        </label>
+      </div>
+    </Modal>
+  );
+}

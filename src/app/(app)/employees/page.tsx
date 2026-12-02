@@ -1,0 +1,501 @@
+"use client";
+
+import * as React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { Plus, Search } from "lucide-react";
+import { api, formatApiError } from "@/lib/client";
+import { centsToMajorString, formatCents, parseAmountToCents } from "@/lib/money";
+import { toDateInput } from "@/lib/dates";
+import { hasPermission } from "@/lib/auth/access";
+import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
+import { EMAIL_ERROR, OPTIONAL_EMAIL_HINT, isValidEmail } from "@/lib/validation";
+import { useApp } from "@/components/providers";
+import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
+import {
+  Alert,
+  Button,
+  Card,
+  DataTable,
+  DatePicker,
+  Field,
+  Input,
+  LoadingBlock,
+  Modal,
+  PageHeader,
+  Select,
+  StatusBadge,
+  Textarea,
+  toast,
+} from "@/components/ui";
+
+interface StoreOption {
+  id: string;
+  name: string;
+}
+
+interface EmployeeRow {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  status: string;
+  salaryType: string;
+  fixedSalaryCents: number | null;
+  hourlyRateCents: number | null;
+  paymentMethod: string | null;
+  payrollRef: string | null;
+  bankAccountLast4: string | null;
+  employmentStartDate: string | null;
+  notes: string | null;
+  store: { id: string; name: string } | null;
+}
+
+interface EmployeeFormState {
+  name: string;
+  storeId: string;
+  email: string;
+  phone: string;
+  status: string;
+  salaryType: string;
+  fixedSalary: string;
+  hourlyRate: string;
+  paymentMethod: string;
+  payrollRef: string;
+  bankAccountLast4: string;
+  employmentStartDate: string;
+  notes: string;
+}
+
+const EMPLOYEE_STATUSES = ["ACTIVE", "ON_LEAVE", "TERMINATED"];
+const SALARY_TYPES = ["FIXED", "HOURLY"];
+
+function emptyForm(): EmployeeFormState {
+  return {
+    name: "",
+    storeId: "",
+    email: "",
+    phone: "",
+    status: "ACTIVE",
+    salaryType: "FIXED",
+    fixedSalary: "",
+    hourlyRate: "",
+    paymentMethod: "",
+    payrollRef: "",
+    bankAccountLast4: "",
+    employmentStartDate: "",
+    notes: "",
+  };
+}
+
+function formFromRow(row: EmployeeRow): EmployeeFormState {
+  return {
+    name: row.name,
+    storeId: row.store?.id ?? "",
+    email: row.email ?? "",
+    phone: row.phone ?? "",
+    status: row.status,
+    salaryType: row.salaryType,
+    fixedSalary: row.fixedSalaryCents != null ? centsToMajorString(row.fixedSalaryCents) : "",
+    hourlyRate: row.hourlyRateCents != null ? centsToMajorString(row.hourlyRateCents) : "",
+    paymentMethod: row.paymentMethod ?? "",
+    payrollRef: row.payrollRef ?? "",
+    bankAccountLast4: row.bankAccountLast4 ?? "",
+    employmentStartDate: toDateInput(row.employmentStartDate),
+    notes: row.notes ?? "",
+  };
+}
+
+function toCents(value: string): number | null {
+  if (!value.trim()) return null;
+  return parseAmountToCents(value);
+}
+
+export default function EmployeesPage() {
+  const { companyId, user } = useApp();
+  const canManage = hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE);
+
+  const [rows, setRows] = React.useState<EmployeeRow[]>([]);
+  const [stores, setStores] = React.useState<StoreOption[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
+  const [success, setSuccess] = React.useState<string | null>(null);
+
+  const [storeFilter, setStoreFilter] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState("");
+  const [query, setQuery] = React.useState("");
+
+  const [open, setOpen] = React.useState(false);
+  const [editing, setEditing] = React.useState<EmployeeRow | null>(null);
+  const [form, setForm] = React.useState<EmployeeFormState>(emptyForm);
+  const [saving, setSaving] = React.useState(false);
+  const [formError, setFormError] = React.useState<string | null>(null);
+  const [emailError, setEmailError] = React.useState<string | null>(null);
+  const [emailAttempted, setEmailAttempted] = React.useState(false);
+  const emailRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    if (!companyId) return;
+    api
+      .get<StoreOption[]>(`/api/stores?companyId=${companyId}`)
+      .then(setStores)
+      .catch(() => setStores([]));
+  }, [companyId]);
+
+  const load = React.useCallback(async () => {
+    if (!companyId) return;
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ companyId });
+      if (storeFilter) params.set("storeId", storeFilter);
+      if (statusFilter) params.set("status", statusFilter);
+      setRows(await api.get<EmployeeRow[]>(`/api/employees?${params.toString()}`));
+      setError(null);
+    } catch (err) {
+      setError(formatApiError(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId, storeFilter, statusFilter]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm(emptyForm());
+    setFormError(null);
+    setEmailError(null);
+    setEmailAttempted(false);
+    setOpen(true);
+  };
+
+  const openEdit = (row: EmployeeRow) => {
+    setEditing(row);
+    setForm(formFromRow(row));
+    setFormError(null);
+    setEmailError(null);
+    setEmailAttempted(false);
+    setOpen(true);
+  };
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setFormError(null);
+    setEmailAttempted(true);
+    if (form.email.trim() && !isValidEmail(form.email)) {
+      setEmailError(EMAIL_ERROR);
+      emailRef.current?.focus();
+      return;
+    }
+    setEmailError(null);
+    setSaving(true);
+    setFormError(null);
+    setSuccess(null);
+    try {
+      const payload = {
+        name: form.name.trim(),
+        storeId: form.storeId || null,
+        email: form.email.trim(),
+        phone: form.phone.trim(),
+        status: form.status,
+        salaryType: form.salaryType,
+        fixedSalaryCents: form.salaryType === "FIXED" ? toCents(form.fixedSalary) : null,
+        hourlyRateCents: form.salaryType === "HOURLY" ? toCents(form.hourlyRate) : null,
+        paymentMethod: form.paymentMethod || null,
+        payrollRef: form.payrollRef.trim(),
+        bankAccountLast4: form.bankAccountLast4.trim(),
+        employmentStartDate: form.employmentStartDate || undefined,
+        notes: form.notes.trim(),
+      };
+      if (editing) {
+        await api.patch(`/api/employees/${editing.id}`, payload);
+        setSuccess(`Employee ${payload.name} updated.`);
+        toast.success(`Employee ${payload.name} updated`);
+      } else {
+        await api.post("/api/employees", payload);
+        setSuccess(`Employee ${payload.name} created.`);
+        toast.success(`Employee ${payload.name} created`);
+      }
+      setOpen(false);
+      await load();
+    } catch (err) {
+      const msg = formatApiError(err);
+      setFormError(msg);
+      toast.error(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!companyId) return <LoadingBlock />;
+
+  const q = query.trim().toLowerCase();
+  const filtered = rows.filter((row) => {
+    if (!q) return true;
+    return (
+      row.name.toLowerCase().includes(q) ||
+      (row.email ?? "").toLowerCase().includes(q)
+    );
+  });
+  const hasEmployeeFilters = Boolean(query || storeFilter || statusFilter);
+
+  const columns: ColumnDef<EmployeeRow, unknown>[] = [
+    {
+      accessorKey: "name",
+      header: "Name",
+      cell: ({ row }) => (
+        <div>
+          <p className="text-foreground">{row.original.name}</p>
+          {row.original.email && <p className="text-xs text-muted-foreground">{row.original.email}</p>}
+        </div>
+      ),
+    },
+    {
+      id: "store",
+      accessorFn: (r) => r.store?.name ?? "",
+      header: "Store",
+      cell: ({ row }) => row.original.store?.name ?? "-",
+    },
+    {
+      id: "pay",
+      accessorFn: (r) => r.fixedSalaryCents ?? r.hourlyRateCents ?? 0,
+      header: "Role / Pay",
+      cell: ({ row }) => (
+        <span className="tabular-nums">
+          {row.original.salaryType === "HOURLY"
+            ? row.original.hourlyRateCents != null
+              ? `Hourly · ${formatCents(row.original.hourlyRateCents)}/hr`
+              : "Hourly"
+            : row.original.fixedSalaryCents != null
+              ? `Fixed · ${formatCents(row.original.fixedSalaryCents)}`
+              : "Fixed"}
+        </span>
+      ),
+    },
+    {
+      accessorKey: "paymentMethod",
+      header: "Payment",
+      cell: ({ row }) =>
+        row.original.paymentMethod ? PAYMENT_METHOD_LABELS[row.original.paymentMethod] ?? row.original.paymentMethod : "-",
+    },
+    {
+      accessorKey: "employmentStartDate",
+      header: "Start date",
+      cell: ({ row }) => <span className="text-xs tabular-nums">{toDateInput(row.original.employmentStartDate) || "-"}</span>,
+    },
+    {
+      accessorKey: "status",
+      header: "Status",
+      cell: ({ row }) => <StatusBadge status={row.original.status} />,
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      enableSorting: false,
+      enableHiding: false,
+      meta: { align: "right" },
+      cell: ({ row }) =>
+        canManage ? (
+          <Button variant="secondary" size="sm" onClick={() => openEdit(row.original)}>
+            Edit
+          </Button>
+        ) : (
+          <span className="text-xs text-muted-foreground">-</span>
+        ),
+    },
+  ];
+
+  return (
+    <div>
+      <PageHeader
+        title="Employees"
+        actions={
+          canManage ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <SpreadsheetImportButton entity="employees" companyId={companyId} onDone={load} />
+              <Button onClick={openCreate}>
+                <Plus className="h-4 w-4" strokeWidth={1.5} /> New employee
+              </Button>
+            </div>
+          ) : null
+        }
+      />
+
+      {error && <Alert tone="error" className="mb-4">{error}</Alert>}
+      {success && <Alert tone="success" className="mb-4">{success}</Alert>}
+
+      <Card className="overflow-hidden">
+        {loading ? (
+          <LoadingBlock />
+        ) : (
+          <DataTable
+            ariaLabel="Employees"
+            data={filtered}
+            columns={columns}
+            emptyTitle={hasEmployeeFilters ? "No employees match those filters" : "No employees yet"}
+            emptyAction={hasEmployeeFilters ? <Button variant="secondary" onClick={() => { setQuery(""); setStoreFilter(""); setStatusFilter(""); }}>Clear filters</Button> : canManage ? <Button onClick={openCreate}>New employee</Button> : undefined}
+            toolbar={
+              <>
+                <div className="relative w-56">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
+                  <Input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Search employees"
+                    aria-label="Search employees"
+                    className="h-10 pl-9 text-sm"
+                  />
+                </div>
+                <Select value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
+                  <option value="">All stores</option>
+                  {stores.map((store) => (
+                    <option key={store.id} value={store.id}>
+                      {store.name}
+                    </option>
+                  ))}
+                </Select>
+                <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by employee status">
+                  <option value="">All statuses</option>
+                  {EMPLOYEE_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {status.replace("_", " ")}
+                    </option>
+                  ))}
+                </Select>
+                <span className="text-xs text-muted-foreground tabular-nums">{filtered.length} employees</span>
+              </>
+            }
+          />
+        )}
+      </Card>
+
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={editing ? `Edit ${editing.name}` : "New employee"}
+        width="lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button type="submit" form="employee-form" loading={saving}>
+              {editing ? "Save changes" : "Create employee"}
+            </Button>
+          </>
+        }
+      >
+        <form id="employee-form" onSubmit={submit} noValidate className="space-y-4">
+          {formError && <Alert tone="error">{formError}</Alert>}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Full name">
+              <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required />
+            </Field>
+            <Field label="Store">
+              <Select value={form.storeId} onChange={(event) => setForm({ ...form, storeId: event.target.value })}>
+                <option value="">Unassigned</option>
+                {stores.map((store) => (
+                  <option key={store.id} value={store.id}>
+                    {store.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Employment start">
+              <DatePicker
+                value={form.employmentStartDate}
+                onChange={(val) => setForm({ ...form, employmentStartDate: val })}
+                allowClear
+              />
+            </Field>
+            <Field label="Email" hint={OPTIONAL_EMAIL_HINT} error={emailError ?? undefined}>
+              <Input
+                ref={emailRef}
+                type="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                value={form.email}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setForm({ ...form, email: value });
+                  if (emailAttempted) setEmailError(value.trim() && !isValidEmail(value) ? EMAIL_ERROR : null);
+                }}
+              />
+            </Field>
+            <Field label="Phone">
+              <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
+            </Field>
+            <Field label="Status">
+              <Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+                {EMPLOYEE_STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {status.replace("_", " ")}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Salary type">
+              <Select value={form.salaryType} onChange={(event) => setForm({ ...form, salaryType: event.target.value })}>
+                {SALARY_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {form.salaryType === "FIXED" ? (
+              <Field label="Fixed salary (per period)">
+                <Input
+                  inputMode="decimal"
+                  value={form.fixedSalary}
+                  onChange={(event) => setForm({ ...form, fixedSalary: event.target.value })}
+                  placeholder="0.00"
+                />
+              </Field>
+            ) : (
+              <Field label="Hourly rate">
+                <Input
+                  inputMode="decimal"
+                  value={form.hourlyRate}
+                  onChange={(event) => setForm({ ...form, hourlyRate: event.target.value })}
+                  placeholder="0.00"
+                />
+              </Field>
+            )}
+            <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
+              <Field label="Payment method">
+                <Select
+                  value={form.paymentMethod}
+                  onChange={(event) => setForm({ ...form, paymentMethod: event.target.value })}
+                >
+                  <option value="">Not set</option>
+                  {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Payroll reference">
+                <Input value={form.payrollRef} onChange={(event) => setForm({ ...form, payrollRef: event.target.value })} />
+              </Field>
+              <Field label="Bank account (last 4)">
+                <Input
+                  value={form.bankAccountLast4}
+                  maxLength={4}
+                  onChange={(event) => setForm({ ...form, bankAccountLast4: event.target.value.replace(/\D/g, "") })}
+                />
+              </Field>
+            </div>
+            <Field label="Notes" className="sm:col-span-2">
+              <Textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
+            </Field>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
