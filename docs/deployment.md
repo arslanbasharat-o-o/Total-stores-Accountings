@@ -20,12 +20,18 @@ gate; this avoids giving GitHub SSH access to the production server.
 
 ### First-time server setup
 
-1. Add the server's SSH public key to the private repository as a **read-only
-   deploy key** in GitHub → Settings → Deploy keys.
-2. Clone the repository on the server, then create its private `.env` from
-   `.env.example`. Set the production database, `SESSION_SECRET`, `APP_URL`,
-   bootstrap credentials, and `OPENAI_API_KEY` if AI features should be enabled.
-3. Start the database and initialize an empty database as described in the
+1. Clone the public repository on the server and create its private `.env` from
+   `.env.example`:
+
+   ```bash
+   git clone https://github.com/arslanbasharat-o-o/Total-stores-Accountings.git /srv/total-stores-accountings
+   cd /srv/total-stores-accountings
+   cp .env.example .env
+   ```
+
+   Set the production database, `SESSION_SECRET`, `APP_URL`, bootstrap
+   credentials, and `OPENAI_API_KEY` if AI features should be enabled.
+2. Start the database and initialize an empty database as described in the
    Docker Compose section below. Keep the `.env`, database volume, and upload
    volume outside Git.
 
@@ -35,7 +41,7 @@ After the latest `main` run is green in GitHub Actions, connect to the server an
 run:
 
 ```bash
-cd /path/to/total-stores-management
+cd /srv/total-stores-accountings
 ./scripts/deploy-server.sh
 ```
 
