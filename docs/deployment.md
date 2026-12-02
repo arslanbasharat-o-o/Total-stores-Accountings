@@ -59,9 +59,12 @@ npm run lint
 npm run typecheck
 npm test
 git add <changed-files>
-git commit -m "Describe the change"
+git commit -m "Store numbers escape the filing cabinet"
 git push -u origin fix/short-description
 ```
+
+Use a 5–10 word commit subject under 60 characters. Make it witty and specific
+to the change, and avoid generic or repeated jokes.
 
 Open a pull request to `main`, wait for `CI / checks`, then merge it. GitHub
 branch protection requires this check before changes can enter `main`.

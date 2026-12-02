@@ -4,7 +4,7 @@ This guide covers the finance workflows available in the app: payables, salary i
 
 ## Maintain stores and employees
 
-Use **Stores** and **Employees** to maintain the records used by bills and payroll. Add a statement source while uploading a statement. Available fields depend on your permissions.
+Use **Stores** and **Employees** to maintain the records used by bills and payroll. Add a bank account while uploading a statement. Available fields depend on your permissions.
 
 Vendors and expense categories appear as form choices, but the app has no screens for adding or editing them. Company records are also not managed in the app.
 
@@ -52,16 +52,18 @@ Cash is verified separately. Open the payment, choose **Verify cash evidence**, 
 ## Upload bank statements
 
 1. Open **Statements** and select **Upload statement**.
-2. Choose an existing source, or select **Add statement source** and enter its provider, name and last four digits.
+2. Choose a bank account, or select **Add account** and enter the bank or card provider, account name and last four digits.
 3. Choose the statement period and upload a `.csv`, `.xlsx` or `.pdf` file. Save legacy `.xls` workbooks as XLSX first. Opening and closing balances are optional.
 4. Review the preview for errors, duplicate transactions and balance differences.
 5. Import the statement.
+
+If a statement cannot be read locally, it may be sent to OpenAI for extraction when that feature is configured. Check every date, amount, and debit or credit direction against the original before importing.
 
 The app stores imported transactions, checks for duplicate files and duplicate transaction rows, then runs reconciliation automatically when your role permits it. It does not connect to a bank feed.
 
 ## Reconcile payments
 
-1. Open **Reconciliation** and choose a statement source if needed.
+1. Open **Reconciliation** and select a bank account if needed.
 2. Select **Run** to create or refresh match suggestions.
 3. Review the payment and bank transaction details before confirming a suggestion.
 4. Use **Manual match** when the correct payment is not suggested. Use **Record missing payment** when a bank debit has no payment record.

@@ -8,7 +8,7 @@ Users with the required permissions can manage:
 
 - **Stores** — store details, status, address, currency and opening date.
 - **Employees** — employee details, store, employment status and salary settings.
-- **Statement sources** — added during statement upload; used to group transactions and match payments.
+- **Bank accounts** — added during statement upload; used to group transactions and match payments.
 - **Recurring expenses** — templates and period generation.
 - **Settings** — a limited set of company defaults, upload limits and reconciliation rules.
 
