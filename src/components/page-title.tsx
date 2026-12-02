@@ -7,10 +7,10 @@ import { DEFAULT_BRAND_NAME } from "@/lib/branding";
 const PAGE_TITLES: Record<string, string> = {
   "/": "Dashboard",
   "/dashboard": "Dashboard",
-  "/payables": "Payables",
+  "/payables": "Bills",
   "/payments": "Payments",
   "/salaries": "Salaries",
-  "/recurring": "Recurring expenses",
+  "/recurring": "Regular bills",
   "/bank-accounts": "Statements",
   "/bank-statements": "Statements",
   "/reconciliation": "Match payments",

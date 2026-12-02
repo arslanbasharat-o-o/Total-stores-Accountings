@@ -71,15 +71,15 @@ interface Option {
 
 const STATUS_OPTIONS = [
   { value: "", label: "All statuses" },
-  { value: "AWAITING_AMOUNT", label: "Awaiting amount" },
+  { value: "AWAITING_AMOUNT", label: "Waiting for amount" },
   { value: "UPCOMING", label: "Upcoming" },
   { value: "DUE", label: "Due" },
   { value: "OVERDUE", label: "Overdue" },
   { value: "PARTIALLY_PAID", label: "Partially paid" },
-  { value: "MARKED_PAID", label: "Marked paid" },
-  { value: "AWAITING_BANK_CLEARANCE", label: "Awaiting clearance" },
-  { value: "BANK_VERIFIED", label: "Bank verified" },
-  { value: "CASH_EVIDENCE_VERIFIED", label: "Cash verified" },
+  { value: "MARKED_PAID", label: "Paid" },
+  { value: "AWAITING_BANK_CLEARANCE", label: "Waiting for bank" },
+  { value: "BANK_VERIFIED", label: "Confirmed in bank" },
+  { value: "CASH_EVIDENCE_VERIFIED", label: "Cash confirmed" },
 ];
 
 export default function PayablesPage() {
@@ -171,7 +171,7 @@ export default function PayablesPage() {
           type="button"
           onClick={() => setDetailId(row.original.id)}
           className="block text-left focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={"View payable for " + row.original.storeName + ": " + row.original.description}
+          aria-label={"View bill for " + row.original.storeName + ": " + row.original.description}
         >
           <span className="block text-xs font-medium text-foreground hover:underline">{row.original.storeName}</span>
         </button>
@@ -216,13 +216,13 @@ export default function PayablesPage() {
     {
       id: "verified",
       accessorFn: (r) => r.verifiedCents + r.cashVerifiedCents,
-      header: "Verified",
+      header: "Confirmed",
       meta: { align: "right" },
       cell: ({ row }) => formatCents(row.original.verifiedCents + row.original.cashVerifiedCents),
     },
     {
       accessorKey: "outstandingCents",
-      header: "Outstanding",
+      header: "Remaining",
       meta: { align: "right" },
       cell: ({ row }) => formatCents(row.original.outstandingCents),
     },
@@ -236,13 +236,13 @@ export default function PayablesPage() {
   return (
     <div>
       <PageHeader
-        title="Payables"
+        title="Bills"
         actions={
           canCreate ? (
             <div className="flex flex-wrap items-center gap-2">
               <SpreadsheetImportButton entity="payables" companyId={companyId} onDone={load} />
               <Button onClick={() => setCreateOpen(true)}>
-                <Plus className="h-4 w-4" strokeWidth={1.5} /> New payable
+                <Plus className="h-4 w-4" strokeWidth={1.5} /> New bill
               </Button>
             </div>
           ) : undefined
@@ -258,10 +258,10 @@ export default function PayablesPage() {
       {data && (
         <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
           <StatCard label="Total bills" value={<Money cents={data.totals.total} />} hint={`${data.total} bills`} />
-          <StatCard label="Marked paid" value={<Money cents={data.totals.paid} />} />
-          <StatCard label="Bank verified" value={<Money cents={data.totals.verified} />} tone="success" />
-          <StatCard label="Awaiting clearance" value={<Money cents={data.totals.awaiting} />} tone="warning" />
-          <StatCard label="Outstanding" value={<Money cents={data.totals.outstanding} />} />
+          <StatCard label="Recorded paid" value={<Money cents={data.totals.paid} />} />
+          <StatCard label="Confirmed in bank" value={<Money cents={data.totals.verified} />} tone="success" />
+          <StatCard label="Waiting for bank" value={<Money cents={data.totals.awaiting} />} tone="warning" />
+          <StatCard label="Remaining" value={<Money cents={data.totals.outstanding} />} />
         </div>
       )}
 
@@ -271,12 +271,12 @@ export default function PayablesPage() {
         ) : (
           <>
             <DataTable
-              ariaLabel="Payables"
+              ariaLabel="Bills"
               data={data?.rows ?? []}
               columns={columns}
               stickyHeader
-              emptyTitle="No payables match these filters"
-              emptyAction={canCreate ? <Button onClick={() => setCreateOpen(true)}>New payable</Button> : undefined}
+              emptyTitle="No bills match these filters"
+              emptyAction={canCreate ? <Button onClick={() => setCreateOpen(true)}>New bill</Button> : undefined}
               toolbar={
                 <>
                   <div className="relative">
@@ -284,8 +284,8 @@ export default function PayablesPage() {
                     <Input
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Search payables"
-                      aria-label="Search payables"
+                      placeholder="Search bills"
+                      aria-label="Search bills"
                       className="h-10 w-56 pl-9 text-sm"
                     />
                   </div>
@@ -305,7 +305,7 @@ export default function PayablesPage() {
                       </option>
                     ))}
                   </Select>
-                  <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payable status">
+                  <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by status">
                     {STATUS_OPTIONS.map((s) => (
                       <option key={s.value} value={s.value}>
                         {s.label}
@@ -445,7 +445,7 @@ function CreatePayableModal({
         source: "MANUAL",
       });
       onSaved();
-      toast.success("Payable created");
+      toast.success("Bill added");
       onClose();
     } catch (err) {
       const msg = formatApiError(err);
@@ -460,7 +460,7 @@ function CreatePayableModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="New payable"
+      title="New bill"
       width="lg"
       footer={
         <>
@@ -531,7 +531,7 @@ function CreatePayableModal({
           <Field label="Due date">
             <DatePicker value={form.dueDate} onChange={(val) => update("dueDate", val)} required />
           </Field>
-          <Field label="Amount" hint="Optional · variable if blank">
+          <Field label="Amount" hint="Optional · open amount if blank">
             <Input value={form.amount} onChange={(e) => update("amount", e.target.value)} placeholder="0.00" inputMode="decimal" />
           </Field>
           <Field label="Invoice number" hint="Optional">
@@ -603,7 +603,7 @@ function PayableDetailModal({
     try {
       await fn();
       await after();
-      toast.success("Payable updated");
+      toast.success("Bill updated");
     } catch (err) {
       const msg = formatApiError(err);
       setFormError(msg);
@@ -615,14 +615,14 @@ function PayableDetailModal({
 
   if (error && !detail) {
     return (
-      <Modal open onClose={onClose} title="Payable" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+      <Modal open onClose={onClose} title="Bill" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
         <Alert tone="error">{error}</Alert>
       </Modal>
     );
   }
   if (!detail) {
     return (
-      <Modal open onClose={onClose} title="Payable" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+      <Modal open onClose={onClose} title="Bill" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
         <LoadingBlock />
       </Modal>
     );
@@ -706,21 +706,21 @@ function PayableDetailModal({
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-lg border border-border p-3">
             <p className="text-xs font-medium text-muted-foreground">Total</p>
-            <p className="mt-1 text-sm font-medium text-foreground tabular-nums">{row.hasAmount ? formatCents(row.totalAmountCents) : "Awaiting amount"}</p>
+            <p className="mt-1 text-sm font-medium text-foreground tabular-nums">{row.hasAmount ? formatCents(row.totalAmountCents) : "Waiting for amount"}</p>
           </div>
           <div className="rounded-lg border border-border p-3">
-            <p className="text-xs font-medium text-muted-foreground">Marked paid</p>
+            <p className="text-xs font-medium text-muted-foreground">Recorded paid</p>
             <p className="mt-1 text-sm font-medium text-foreground tabular-nums">{formatCents(row.paidCents)}</p>
           </div>
           <div className="rounded-lg border border-border p-3">
-            <p className="text-xs font-medium text-muted-foreground">Bank verified</p>
+            <p className="text-xs font-medium text-muted-foreground">Confirmed in bank</p>
             <p className="mt-1 text-sm font-medium text-success tabular-nums">{formatCents(row.verifiedCents)}</p>
             <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">Cash {formatCents(row.cashVerifiedCents)}</p>
           </div>
           <div className="rounded-lg border border-border p-3">
-            <p className="text-xs font-medium text-muted-foreground">Outstanding</p>
+            <p className="text-xs font-medium text-muted-foreground">Remaining</p>
             <p className="mt-1 text-sm font-medium text-foreground tabular-nums">{formatCents(row.outstandingCents)}</p>
-            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">Clearing {formatCents(row.awaitingClearanceCents)}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">Waiting {formatCents(row.awaitingClearanceCents)}</p>
           </div>
         </div>
 
@@ -742,20 +742,20 @@ function PayableDetailModal({
             <p className="text-foreground">{row.invoiceNumber ?? "-"}</p>
           </div>
           <div>
-            <p className="text-xs font-medium text-muted-foreground">Source</p>
+            <p className="text-xs font-medium text-muted-foreground">Added from</p>
             <p className="text-foreground">{row.source}</p>
           </div>
           <div>
             <p className="text-xs font-medium text-muted-foreground">Stages</p>
             <p className="text-xs text-muted-foreground">
-              Obligation {row.obligationStatus} · Payment {row.paymentStatus} · Bank {row.bankStatus}
+              Bill {row.obligationStatus} · Payment {row.paymentStatus} · Bank {row.bankStatus}
             </p>
           </div>
         </div>
 
         {mode === "amount" && (
           <Card className="p-3">
-            <p className="mb-2 text-xs font-medium text-muted-foreground">Set the variable amount</p>
+            <p className="mb-2 text-xs font-medium text-muted-foreground">Set bill amount</p>
             <div className="flex items-end gap-2">
               <Field label="Amount" className="flex-1">
                 <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" inputMode="decimal" />
@@ -779,7 +779,7 @@ function PayableDetailModal({
           <Card className="p-3">
             <p className="mb-2 text-xs font-medium text-muted-foreground">Adjust the amount</p>
             <div className="grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
-              <Field label="Signed amount">
+              <Field label="Amount" hint="+ to add, - to subtract">
                 <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="-25.00" inputMode="decimal" />
               </Field>
               <Field label="Reason">
@@ -806,7 +806,7 @@ function PayableDetailModal({
 
         {mode === "cancel" && (
           <Card className="p-3">
-            <p className="mb-2 text-xs font-medium text-muted-foreground">Cancel this payable</p>
+            <p className="mb-2 text-xs font-medium text-muted-foreground">Cancel this bill</p>
             <div className="flex items-end gap-2">
               <Field label="Reason" className="flex-1">
                 <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Duplicate / entered in error" />
@@ -821,7 +821,7 @@ function PayableDetailModal({
                   })
                 }
               >
-                Cancel payable
+                Cancel bill
               </Button>
             </div>
           </Card>
@@ -843,7 +843,7 @@ function PayableDetailModal({
                 <Input value={edit.amount} onChange={(e) => setEdit((v) => ({ ...v, amount: e.target.value }))} inputMode="decimal" />
               </Field>
               <Field label="Reason for change" className="sm:col-span-2">
-                <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Required audit reason" />
+                <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for update" />
               </Field>
             </div>
             <div className="mt-2 flex justify-end">
@@ -872,7 +872,7 @@ function PayableDetailModal({
         <div className="grid gap-4 lg:grid-cols-2">
           <div>
             <p className="mb-2 text-xs font-medium text-muted-foreground">Payment history</p>
-            <div className="rounded-lg border border-border">
+            <div className="overflow-hidden rounded-lg border border-border">
               {row.allocations.length === 0 ? (
                 <p className="p-3 text-sm text-muted-foreground">No payments recorded yet.</p>
               ) : (

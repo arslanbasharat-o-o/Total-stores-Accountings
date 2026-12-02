@@ -122,7 +122,7 @@ export function PaymentForm({
   const submit = async () => {
     setError(null);
     if (!chosen.length) {
-      setError("Select at least one payable to pay.");
+      setError("Select at least one bill to pay.");
       return;
     }
     let allocations: { payableId: string; amountCents: number; }[];
@@ -136,7 +136,7 @@ export function PaymentForm({
       return;
     }
     if (allocations.some((a) => !Number.isInteger(a.amountCents) || a.amountCents <= 0)) {
-      setError("Each selected payable needs a positive amount.");
+      setError("Each selected bill needs a positive amount.");
       return;
     }
     setLoading(true);
@@ -209,7 +209,7 @@ export function PaymentForm({
               ))}
             </Select>
           </Field>
-          <Field label="Statement source" hint={method === "CASH" ? "Not used for cash" : "Optional"}>
+          <Field label="Bank account" hint={method === "CASH" ? "Not used for cash" : "Optional"}>
             <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} disabled={method === "CASH"}>
               <option value="">Choose later</option>
               {accounts.map((account) => (
@@ -227,7 +227,7 @@ export function PaymentForm({
               <Input value={checkNumber} onChange={(e) => setCheckNumber(e.target.value)} placeholder="1042" />
             </Field>
           )}
-          <Field label="Reference / ACH trace" hint="Optional">
+          <Field label="Reference / bank trace" hint="Optional">
             <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Bank trace or reference" />
           </Field>
         </div>
@@ -239,7 +239,7 @@ export function PaymentForm({
         <div>
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-muted-foreground">
-              Select payables{chosen.length ? ` · ${chosen.length} selected` : ""}
+              Select bills{chosen.length ? ` · ${chosen.length} selected` : ""}
             </p>
             <Input
               value={search}
@@ -250,7 +250,7 @@ export function PaymentForm({
           </div>
           <div className="max-h-72 overflow-y-auto rounded-lg border border-border">
             {loadingOptions ? (
-              <p className="p-4 text-sm text-muted-foreground">Loading payables…</p>
+              <p className="p-4 text-sm text-muted-foreground">Loading bills…</p>
             ) : filtered.length === 0 ? (
               <EmptyState
                 title={search ? "No bills match that search" : "No bills ready for payment"}
@@ -318,7 +318,7 @@ export function PaymentForm({
             onChange={(e) => setAllowOverpayment(e.target.checked)}
             className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
-          Allow an overpayment (creates a credit on the obligation)
+          Allow overpayment
         </label>
       </div>
     </Modal>

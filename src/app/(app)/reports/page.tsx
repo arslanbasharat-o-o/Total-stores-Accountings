@@ -267,11 +267,11 @@ export default function ReportsPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <TabNav
           tabs={[
-            { key: "payables", label: "Payables" },
-            { key: "aging", label: "Aging" },
-            { key: "matrix", label: "Expense matrix" },
-            { key: "comparison", label: "Comparison" },
-            { key: "store", label: "Store profile" },
+            { key: "payables", label: "Bills" },
+            { key: "aging", label: "Past due" },
+            { key: "matrix", label: "By category" },
+            { key: "comparison", label: "Month by month" },
+            { key: "store", label: "By store" },
           ]}
           active={tab}
           onChange={(key) => setTab(key as Tab)}
@@ -375,15 +375,15 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
   return (
     <>
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
-        <StatCard label="Payables" value={data.summary.count} />
+        <StatCard label="Bills" value={data.summary.count} />
         <StatCard label="Total" value={<Money cents={data.summary.total} />} />
-        <StatCard label="Marked paid" value={<Money cents={data.summary.paid} />} />
-        <StatCard label="Verified" value={<Money cents={data.summary.verified} />} tone="success" />
-        <StatCard label="Outstanding" value={<Money cents={data.summary.outstanding} />} tone="warning" />
+        <StatCard label="Recorded paid" value={<Money cents={data.summary.paid} />} />
+        <StatCard label="Confirmed in bank" value={<Money cents={data.summary.verified} />} tone="success" />
+        <StatCard label="Remaining" value={<Money cents={data.summary.outstanding} />} tone="warning" />
       </div>
       <Card className="overflow-hidden">
         {data.rows.length === 0 ? (
-          <EmptyState title="No payables for this period" />
+          <EmptyState title="No bills for this period" />
         ) : (
           <Table>
             <thead>
@@ -436,7 +436,7 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
 }
 
 function AgingTab({ data }: { data: AgingReport | null; }) {
-  if (!data) return <EmptyState title="Aging data is not available" description="Refresh this report or choose a different date range." />;
+  if (!data) return <EmptyState title="Aging data is not available" />;
   return (
     <>
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-6">
@@ -445,12 +445,12 @@ function AgingTab({ data }: { data: AgingReport | null; }) {
         <StatCard label="31–60 days" value={<Money cents={data.totals["31_60"] ?? 0} />} tone="warning" />
         <StatCard label="61–90 days" value={<Money cents={data.totals["61_90"] ?? 0} />} tone="danger" />
         <StatCard label="Over 90 days" value={<Money cents={data.totals.OVER_90 ?? 0} />} tone="danger" />
-        <StatCard label="Total outstanding" value={<Money cents={data.totals.total ?? 0} />} />
+        <StatCard label="Total unpaid" value={<Money cents={data.totals.total ?? 0} />} />
       </div>
       <Card className="overflow-hidden">
-        <CardHeader title="Aging by store" />
+        <CardHeader title="Past due by store" />
         {data.rows.length === 0 ? (
-          <EmptyState title="Nothing is outstanding" />
+          <EmptyState title="Nothing is unpaid" />
         ) : (
           <Table>
             <thead>
@@ -504,12 +504,12 @@ function MatrixTab({ data }: { data: MatrixReport | null; }) {
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
         <StatCard label="Period" value={data.period.label} />
         <StatCard label="Total expenses" value={<Money cents={data.grand.total} />} />
-        <StatCard label="Marked paid" value={<Money cents={data.grand.paid} />} />
-        <StatCard label="Verified" value={<Money cents={data.grand.verified} />} tone="success" />
-        <StatCard label="Outstanding" value={<Money cents={data.grand.outstanding} />} tone="warning" />
+        <StatCard label="Recorded paid" value={<Money cents={data.grand.paid} />} />
+        <StatCard label="Confirmed in bank" value={<Money cents={data.grand.verified} />} tone="success" />
+        <StatCard label="Remaining" value={<Money cents={data.grand.outstanding} />} tone="warning" />
       </div>
       <Card className="overflow-hidden">
-        <CardHeader title="Expense matrix by store and category" />
+        <CardHeader title="Expenses by store and category" />
         {data.rows.length === 0 ? (
           <EmptyState title="No expenses for this period" />
         ) : (
@@ -563,11 +563,11 @@ function MatrixTab({ data }: { data: MatrixReport | null; }) {
 }
 
 function ComparisonTab({ data }: { data: ComparisonReport | null; }) {
-  if (!data) return <EmptyState title="Comparison data is not available" description="Choose a different month or refresh the report." />;
+  if (!data) return <EmptyState title="Comparison data is not available" />;
   const max = Math.max(1, ...data.rows.map((r) => r.total));
   return (
     <Card>
-      <CardHeader title="Month-over-month comparison" />
+      <CardHeader title="Month-over-month" />
       <div className="space-y-4 p-5">
         {data.rows.map((row) => (
           <div key={`${row.year}-${row.month}`}>
@@ -580,8 +580,8 @@ function ComparisonTab({ data }: { data: ComparisonReport | null; }) {
             </div>
             <div className="mt-1.5 flex gap-4 text-xs text-muted-foreground tabular-nums">
               <span>Paid {formatCents(row.paid)}</span>
-              <span>Verified {formatCents(row.verified)}</span>
-              <span>Outstanding {formatCents(row.outstanding)}</span>
+              <span>Confirmed {formatCents(row.verified)}</span>
+              <span>Remaining {formatCents(row.outstanding)}</span>
             </div>
           </div>
         ))}
@@ -595,15 +595,15 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        <StatCard label="Outstanding" value={<Money cents={data.summary.outstandingCents} />} tone="warning" />
+        <StatCard label="Remaining" value={<Money cents={data.summary.outstandingCents} />} tone="warning" />
         <StatCard
           label="Overdue"
           value={<Money cents={data.summary.overdueCents} />}
           hint={`${data.summary.overdueCount} ${data.summary.overdueCount === 1 ? "bill" : "bills"}`}
           tone="danger"
         />
-        <StatCard label="Verified" value={<Money cents={data.summary.verifiedCents} />} tone="success" />
-        <StatCard label="Payables" value={data.summary.payableCount} />
+        <StatCard label="Confirmed in bank" value={<Money cents={data.summary.verifiedCents} />} tone="success" />
+        <StatCard label="Bills" value={data.summary.payableCount} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -647,14 +647,14 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
       </div>
 
       <Card className="overflow-hidden">
-        <CardHeader title="Recurring templates" />
+        <CardHeader title="Regular bills" />
         {data.store.recurring.length === 0 ? (
-          <EmptyState title="No active recurring templates" />
+          <EmptyState title="No regular bills" />
         ) : (
           <Table>
             <thead>
               <tr>
-                <Th>Template</Th>
+                <Th>Bill</Th>
                 <Th>Category</Th>
                 <Th>Vendor</Th>
               </tr>

@@ -182,8 +182,8 @@ export default function ReconciliationPage() {
         title="Match payments"
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter matches by statement source">
-              <option value="">All statement sources</option>
+            <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter matches by bank account">
+              <option value="">All bank accounts</option>
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.nickname} ••••{a.last4}
@@ -206,8 +206,8 @@ export default function ReconciliationPage() {
         <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
           <StatCard label="Suggested matches" value={suggested.length} tone="warning" />
           <StatCard label="Confirmed matches" value={confirmed.length} tone="success" />
-          <StatCard label="Unmatched transactions" value={data.unmatched.length} />
-          <StatCard label="Unmatched value" value={<Money cents={unmatchedValue} />} />
+          <StatCard label="Unmatched bank entries" value={data.unmatched.length} />
+          <StatCard label="Unmatched amount" value={<Money cents={unmatchedValue} />} />
         </div>
       )}
 
@@ -215,7 +215,7 @@ export default function ReconciliationPage() {
         <TabNav
           tabs={[
             { key: "matches", label: "Matches", count: data?.matches.length },
-            { key: "unmatched", label: "Unmatched transactions", count: data?.unmatched.length },
+            { key: "unmatched", label: "Unmatched entries", count: data?.unmatched.length },
             { key: "exceptions", label: "Needs review", count: data?.exceptions.length },
           ]}
           active={tab}
@@ -227,7 +227,7 @@ export default function ReconciliationPage() {
         <LoadingBlock />
       ) : !data ? null : tab === "matches" ? (
         <Card className="overflow-hidden">
-          <CardHeader title="Reconciliation matches" />
+          <CardHeader title="Payment matches" />
           {data.matches.length === 0 ? (
             <EmptyState title="No matches yet" />
           ) : (
@@ -235,9 +235,9 @@ export default function ReconciliationPage() {
               <thead>
                 <tr>
                   <Th>Payment</Th>
-                  <Th>Statement transaction</Th>
+                  <Th>Bank entry</Th>
                   <Th align="right">Amount</Th>
-                  <Th>Confidence</Th>
+                  <Th>Match</Th>
                   <Th>Status</Th>
                   <Th align="right">Actions</Th>
                 </tr>
@@ -291,7 +291,7 @@ export default function ReconciliationPage() {
         </Card>
       ) : tab === "unmatched" ? (
         <Card className="overflow-hidden">
-          <CardHeader title="Unmatched statement transactions" />
+          <CardHeader title="Unmatched bank entries" />
           {data.unmatched.length === 0 ? (
             <EmptyState title="Everything is matched" />
           ) : (
@@ -300,8 +300,8 @@ export default function ReconciliationPage() {
                 <tr>
                   <Th>Date</Th>
                   <Th>Description</Th>
-                  <Th>Statement source</Th>
-                  <Th align="right">Debit</Th>
+                  <Th>Bank account</Th>
+                  <Th align="right">Amount</Th>
                   <Th align="right">Remaining</Th>
                   <Th align="right">Actions</Th>
                 </tr>
@@ -339,12 +339,12 @@ export default function ReconciliationPage() {
         <Card className="overflow-hidden">
           <CardHeader title="Items to review" />
           {data.exceptions.length === 0 ? (
-            <EmptyState title="No open exceptions" />
+            <EmptyState title="Nothing to review" />
           ) : (
             <Table>
               <thead>
                 <tr>
-                  <Th>Severity</Th>
+                  <Th>Priority</Th>
                   <Th>Title</Th>
                   <Th>Type</Th>
                   <Th align="right">Amount</Th>
@@ -428,7 +428,7 @@ function ReconActionModal({
         if (note.trim().length < 3) throw new Error("A reversal reason is required");
         await api.post(`/api/reconciliation/matches/${action.match.id}/reverse`, { reason: note });
       } else if (action.type === "missing") {
-        if (!payableId) throw new Error("Select the payable this bank debit settles");
+        if (!payableId) throw new Error("Select the bill this bank payment covers");
         if (note.trim().length < 3) throw new Error("Review notes are required");
         await api.post("/api/reconciliation/missing-payment", {
           payableId,
@@ -501,9 +501,9 @@ function ReconActionModal({
 
         {action.type === "missing" && (
           <>
-            <Field label="Payable">
+            <Field label="Bill">
               <Select value={payableId} onChange={(e) => setPayableId(e.target.value)}>
-                <option value="">Select an open payable…</option>
+                <option value="">Select a bill…</option>
                 {payables.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.storeName} · {p.description} · {formatCents(p.outstandingCents)}
@@ -537,7 +537,7 @@ function ReconActionModal({
                   .filter((p) => !p.bankAccountId || p.bankAccountId === tx?.bankAccount.id)
                   .map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.reference} · {formatCents(p.amountCents - p.verifiedCents)} unverified
+                      {p.reference} · {formatCents(p.amountCents - p.verifiedCents)} unmatched
                     </option>
                   ))}
               </Select>
@@ -551,7 +551,7 @@ function ReconActionModal({
         <Field label={action.type === "reverse" ? "Reason" : "Notes"}>
           <Textarea value={note} onChange={(e) => setNote(e.target.value)} className="min-h-[80px]" />
         </Field>
-        {accounts.length === 0 && <p className="text-xs text-muted-foreground">No statement sources loaded</p>}
+        {accounts.length === 0 && <p className="text-xs text-muted-foreground">No bank accounts added yet</p>}
       </div>
     </Modal>
   );
