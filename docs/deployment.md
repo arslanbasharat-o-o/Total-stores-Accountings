@@ -66,9 +66,9 @@ git push -u origin fix/short-description
 Open a pull request to `main`, wait for `CI / checks`, then merge it. GitHub
 branch protection requires this check before changes can enter `main`.
 
-> GitHub Actions builds the production Docker image for each pull request and
-> after changes reach `main`. The workflow does not start the image, so verify
-> application startup and health on the deployment server before release.
+> GitHub Actions builds the production Docker image and checks its health against
+> the CI database for each pull request and after changes reach `main`. The
+> deployment server still needs its own startup and health check after release.
 
 ---
 

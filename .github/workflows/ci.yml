@@ -72,3 +72,33 @@ jobs:
 
       - name: Build production Docker image
         run: docker build --tag total-stores-management:ci .
+
+      - name: Start and check production container
+        run: |
+          docker run --detach --rm --name total-stores-smoke --network host \
+            --env DATABASE_URL="$DATABASE_URL" \
+            --env SESSION_SECRET="$SESSION_SECRET" \
+            --env APP_URL="$APP_URL" \
+            --env STORAGE_DIR=/app/storage/uploads \
+            total-stores-management:ci \
+            sh -c 'npx prisma migrate deploy && npm start'
+
+          cleanup() {
+            docker logs total-stores-smoke 2>/dev/null || true
+            docker stop total-stores-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3000/api/health; then
+              exit 0
+            fi
+            if ! docker inspect --format='{{.State.Running}}' total-stores-smoke | grep -qx true; then
+              echo "The production container exited before it became healthy." >&2
+              exit 1
+            fi
+            sleep 2
+          done
+
+          echo "The production container did not become healthy within 120 seconds." >&2
+          exit 1
