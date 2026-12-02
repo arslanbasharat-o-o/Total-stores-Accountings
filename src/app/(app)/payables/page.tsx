@@ -181,15 +181,27 @@ export default function PayablesPage() {
       accessorKey: "description",
       header: "Bill",
       cell: ({ row }) => (
-        <div>
-          <p className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.original.description}</p>
-          <p className="text-xs text-muted-foreground">
-            {row.original.category}
-            {row.original.vendor ? ` · ${row.original.vendor}` : ""}
-            {row.original.employee ? ` · ${row.original.employee}` : ""}
-          </p>
-        </div>
+        <span className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">
+          {row.original.description}
+        </span>
       ),
+    },
+    {
+      accessorKey: "category",
+      header: "Category",
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.category}</span>,
+    },
+    {
+      id: "vendor",
+      accessorFn: (r) => r.vendor ?? "",
+      header: "Vendor",
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.vendor || "-"}</span>,
+    },
+    {
+      id: "employee",
+      accessorFn: (r) => r.employee ?? "",
+      header: "Employee",
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.employee || "-"}</span>,
     },
     {
       accessorKey: "billingPeriod",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  advanceRangeDraft,
   agingBucket,
   daysBetween,
   daysOverdue,
@@ -94,5 +95,47 @@ describe("business time zone formatting", () => {
     const end = new Date("2026-12-02T07:00:00.000Z");
     expect(daysBetween(start, end)).toBe(1);
     expect(formatDateRangeLabel(start, end)).toBe("Dec 1 – 2, 2026");
+  });
+});
+
+describe("calendar draft range selection", () => {
+  const dec5 = new Date(2026, 11, 5);
+  const dec12 = new Date(2026, 11, 12);
+  const dec18 = new Date(2026, 11, 18);
+  const nov20 = new Date(2026, 10, 20);
+
+  it("picks from -> to across clicks and orders backwards selections chronologically", () => {
+    const step1 = advanceRangeDraft(undefined, dec12, "from");
+    expect(step1.range).toEqual({ from: dec12, to: undefined });
+    expect(step1.nextFocus).toBe("to");
+
+    const step2 = advanceRangeDraft(step1.range, dec18, step1.nextFocus);
+    expect(step2.range).toEqual({ from: dec12, to: dec18 });
+    expect(step2.nextFocus).toBe("auto");
+
+    const reverse = advanceRangeDraft(step1.range, nov20, "to");
+    expect(reverse.range).toEqual({ from: nov20, to: dec12 });
+    expect(reverse.nextFocus).toBe("auto");
+
+    const single = advanceRangeDraft(step1.range, dec12, "to");
+    expect(single.range).toEqual({ from: dec12, to: dec12 });
+    expect(single.nextFocus).toBe("auto");
+  });
+
+  it("starts fresh on auto clicks and adjusts endpoints when explicitly targeted", () => {
+    const initial = { from: dec5, to: dec12 };
+    const restart = advanceRangeDraft(initial, dec18, "auto");
+    expect(restart.range).toEqual({ from: dec18, to: undefined });
+    expect(restart.nextFocus).toBe("to");
+
+    const adjustTo = advanceRangeDraft(initial, dec18, "to");
+    expect(adjustTo.range).toEqual({ from: dec5, to: dec18 });
+
+    const adjustFrom = advanceRangeDraft(initial, nov20, "from");
+    expect(adjustFrom.range).toEqual({ from: nov20, to: dec12 });
+
+    const fromPastEnd = advanceRangeDraft(initial, dec18, "from");
+    expect(fromPastEnd.range).toEqual({ from: dec18, to: undefined });
+    expect(fromPastEnd.nextFocus).toBe("to");
   });
 });

@@ -6,6 +6,10 @@ The manifests currently declare version `1.1.0`. Release tags use the `vMAJOR.MI
 
 ## [Unreleased]
 
+### Changed
+
+- Make date ranges easier to select and split key table details into clear columns.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added

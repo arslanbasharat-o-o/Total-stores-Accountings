@@ -25,6 +25,7 @@ import {
   PageHeader,
   Select,
   StatCard,
+  StatusBadge,
   StepProgress,
   Table,
   Td,
@@ -217,16 +218,17 @@ export default function SalariesPage() {
                 <Th>Period</Th>
                 <Th align="right">Net salary</Th>
                 <Th>Record</Th>
-                <Th>Bill</Th>
+                <Th align="right">Paid</Th>
+                <Th align="right">Bill total</Th>
+                <Th>Payment status</Th>
+                <Th>Bank status</Th>
               </tr>
             </thead>
             <tbody>
               {data.records.map((row) => (
                 <tr key={row.id} className="hover:bg-muted/40">
-                  <Td>
-                    <p className="font-medium text-foreground">{row.employee.name}</p>
-                  </Td>
-                  <Td className="text-xs text-foreground">{row.store.name}</Td>
+                  <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
+                  <Td className="whitespace-nowrap text-xs text-foreground">{row.store.name}</Td>
                   <Td className="whitespace-nowrap text-xs text-muted-foreground">
                     {MONTH_NAMES[row.periodMonth - 1]} {row.periodYear}
                   </Td>
@@ -234,15 +236,18 @@ export default function SalariesPage() {
                   <Td>
                     <Badge className="small-caps" tone={row.status === "ACTIVE" ? "blue" : row.status === "ADJUSTED" ? "amber" : "neutral"}>{row.status}</Badge>
                   </Td>
+                  <Td align="right">{row.payable ? formatCents(row.payable.paidCents) : "-"}</Td>
+                  <Td align="right">{row.payable ? formatCents(row.payable.totalAmountCents) : "-"}</Td>
                   <Td>
                     {row.payable ? (
-                      <div className="text-xs">
-                        <span className="text-foreground">{row.payable.paymentStatus}</span>
-                        <span className="text-muted-foreground"> · {row.payable.bankStatus}</span>
-                        <p className="text-xs text-muted-foreground tabular-nums">
-                          {formatCents(row.payable.paidCents)} / {formatCents(row.payable.totalAmountCents)}
-                        </p>
-                      </div>
+                      <StatusBadge status={row.payable.paymentStatus} />
+                    ) : (
+                      <span className="text-xs text-muted-foreground">-</span>
+                    )}
+                  </Td>
+                  <Td>
+                    {row.payable ? (
+                      <StatusBadge status={row.payable.bankStatus} />
                     ) : (
                       <span className="text-xs text-muted-foreground">-</span>
                     )}
@@ -268,6 +273,7 @@ export default function SalariesPage() {
                 <Th align="right">Rows</Th>
                 <Th align="right">Records</Th>
                 <Th>Uploaded</Th>
+                <Th>Uploaded by</Th>
               </tr>
             </thead>
             <tbody>
@@ -282,10 +288,8 @@ export default function SalariesPage() {
                   </Td>
                   <Td align="right">{row._count.rows}</Td>
                   <Td align="right">{row._count.salaryRecords}</Td>
-                  <Td className="text-xs">
-                    <span className="tabular-nums">{formatDate(row.createdAt)}</span>
-                    {row.uploadedBy && <p className="text-xs text-muted-foreground">{row.uploadedBy.name}</p>}
-                  </Td>
+                  <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{formatDate(row.createdAt)}</Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.uploadedBy?.name ?? "-"}</Td>
                 </tr>
               ))}
             </tbody>

@@ -518,6 +518,8 @@ export default function BankStatementsPage() {
               <thead>
                 <tr>
                   <Th>Account</Th>
+                  <Th>Bank</Th>
+                  <Th>Account #</Th>
                   <Th>File</Th>
                   <Th>Period</Th>
                   <Th align="right">Opening</Th>
@@ -525,6 +527,7 @@ export default function BankStatementsPage() {
                   <Th align="right">Transactions</Th>
                   <Th>Status</Th>
                   <Th>Uploaded</Th>
+                  <Th>Uploaded by</Th>
                   <Th>View</Th>
                 </tr>
               </thead>
@@ -535,11 +538,14 @@ export default function BankStatementsPage() {
                     className="cursor-pointer hover:bg-muted/40"
                     onClick={() => void openDetail(statement.id)}
                   >
-                    <Td>
-                      <span className="font-medium text-foreground">{statement.bankAccount.nickname}</span>
-                      <p className="text-xs text-muted-foreground">
-                        {statement.bankAccount.institution} ••••{statement.bankAccount.last4}
-                      </p>
+                    <Td className="whitespace-nowrap font-medium text-foreground">
+                      {statement.bankAccount.nickname}
+                    </Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                      {statement.bankAccount.institution}
+                    </Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                      ••••{statement.bankAccount.last4}
                     </Td>
                     <Td className="max-w-[300px]">
                       <FileName name={statement.fileName} className="text-foreground" />
@@ -567,13 +573,11 @@ export default function BankStatementsPage() {
                     <Td>
                       <StatusBadge status={statement.status} />
                     </Td>
-                    <Td>
-                      <span className="whitespace-nowrap text-xs text-muted-foreground">
-                        {formatDate(statement.uploadedAt)}
-                      </span>
-                      {statement.uploadedBy && (
-                        <p className="text-xs text-muted-foreground">{statement.uploadedBy.name}</p>
-                      )}
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                      {formatDate(statement.uploadedAt)}
+                    </Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                      {statement.uploadedBy?.name ?? "-"}
                     </Td>
                     <Td>
                       <Button

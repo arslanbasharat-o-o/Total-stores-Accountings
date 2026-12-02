@@ -234,22 +234,28 @@ export default function StoresPage() {
 
   const columns: ColumnDef<StoreRow, unknown>[] = [
     {
-      accessorKey: "name",
-      header: "Name",
+      accessorKey: "storeNumber",
+      header: "Store #",
       cell: ({ row }) => (
-        <div>
-          <p className="text-foreground">{row.original.name}</p>
-          {row.original.storeNumber && (
-            <p className="text-xs text-muted-foreground tabular-nums">Store #{row.original.storeNumber}</p>
-          )}
-        </div>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {row.original.storeNumber || "-"}
+        </span>
       ),
     },
     {
-      id: "city",
-      accessorFn: (r) => [r.city, r.state].filter(Boolean).join(", "),
-      header: "City / State",
-      cell: ({ row }) => [row.original.city, row.original.state].filter(Boolean).join(", ") || "-",
+      accessorKey: "name",
+      header: "Name",
+      cell: ({ row }) => <span className="font-medium text-foreground">{row.original.name}</span>,
+    },
+    {
+      accessorKey: "city",
+      header: "City",
+      cell: ({ row }) => row.original.city || "-",
+    },
+    {
+      accessorKey: "state",
+      header: "State",
+      cell: ({ row }) => row.original.state || "-",
     },
     {
       id: "manager",

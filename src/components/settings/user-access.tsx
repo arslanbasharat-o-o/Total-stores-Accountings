@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Pencil, Plus, Search } from "lucide-react";
-import { Alert, Button, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, Select, Table, Td, Th, toast } from "@/components/ui";
+import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, Select, Table, Td, Th, toast } from "@/components/ui";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { useApp } from "@/components/providers";
 
@@ -233,11 +233,15 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
             action={canManage && !search ? <Button size="sm" onClick={openCreate}><Plus className="size-4" /> Add user</Button> : undefined}
           />
         ) : (
-          <Table className="min-w-[760px]">
+          <Table className="min-w-[960px]">
             <thead>
               <tr>
-                <Th>User</Th>
+                <Th>Name</Th>
+                <Th>Email</Th>
+                <Th>Username</Th>
                 <Th>Role</Th>
+                <Th>2FA</Th>
+                <Th>Password</Th>
                 <Th>Store access</Th>
                 <Th>Last sign-in</Th>
                 <Th>Status</Th>
@@ -249,14 +253,26 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
                 const isSelf = item.id === currentUser.id;
                 return (
                   <tr key={item.id} className="transition-colors hover:bg-muted/30">
+                    <Td className="whitespace-nowrap font-medium text-foreground">
+                      {item.name}
+                      {isSelf && <span className="ml-2 text-xs font-normal text-muted-foreground">You</span>}
+                    </Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">{item.email}</Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">{item.username || "-"}</Td>
+                    <Td className="whitespace-nowrap text-sm">{item.role.name}</Td>
                     <Td>
-                      <p className="font-medium text-foreground">{item.name}{isSelf && <span className="ml-2 text-xs font-normal text-muted-foreground">You</span>}</p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">{item.email}{item.username ? ` · ${item.username}` : ""}</p>
-                      {item.mustChangePassword && <p className="mt-1 text-xs text-warning">Password change required</p>}
+                      {item.twoFactorEnabled ? (
+                        <Badge tone="blue">On</Badge>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Off</span>
+                      )}
                     </Td>
                     <Td>
-                      <span className="text-sm">{item.role.name}</span>
-                      {item.twoFactorEnabled && <p className="mt-0.5 text-xs text-muted-foreground">Two-factor enabled</p>}
+                      {item.mustChangePassword ? (
+                        <Badge tone="amber">Reset required</Badge>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Current</span>
+                      )}
                     </Td>
                     <Td className="max-w-52">
                       <span className="line-clamp-2 text-sm text-muted-foreground">

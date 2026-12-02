@@ -550,6 +550,7 @@ export default function DashboardPage() {
                 <tr>
                   <Th>Store</Th>
                   <Th>Bill</Th>
+                  <Th>Category</Th>
                   <Th align="right">Still to pay</Th>
                   <Th align="right">Days late</Th>
                   <Th>Status</Th>
@@ -558,11 +559,11 @@ export default function DashboardPage() {
               <tbody>
                 {data.overdue.map((row) => (
                   <tr key={row.id} className="hover:bg-muted/40">
-                    <Td><span className="text-xs font-medium text-foreground">{row.storeName}</span></Td>
+                    <Td><span className="whitespace-nowrap text-xs font-medium text-foreground">{row.storeName}</span></Td>
                     <Td>
-                      <p className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.description}</p>
-                      <p className="text-xs text-muted-foreground">{row.category}</p>
+                      <span className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.description}</span>
                     </Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.category}</Td>
                     <Td align="right" className="font-medium text-foreground">{formatCents(row.outstanding)}</Td>
                     <Td align="right" className="text-muted-foreground">{row.daysOverdue}</Td>
                     <Td><StatusBadge status={row.status} /></Td>

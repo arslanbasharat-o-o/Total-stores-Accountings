@@ -2,11 +2,11 @@
 
 import * as React from "react";
 import { format, isValid, parse } from "date-fns";
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
-import { MONTH_NAMES } from "@/lib/dates";
+import { CalendarDays, ChevronDown } from "lucide-react";
+import { MONTH_NAMES, advanceRangeDraft, type RangeFocusMode } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar, type DateRange } from "@/components/ui/calendar";
+import { Calendar, MonthYearPanel, type DateRange } from "@/components/ui/calendar";
 import { FieldControlContext } from "@/components/ui/primitives";
 
 export interface PeriodValue {
@@ -93,148 +93,265 @@ function toIsoRange(range: DateRange): { year: number; month: number; from: stri
   };
 }
 
+function toDateRange(from?: string, to?: string): DateRange | undefined {
+  const start = parseIsoDay(from);
+  const end = parseIsoDay(to);
+  return start ? { from: start, to: end } : undefined;
+}
+
+function usePeriodPopoverState(from?: string, to?: string) {
+  const [open, setOpen] = React.useState(false);
+  const [draftRange, setDraftRange] = React.useState<DateRange | undefined>(() => toDateRange(from, to));
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) {
+        setDraftRange(toDateRange(from, to));
+      }
+      setOpen(nextOpen);
+    },
+    [from, to],
+  );
+
+  return { open, setOpen, draftRange, setDraftRange, handleOpenChange };
+}
+
 function PeriodCalendarBody({
   activeYear,
   activeMonth,
-  from,
-  to,
   allowRange = true,
   draftRange,
   setDraftRange,
-  onCommitRange,
-  onSelectSingleDay,
-  onSelectMonthYear,
-  onUseMonth,
-  onThisMonth,
+  onApplyRange,
+  onSelectMonth,
   onClearAll,
   onClose,
 }: {
   activeYear?: number;
   activeMonth?: number;
-  from?: string;
-  to?: string;
   allowRange?: boolean;
   draftRange: DateRange | undefined;
   setDraftRange: (range: DateRange | undefined) => void;
-  onCommitRange: (range: { year: number; month: number; from: string; to: string }) => void;
-  onSelectSingleDay: (day: Date) => void;
-  onSelectMonthYear?: (period: { year: number; month: number }) => void;
-  onUseMonth: (period: { year: number; month: number }) => void;
-  onThisMonth: () => void;
+  onApplyRange: (range: { year: number; month: number; from: string; to: string }) => void;
+  onSelectMonth: (period: { year: number; month: number }) => void;
   onClearAll?: () => void;
   onClose: () => void;
 }) {
-  const initialDate = React.useMemo(() => {
-    const endDate = parseIsoDay(to) ?? parseIsoDay(from);
-    if (endDate) return new Date(endDate.getFullYear(), endDate.getMonth(), 1);
+  const now = new Date();
+  const [viewedMonth, setViewedMonth] = React.useState<Date>(() => {
+    const anchor = draftRange?.to ?? draftRange?.from;
+    if (anchor) return new Date(anchor.getFullYear(), anchor.getMonth(), 1);
     if (activeYear && activeMonth) return new Date(activeYear, activeMonth - 1, 1);
-    return new Date();
-  }, [activeYear, activeMonth, from, to]);
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
 
-  const [viewedMonth, setViewedMonth] = React.useState<Date>(initialDate);
+  const [focusMode, setFocusMode] = React.useState<RangeFocusMode>(() =>
+    draftRange?.from && draftRange?.to ? "auto" : draftRange?.from ? "to" : "from",
+  );
 
-  React.useEffect(() => {
-    setViewedMonth(initialDate);
-  }, [initialDate]);
+  if (!allowRange) {
+    return (
+      <MonthYearPanel
+        selectedYear={activeYear}
+        selectedMonth={activeMonth}
+        initialMode="months"
+        onSelect={(next) => {
+          onSelectMonth(next);
+          onClose();
+        }}
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onSelectMonth({ year: now.getFullYear(), month: now.getMonth() + 1 });
+                onClose();
+              }}
+              className="inline-flex min-h-9 items-center rounded-md px-2 text-xs font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              This month
+            </button>
+            {onClearAll && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClearAll();
+                  onClose();
+                }}
+                className="inline-flex min-h-9 items-center rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                All periods
+              </button>
+            )}
+          </div>
+        }
+      />
+    );
+  }
 
   const viewedLabel = `${(MONTH_NAMES[viewedMonth.getMonth()] ?? "").slice(0, 3)} ${viewedMonth.getFullYear()}`;
+  const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const hasRangeSelection = Boolean(draftRange?.from);
 
-  return (
-    <div>
-      {allowRange && (
-        <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-2 py-2 text-xs">
-          <div className="min-w-0 truncate">
-            <span className="text-muted-foreground">From </span>
-            <span className="font-medium text-foreground tabular-nums">
-              {draftRange?.from ? format(draftRange.from, "MMM d, yyyy") : viewedLabel}
-            </span>
-          </div>
-          <span className="shrink-0 text-muted-foreground">→</span>
-          <div className="min-w-0 truncate text-right">
-            <span className="text-muted-foreground">To </span>
-            <span className="font-medium text-foreground tabular-nums">
-              {draftRange?.to
-                ? format(draftRange.to, "MMM d, yyyy")
-                : draftRange?.from
-                  ? "Pick end day"
-                  : "Full month"}
-            </span>
-          </div>
-        </div>
-      )}
+  const handleApply = () => {
+    if (draftRange?.from) {
+      const committed = toIsoRange(draftRange);
+      if (committed) onApplyRange(committed);
+    } else {
+      onSelectMonth({ year: viewedMonth.getFullYear(), month: viewedMonth.getMonth() + 1 });
+    }
+    onClose();
+  };
 
-      {allowRange ? (
-        <Calendar
-          mode="range"
-          selectedRange={draftRange}
-          defaultMonth={initialDate}
-          onDisplayMonthChange={setViewedMonth}
-          onMonthSelect={onSelectMonthYear}
-          onSelectRange={(next) => {
-            setDraftRange(next);
-            if (next?.from && next?.to) {
-              const committed = toIsoRange(next);
-              if (committed) onCommitRange(committed);
+  return (
+    <div className="w-[280px]">
+      <div className="mb-2.5 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            setFocusMode("from");
+            if (draftRange?.from) {
+              setViewedMonth(new Date(draftRange.from.getFullYear(), draftRange.from.getMonth(), 1));
             }
           }}
-        />
-      ) : (
-        <Calendar
-          mode="single"
-          selected={parseIsoDay(from)}
-          defaultMonth={initialDate}
-          onDisplayMonthChange={setViewedMonth}
-          onMonthSelect={onSelectMonthYear}
-          onSelect={(day) => {
-            if (day) onSelectSingleDay(day);
-          }}
-        />
-      )}
+          className={cn(
+            "min-w-0 rounded-lg border px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            focusMode === "from" ? "border-primary bg-primary/10" : "border-border bg-input/60 hover:bg-muted",
+          )}
+        >
+          <span className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            From
+          </span>
+          <span className="block truncate text-xs font-medium text-foreground tabular-nums">
+            {draftRange?.from ? format(draftRange.from, "MMM d, yyyy") : "Start date"}
+          </span>
+        </button>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
-        <div className="flex items-center gap-2">
+        <span className="text-xs text-muted-foreground" aria-hidden="true">
+          →
+        </span>
+
+        <button
+          type="button"
+          onClick={() => {
+            setFocusMode(draftRange?.from ? "to" : "from");
+            const jumpTarget = draftRange?.to ?? draftRange?.from;
+            if (jumpTarget) {
+              setViewedMonth(new Date(jumpTarget.getFullYear(), jumpTarget.getMonth(), 1));
+            }
+          }}
+          className={cn(
+            "min-w-0 rounded-lg border px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            focusMode === "to" ? "border-primary bg-primary/10" : "border-border bg-input/60 hover:bg-muted",
+          )}
+        >
+          <span className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            To
+          </span>
+          <span className="block truncate text-xs font-medium text-foreground tabular-nums">
+            {draftRange?.to
+              ? format(draftRange.to, "MMM d, yyyy")
+              : draftRange?.from
+                ? "Pick end day"
+                : "End date"}
+          </span>
+        </button>
+      </div>
+
+      <Calendar
+        mode="range"
+        selectedRange={draftRange}
+        month={viewedMonth}
+        onDisplayMonthChange={setViewedMonth}
+        onSelectRange={(_range, clickedDay) => {
+          if (!clickedDay) return;
+          const next = advanceRangeDraft(draftRange, clickedDay, focusMode);
+          setDraftRange(next.range.from ? { from: next.range.from, to: next.range.to } : undefined);
+          setFocusMode(next.nextFocus);
+        }}
+      />
+
+      <div className="mt-3 space-y-2 border-t border-border pt-2.5">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
-            onClick={onThisMonth}
-            className="inline-flex min-h-10 items-center rounded-md px-2 text-sm font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => {
+              setDraftRange(undefined);
+              onSelectMonth({ year: now.getFullYear(), month: now.getMonth() + 1 });
+              onClose();
+            }}
+            className="inline-flex min-h-8 items-center rounded-md px-2 text-xs font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             This month
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDraftRange(undefined);
+              onSelectMonth({ year: lastMonthDate.getFullYear(), month: lastMonthDate.getMonth() + 1 });
+              onClose();
+            }}
+            className="inline-flex min-h-8 items-center rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Last month
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDraftRange(undefined);
+              onSelectMonth({ year: viewedMonth.getFullYear(), month: viewedMonth.getMonth() + 1 });
+              onClose();
+            }}
+            className="inline-flex min-h-8 items-center rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Full {viewedLabel}
           </button>
           {onClearAll && (
             <button
               type="button"
-              onClick={onClearAll}
-              className="inline-flex min-h-10 items-center rounded-md px-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => {
+                setDraftRange(undefined);
+                onClearAll();
+                onClose();
+              }}
+              className="inline-flex min-h-8 items-center rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               All periods
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onUseMonth({ year: viewedMonth.getFullYear(), month: viewedMonth.getMonth() + 1 })}
-            className="inline-flex min-h-10 items-center rounded-md px-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Full {viewedLabel}
-          </button>
-          {allowRange && hasRangeSelection && (
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          {hasRangeSelection ? (
             <button
               type="button"
               onClick={() => {
-                if (draftRange?.from) {
-                  const committed = toIsoRange(draftRange);
-                  if (committed) onCommitRange(committed);
-                }
-                onClose();
+                setDraftRange(undefined);
+                setFocusMode("from");
               }}
-              className="inline-flex min-h-10 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground shadow-neu transition-[transform,box-shadow,background-color,color] hover:opacity-90 active:scale-[0.98] active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-9 items-center rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Clear days
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-9 items-center rounded-lg px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleApply}
+              className="inline-flex h-9 items-center rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground shadow-neu transition-[transform,box-shadow,opacity] hover:opacity-90 active:scale-[0.98] active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Apply
             </button>
-          )}
+          </div>
         </div>
       </div>
     </div>
@@ -263,112 +380,59 @@ export function PeriodPicker({
   compact?: boolean;
   size?: "compact" | "default";
 }) {
-  const [open, setOpen] = React.useState(false);
-  const [draftRange, setDraftRange] = React.useState<DateRange | undefined>(() => {
-    const start = parseIsoDay(from);
-    const end = parseIsoDay(to);
-    return start ? { from: start, to: end } : undefined;
-  });
+  const { open, setOpen, draftRange, setDraftRange, handleOpenChange } = usePeriodPopoverState(
+    allowRange ? from : undefined,
+    allowRange ? to : undefined,
+  );
   const field = React.useContext(FieldControlContext);
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) {
-      const start = parseIsoDay(from);
-      const end = parseIsoDay(to);
-      setDraftRange(start ? { from: start, to: end } : undefined);
-    } else if (allowRange && draftRange?.from && !draftRange.to) {
-      const committed = toIsoRange(draftRange);
-      if (committed) onChange(committed);
-    }
-    setOpen(nextOpen);
-  };
-
-  const shift = (delta: number) => {
-    const date = new Date(year, month - 1 + delta, 1);
-    setDraftRange(undefined);
-    onChange({ year: date.getFullYear(), month: date.getMonth() + 1 });
-  };
-
-  const now = new Date();
-  const label = formatRangeButtonText({ year, month, from: allowRange ? from : undefined, to: allowRange ? to : undefined, compact });
+  const label = formatRangeButtonText({
+    year,
+    month,
+    from: allowRange ? from : undefined,
+    to: allowRange ? to : undefined,
+    compact,
+  });
   const compactSize = size === "compact";
-  const controlHeight = "h-10";
-  const navigationWidth = "w-10";
 
   return (
-    <div className={cn("inline-flex items-center rounded-lg border border-border bg-card shadow-neu", compactSize ? "h-10 p-0" : "h-11 p-0.5", className)}>
-      <button
-        type="button"
-        onClick={() => shift(-1)}
-        className={cn("inline-flex items-center justify-center rounded-md text-muted-foreground transition-[transform,box-shadow,background-color,color] duration-150 hover:bg-muted hover:text-foreground active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", controlHeight, navigationWidth)}
-        aria-label="Previous month"
-      >
-        <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
-      </button>
-
-      <Popover open={open} onOpenChange={handleOpenChange}>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            id={field?.id}
-            aria-describedby={field?.describedBy}
-            className={cn("inline-flex items-center gap-2 rounded-md text-sm font-medium text-foreground tabular-nums transition-colors duration-150 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", controlHeight, compactSize ? "px-2" : "px-3")}
-            aria-label="Choose dates, month, and year"
-          >
-            <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.5} />
-            <span>{label}</span>
-            <ChevronDown className="h-3 w-3 text-muted-foreground" strokeWidth={1.75} />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="end"
-          className="w-auto p-3"
-          onOpenAutoFocus={(event) => event.preventDefault()}
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          id={field?.id}
+          aria-describedby={field?.describedBy}
+          className={cn(
+            "inline-flex items-center gap-2 rounded-lg border border-border bg-input px-3 font-medium text-foreground tabular-nums shadow-neu-inset outline-none transition-[transform,box-shadow,background-color,color] duration-150 hover:bg-muted active:shadow-neu focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20",
+            field ? "h-11 w-full justify-between text-base sm:text-sm" : compactSize ? "h-10 text-sm" : "h-11 text-sm",
+            className,
+          )}
+          aria-label={allowRange ? "Choose dates, month, and year" : "Choose month and year"}
         >
-          <PeriodCalendarBody
-            activeYear={year}
-            activeMonth={month}
-            from={from}
-            to={to}
-            allowRange={allowRange}
-            draftRange={draftRange}
-            setDraftRange={setDraftRange}
-            onCommitRange={(next) => onChange(next)}
-            onSelectSingleDay={(day) => {
-              onChange({ year: day.getFullYear(), month: day.getMonth() + 1 });
-              setOpen(false);
-            }}
-            onSelectMonthYear={
-              allowRange
-                ? undefined
-                : (next) => {
-                    onChange(next);
-                  }
-            }
-            onUseMonth={(next) => {
-              setDraftRange(undefined);
-              onChange(next);
-              setOpen(false);
-            }}
-            onThisMonth={() => {
-              setDraftRange(undefined);
-              onChange({ year: now.getFullYear(), month: now.getMonth() + 1 });
-              setOpen(false);
-            }}
-            onClose={() => setOpen(false)}
-          />
-        </PopoverContent>
-      </Popover>
-
-      <button
-        type="button"
-        onClick={() => shift(1)}
-        className={cn("inline-flex items-center justify-center rounded-md text-muted-foreground transition-[transform,box-shadow,background-color,color] duration-150 hover:bg-muted hover:text-foreground active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", controlHeight, navigationWidth)}
-        aria-label="Next month"
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <CalendarDays className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+            <span className="truncate">{label}</span>
+          </span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align={field ? "start" : "end"}
+        className="w-auto p-3"
+        onOpenAutoFocus={(event) => event.preventDefault()}
       >
-        <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
-      </button>
-    </div>
+        <PeriodCalendarBody
+          activeYear={year}
+          activeMonth={month}
+          allowRange={allowRange}
+          draftRange={draftRange}
+          setDraftRange={setDraftRange}
+          onApplyRange={(next) => onChange(next)}
+          onSelectMonth={(next) => onChange(next)}
+          onClose={() => setOpen(false)}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -390,25 +454,10 @@ export function OptionalPeriodPicker({
   onChange: (period: OptionalPeriodValue) => void;
   className?: string;
 }) {
-  const [open, setOpen] = React.useState(false);
-  const [draftRange, setDraftRange] = React.useState<DateRange | undefined>(() => {
-    const start = parseIsoDay(from);
-    const end = parseIsoDay(to);
-    return start ? { from: start, to: end } : undefined;
-  });
-  const now = new Date();
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) {
-      const start = parseIsoDay(from);
-      const end = parseIsoDay(to);
-      setDraftRange(start ? { from: start, to: end } : undefined);
-    } else if (allowRange && draftRange?.from && !draftRange.to) {
-      const committed = toIsoRange(draftRange);
-      if (committed) onChange(committed);
-    }
-    setOpen(nextOpen);
-  };
+  const { open, setOpen, draftRange, setDraftRange, handleOpenChange } = usePeriodPopoverState(
+    allowRange ? from : undefined,
+    allowRange ? to : undefined,
+  );
 
   const hasFilter = month !== "" || year !== "" || Boolean(from) || Boolean(to);
   const label = formatRangeButtonText({ year, month, from, to, compact: true });
@@ -419,15 +468,15 @@ export function OptionalPeriodPicker({
         <button
           type="button"
           className={cn(
-            "inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-input px-3 text-sm font-medium text-foreground tabular-nums shadow-neu-inset outline-none transition-[transform,box-shadow,background-color,color] hover:bg-muted active:shadow-neu focus-visible:ring-2 focus-visible:ring-ring",
+            "inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-input px-3 text-sm font-medium text-foreground tabular-nums shadow-neu-inset outline-none transition-[transform,box-shadow,background-color,color] duration-150 hover:bg-muted active:shadow-neu focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20",
             !hasFilter && "text-muted-foreground",
             className,
           )}
           aria-label="Filter by date range, month, and year"
         >
-          <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.5} />
-          <span>{label}</span>
-          <ChevronDown className="h-3 w-3 text-muted-foreground" strokeWidth={1.75} />
+          <CalendarDays className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+          <span className="truncate">{label}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -438,32 +487,15 @@ export function OptionalPeriodPicker({
         <PeriodCalendarBody
           activeYear={typeof year === "number" ? year : undefined}
           activeMonth={typeof month === "number" ? month : undefined}
-          from={from}
-          to={to}
           allowRange={allowRange}
           draftRange={draftRange}
           setDraftRange={setDraftRange}
-          onCommitRange={(next) => onChange(next)}
-          onSelectSingleDay={(day) => {
-            onChange({ year: day.getFullYear(), month: day.getMonth() + 1 });
-            setOpen(false);
-          }}
-          onUseMonth={(next) => {
-            setDraftRange(undefined);
-            onChange(next);
-            setOpen(false);
-          }}
-          onThisMonth={() => {
-            setDraftRange(undefined);
-            onChange({ year: now.getFullYear(), month: now.getMonth() + 1 });
-            setOpen(false);
-          }}
+          onApplyRange={(next) => onChange(next)}
+          onSelectMonth={(next) => onChange(next)}
           onClearAll={
             hasFilter
               ? () => {
-                  setDraftRange(undefined);
                   onChange({ year: "", month: "" });
-                  setOpen(false);
                 }
               : undefined
           }

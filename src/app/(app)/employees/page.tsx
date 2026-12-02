@@ -256,51 +256,67 @@ export default function EmployeesPage() {
     {
       accessorKey: "name",
       header: "Name",
-      cell: ({ row }) => (
-        <div>
-          <p className="text-foreground">{row.original.name}</p>
-          {(row.original.phone || row.original.email) && (
-            <p className="text-xs text-muted-foreground">{row.original.phone ?? row.original.email}</p>
-          )}
-        </div>
-      ),
+      cell: ({ row }) => <span className="whitespace-nowrap font-medium text-foreground">{row.original.name}</span>,
+    },
+    {
+      accessorKey: "phone",
+      header: "Phone",
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{row.original.phone || "-"}</span>,
+    },
+    {
+      accessorKey: "email",
+      header: "Email",
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.email || "-"}</span>,
     },
     {
       id: "store",
       accessorFn: (r) => r.store?.name ?? "",
       header: "Store",
-      cell: ({ row }) => row.original.store?.name ?? "-",
+      cell: ({ row }) => <span className="whitespace-nowrap">{row.original.store?.name ?? "-"}</span>,
+    },
+    {
+      accessorKey: "salaryType",
+      header: "Pay type",
+      cell: ({ row }) => (row.original.salaryType === "HOURLY" ? "Hourly" : "Fixed"),
     },
     {
       id: "pay",
       accessorFn: (r) => r.fixedSalaryCents ?? r.hourlyRateCents ?? 0,
-      header: "Role / Pay",
+      header: "Rate / salary",
+      meta: { align: "right" },
       cell: ({ row }) => (
-        <span className="tabular-nums">
+        <span className="whitespace-nowrap tabular-nums">
           {row.original.salaryType === "HOURLY"
             ? row.original.hourlyRateCents != null
-              ? `Hourly · ${formatCents(row.original.hourlyRateCents)}/hr`
-              : "Hourly"
+              ? `${formatCents(row.original.hourlyRateCents)}/hr`
+              : "-"
             : row.original.fixedSalaryCents != null
-              ? `Fixed · ${formatCents(row.original.fixedSalaryCents)}`
-              : "Fixed"}
+              ? formatCents(row.original.fixedSalaryCents)
+              : "-"}
         </span>
       ),
     },
     {
       accessorKey: "paymentMethod",
-      header: "Payment",
+      header: "Payment method",
       cell: ({ row }) => (
-        <div>
-          <span>
-            {row.original.paymentMethod ? PAYMENT_METHOD_LABELS[row.original.paymentMethod] ?? row.original.paymentMethod : "-"}
-          </span>
-          {(row.original.bankName || row.original.bankAccountLast4) && (
-            <p className="text-xs text-muted-foreground">
-              {[row.original.bankName, row.original.bankAccountLast4 ? `••••${row.original.bankAccountLast4}` : null].filter(Boolean).join(" · ")}
-            </p>
-          )}
-        </div>
+        <span className="whitespace-nowrap">
+          {row.original.paymentMethod ? PAYMENT_METHOD_LABELS[row.original.paymentMethod] ?? row.original.paymentMethod : "-"}
+        </span>
+      ),
+    },
+    {
+      accessorKey: "bankName",
+      header: "Bank",
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.bankName || "-"}</span>,
+    },
+    {
+      accessorKey: "bankAccountLast4",
+      header: "Account",
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+          {row.original.bankAccountLast4 ? `••••${row.original.bankAccountLast4}` : "-"}
+        </span>
       ),
     },
     {

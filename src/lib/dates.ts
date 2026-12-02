@@ -203,3 +203,42 @@ export function formatDateRangeLabel(from: Date, to: Date): string {
   if (sameYear) return `${format(from, "MMM d")} – ${format(to, "MMM d, yyyy")}`;
   return `${format(from, "MMM d, yyyy")} – ${format(to, "MMM d, yyyy")}`;
 }
+
+export interface CalendarRangeDraft {
+  from?: Date;
+  to?: Date;
+}
+
+export type RangeFocusMode = "auto" | "from" | "to";
+
+function calendarDayValue(date: Date): number {
+  return date.getFullYear() * 10_000 + date.getMonth() * 100 + date.getDate();
+}
+
+/** Update a From–To draft range when a user clicks a day cell. */
+export function advanceRangeDraft(
+  current: CalendarRangeDraft | undefined,
+  clickedDay: Date,
+  focusMode: RangeFocusMode = "auto",
+): { range: CalendarRangeDraft; nextFocus: RangeFocusMode } {
+  const clickedKey = calendarDayValue(clickedDay);
+
+  if (focusMode === "to" && current?.from) {
+    const anchor = current.from;
+    const ordered =
+      clickedKey < calendarDayValue(anchor)
+        ? { from: clickedDay, to: anchor }
+        : { from: anchor, to: clickedDay };
+    return { range: ordered, nextFocus: "auto" };
+  }
+
+  if (focusMode === "from" && current?.to) {
+    const end = current.to;
+    if (clickedKey <= calendarDayValue(end)) {
+      return { range: { from: clickedDay, to: end }, nextFocus: "auto" };
+    }
+    return { range: { from: clickedDay, to: undefined }, nextFocus: "to" };
+  }
+
+  return { range: { from: clickedDay, to: undefined }, nextFocus: "to" };
+}
