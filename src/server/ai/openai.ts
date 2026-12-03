@@ -15,6 +15,7 @@ interface StructuredRequest {
   content: OpenAIInputContent[];
   schema: Record<string, unknown>;
   maxOutputTokens: number;
+  timeoutMs?: number;
 }
 
 interface ResponsesApiResult {
@@ -46,7 +47,7 @@ export async function requestOpenAIStructured<T>(request: StructuredRequest): Pr
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(request.timeoutMs ?? REQUEST_TIMEOUT_MS),
       body: JSON.stringify({
         model: request.model?.trim() || configuredModel,
         store: false,

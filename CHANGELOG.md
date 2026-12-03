@@ -2,13 +2,25 @@
 
 Notable changes to Total Stores Management are recorded here. The application version is kept in `package.json` and `package-lock.json` and follows Semantic Versioning. GitHub release tags use the `vMAJOR.MINOR.PATCH` format.
 
-The manifests currently declare version `1.1.0`. Release tags use the `vMAJOR.MINOR.PATCH` format.
-
 ## [Unreleased]
+
+## [1.2.0] - 2026-12-03
+
+### Added
+
+- Secure employee, landlord, bank, and utility details with encrypted storage.
+- Import employee and store-detail tabs with safer column mapping.
+- Map payroll workbooks, track commissions and chargebacks, and queue ten files.
+- Suggest unclear spreadsheet columns with OpenAI using headers only.
 
 ### Changed
 
 - Make date ranges easier to select and split key table details into clear columns.
+- Verify one temporary user-data backup before production updates.
+
+### Fixed
+
+- Keep health responses tied to the exact deployed app version and commit.
 
 ## [1.1.0] - 2026-12-02
 

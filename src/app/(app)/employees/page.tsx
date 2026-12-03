@@ -47,6 +47,11 @@ interface EmployeeRow {
   payrollRef: string | null;
   bankName: string | null;
   bankAccountLast4: string | null;
+  ssn?: string | null;
+  dateOfBirth?: string | null;
+  bankAccount?: string | null;
+  bankRouting?: string | null;
+  privateDataPresent?: { ssn: boolean; dateOfBirth: boolean; bankAccount: boolean; bankRouting: boolean };
   employmentStartDate: string | null;
   notes: string | null;
   store: { id: string; name: string } | null;
@@ -66,6 +71,10 @@ interface EmployeeFormState {
   payrollRef: string;
   bankName: string;
   bankAccountLast4: string;
+  ssn: string;
+  dateOfBirth: string;
+  bankAccount: string;
+  bankRouting: string;
   employmentStartDate: string;
   notes: string;
 }
@@ -88,6 +97,10 @@ function emptyForm(): EmployeeFormState {
     payrollRef: "",
     bankName: "",
     bankAccountLast4: "",
+    ssn: "",
+    dateOfBirth: "",
+    bankAccount: "",
+    bankRouting: "",
     employmentStartDate: "",
     notes: "",
   };
@@ -108,6 +121,10 @@ function formFromRow(row: EmployeeRow): EmployeeFormState {
     payrollRef: row.payrollRef ?? "",
     bankName: row.bankName ?? "",
     bankAccountLast4: row.bankAccountLast4 ?? "",
+    ssn: row.ssn ?? "",
+    dateOfBirth: toDateInput(row.dateOfBirth),
+    bankAccount: row.bankAccount ?? "",
+    bankRouting: row.bankRouting ?? "",
     employmentStartDate: toDateInput(row.employmentStartDate),
     notes: row.notes ?? "",
   };
@@ -121,6 +138,7 @@ function toCents(value: string): number | null {
 export default function EmployeesPage() {
   const { companyId, user } = useApp();
   const canManage = hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE);
+  const canManageSensitive = hasPermission(user, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);
 
   const [rows, setRows] = React.useState<EmployeeRow[]>([]);
   const [stores, setStores] = React.useState<StoreOption[]>([]);
@@ -215,6 +233,12 @@ export default function EmployeesPage() {
         payrollRef: form.payrollRef.trim(),
         bankName: form.bankName.trim(),
         bankAccountLast4: form.bankAccountLast4.trim(),
+        ...(canManageSensitive ? {
+          ssn: form.ssn.trim(),
+          dateOfBirth: form.dateOfBirth || null,
+          bankAccount: form.bankAccount.trim(),
+          bankRouting: form.bankRouting.trim(),
+        } : {}),
         employmentStartDate: form.employmentStartDate || undefined,
         notes: form.notes.trim(),
       };
@@ -539,6 +563,28 @@ export default function EmployeesPage() {
             <Field label="Notes" className="sm:col-span-2">
               <Textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
             </Field>
+            {canManageSensitive && (
+              <section className="space-y-3 border-t border-border pt-4 sm:col-span-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground">Private payroll details</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">SSNs, birth dates, and full bank details are encrypted and limited to finance roles.</p>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="SSN">
+                    <Input autoComplete="off" type="password" value={form.ssn} onChange={(event) => setForm({ ...form, ssn: event.target.value })} />
+                  </Field>
+                  <Field label="Date of birth">
+                    <Input type="date" autoComplete="bday" value={form.dateOfBirth} onChange={(event) => setForm({ ...form, dateOfBirth: event.target.value })} />
+                  </Field>
+                  <Field label="Bank account number">
+                    <Input autoComplete="off" type="password" value={form.bankAccount} onChange={(event) => setForm({ ...form, bankAccount: event.target.value })} />
+                  </Field>
+                  <Field label="Bank routing number">
+                    <Input autoComplete="off" type="password" value={form.bankRouting} onChange={(event) => setForm({ ...form, bankRouting: event.target.value })} />
+                  </Field>
+                </div>
+              </section>
+            )}
           </div>
         </form>
       </Modal>

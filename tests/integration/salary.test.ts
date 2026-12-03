@@ -66,6 +66,22 @@ describe("Salary import — column mapping", () => {
     expect(mapping.net).toBe(2);
     expect(mapping.dueDate).toBe(3);
   });
+
+  it("maps the store payroll headers used in the supplied workbooks", () => {
+    const mapping = suggestSalaryMapping([
+      "EMP NAME", "Store", "Hours Worked", "Hour Pay", "Commission", "Add Bonus", "Chargeback", "Total Pay",
+    ]);
+    expect(mapping).toMatchObject({
+      employeeName: 0,
+      storeCode: 1,
+      workingHours: 2,
+      regular: 3,
+      commission: 4,
+      bonus: 5,
+      chargeback: 6,
+      net: 7,
+    });
+  });
 });
 
 describe("Salary import — creates salary obligations", () => {
@@ -169,6 +185,54 @@ describe("Salary import — creates salary obligations", () => {
     expect(record.regularCents).toBe(401_250);
     expect(record.netSalaryCents).toBe(413_750);
     expect(record.payable?.totalAmountCents).toBe(413_750);
+  });
+
+  it("imports workbook pay components and removes bank identifiers from stored rows", async () => {
+    await prisma.employee.create({
+      data: {
+        employeeNumber: "EMP-WORKBOOK-001",
+        name: "Payroll Worker",
+        storeId: fixture.storeA.id,
+        employmentStartDate: new Date(2024, 0, 1),
+        salaryType: "HOURLY",
+        hourlyRateCents: 2_500,
+      },
+    });
+    const headers = ["EMP NAME", "Store", "Hours Worked", "Hour Pay", "Commission", "Add Bonus", "Chargeback", "Total Pay", "SSN", "Bank Account Number"];
+    const rows = [["Payroll Worker", "STORE-001", 160.5, 4012.5, 100, 50, -25, 4137.5, "123-45-6789", "000123456789"]];
+    const mapping = suggestSalaryMapping(headers);
+    const preview = await previewSalaryImport(adminAuth, {
+      companyId: fixture.companyId,
+      periodYear: 2026,
+      periodMonth: 11,
+      headers,
+      rows,
+      mapping,
+    });
+    expect(preview.rows[0].netSalaryCents).toBe(413_750);
+    expect(preview.rows[0].commissionCents).toBe(10_000);
+    expect(preview.rows[0].chargebackCents).toBe(2_500);
+    expect(preview.rows[0].raw.slice(-2)).toEqual(["", ""]);
+
+    await confirmSalaryImport(adminAuth, {
+      companyId: fixture.companyId,
+      periodYear: 2026,
+      periodMonth: 11,
+      fileName: "payroll.xlsx",
+      storedPath: null,
+      fileHash: "workbook-payroll-hash",
+      headers,
+      rows,
+      mapping,
+      preview,
+    });
+    const record = await prisma.salaryRecord.findFirstOrThrow();
+    expect(record.commissionCents).toBe(10_000);
+    expect(record.chargebackCents).toBe(2_500);
+    expect(record.netSalaryCents).toBe(413_750);
+    const storedRow = await prisma.salaryImportRow.findFirstOrThrow();
+    expect(JSON.stringify(storedRow.raw)).not.toContain("123-45-6789");
+    expect(JSON.stringify(storedRow.raw)).not.toContain("000123456789");
   });
 
   it("requires hours and a saved hourly rate when an hourly net amount is omitted", async () => {

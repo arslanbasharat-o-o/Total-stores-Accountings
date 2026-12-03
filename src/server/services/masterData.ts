@@ -8,6 +8,8 @@ import { parseDateOnly } from "@/lib/dates";
 import { assertBankAccountAccess, assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { isUSState, normalizeUSState } from "@/lib/us-states";
+import { decryptPrivateField, encryptPrivateField } from "@/server/security/private-fields";
+import { hasStoreBusinessDetails, normalizeStoreBusinessDetails, saveStoreBusinessDetails } from "@/server/services/store-business-profile";
 
 function actor(auth: AuthUser, permission: string) {
   if (!hasPermission(auth, permission)) {
@@ -54,6 +56,91 @@ function strictBoolean(value: unknown, fallback: boolean, label: string): boolea
 
 function internalCode(prefix: "EMP" | "ST") {
   return `${prefix}-${randomBytes(8).toString("hex").toUpperCase()}`;
+}
+
+function normalizeSsn(value: unknown): string | null {
+  const raw = optionalText(value);
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length !== 9) throw new ApiError(400, "SSN must contain 9 digits", "invalid_ssn");
+  return digits;
+}
+
+function normalizeBankAccount(value: unknown): string | null {
+  const raw = optionalText(value);
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length < 4 || digits.length > 34) throw new ApiError(400, "Bank account number is invalid", "invalid_bank_account");
+  return digits;
+}
+
+function normalizeRoutingNumber(value: unknown): string | null {
+  const raw = optionalText(value);
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length !== 9) throw new ApiError(400, "Bank routing number must contain 9 digits", "invalid_routing_number");
+  return digits;
+}
+
+type StoredPrivateEmployeeFields = {
+  employeeNumber: string;
+  ssnEncrypted: string | null;
+  dateOfBirthEncrypted: string | null;
+  bankAccountEncrypted: string | null;
+  bankRoutingEncrypted: string | null;
+  bankAccountLast4: string | null;
+};
+
+function normalizeDateOfBirth(value: unknown): string | null {
+  if (!optionalText(value)) return null;
+  const parsed = parseDateOnly(String(value));
+  if (parsed > new Date()) throw new ApiError(400, "Date of birth must be in the past", "invalid_date");
+  return parsed.toISOString().slice(0, 10);
+}
+
+function privateEmployeeFields(employeeNumber: string, input: Record<string, unknown>, before?: StoredPrivateEmployeeFields) {
+  const update = (field: string) => !before || Object.hasOwn(input, field);
+  const ssn = update("ssn") ? normalizeSsn(input.ssn) : null;
+  const birth = update("dateOfBirth") ? normalizeDateOfBirth(input.dateOfBirth) : null;
+  const account = update("bankAccount") ? normalizeBankAccount(input.bankAccount) : null;
+  const routing = update("bankRouting") ? normalizeRoutingNumber(input.bankRouting) : null;
+  return {
+    ssnEncrypted: update("ssn") ? encryptPrivateField(ssn, "employee:" + employeeNumber + ":ssn") : before?.ssnEncrypted ?? null,
+    dateOfBirthEncrypted: update("dateOfBirth") ? encryptPrivateField(birth, "employee:" + employeeNumber + ":date-of-birth") : before?.dateOfBirthEncrypted ?? null,
+    bankAccountEncrypted: update("bankAccount") ? encryptPrivateField(account, "employee:" + employeeNumber + ":bank-account") : before?.bankAccountEncrypted ?? null,
+    bankRoutingEncrypted: update("bankRouting") ? encryptPrivateField(routing, "employee:" + employeeNumber + ":bank-routing") : before?.bankRoutingEncrypted ?? null,
+    bankAccountLast4: update("bankAccount")
+      ? account ? account.slice(-4) : before ? (Object.hasOwn(input, "bankAccountLast4") ? optionalText(input.bankAccountLast4) : null) : optionalText(input.bankAccountLast4)
+      : Object.hasOwn(input, "bankAccountLast4") ? optionalText(input.bankAccountLast4) : before?.bankAccountLast4 ?? null,
+  };
+}
+
+function hasPrivateEmployeeInput(input: Record<string, unknown>) {
+  return ["ssn", "dateOfBirth", "bankAccount", "bankRouting"].some((field) => Object.hasOwn(input, field));
+}
+
+function safeEmployeeAudit<T extends {
+  ssnEncrypted?: string | null;
+  dateOfBirthEncrypted?: string | null;
+  bankAccountEncrypted?: string | null;
+  bankRoutingEncrypted?: string | null;
+}>(employee: T) {
+  const {
+    ssnEncrypted,
+    dateOfBirthEncrypted,
+    bankAccountEncrypted,
+    bankRoutingEncrypted,
+    ...safe
+  } = employee;
+  return {
+    ...safe,
+    privateFields: {
+      ssn: Boolean(ssnEncrypted),
+      dateOfBirth: Boolean(dateOfBirthEncrypted),
+      bankAccount: Boolean(bankAccountEncrypted),
+      bankRouting: Boolean(bankRoutingEncrypted),
+    },
+  };
 }
 
 // Stores
@@ -109,6 +196,11 @@ export async function createStore(auth: AuthUser, input: Record<string, unknown>
       notes: optionalText(input.notes),
       },
     });
+    if (input.businessDetails !== undefined) {
+      actor(auth, PERMISSIONS.STORE_DETAILS_MANAGE);
+      const details = normalizeStoreBusinessDetails(input.businessDetails);
+      if (hasStoreBusinessDetails(details)) await saveStoreBusinessDetails(tx, created.id, details);
+    }
     await writeAudit({
       userId: auth.id,
       userEmail: auth.email,
@@ -156,6 +248,11 @@ export async function updateStore(auth: AuthUser, storeId: string, input: Record
       notes: input.notes === undefined ? before.notes : optionalText(input.notes),
       },
     });
+    if (input.businessDetails !== undefined) {
+      actor(auth, PERMISSIONS.STORE_DETAILS_MANAGE);
+      const details = normalizeStoreBusinessDetails(input.businessDetails);
+      await saveStoreBusinessDetails(tx, storeId, details);
+    }
     await writeAudit({ userId: auth.id, userEmail: auth.email, action: "STORE_UPDATED", entityType: "Store", entityId: storeId, before, after: result }, tx);
     return result;
   });
@@ -193,10 +290,32 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
     include: { store: { select: { id: true, name: true } } },
     orderBy: [{ status: "asc" }, { name: "asc" }],
   });
+  const canViewSensitive = hasPermission(user, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);
   return employees.map((employee) => {
-    const { employeeNumber, ...publicEmployee } = employee;
+    const {
+      employeeNumber,
+      ssnEncrypted,
+      dateOfBirthEncrypted,
+      bankAccountEncrypted,
+      bankRoutingEncrypted,
+      ...publicEmployee
+    } = employee;
     void employeeNumber;
-    return publicEmployee;
+    return {
+      ...publicEmployee,
+      ...(canViewSensitive ? {
+        ssn: decryptPrivateField(ssnEncrypted, "employee:" + employeeNumber + ":ssn"),
+        dateOfBirth: decryptPrivateField(dateOfBirthEncrypted, "employee:" + employeeNumber + ":date-of-birth"),
+        bankAccount: decryptPrivateField(bankAccountEncrypted, "employee:" + employeeNumber + ":bank-account"),
+        bankRouting: decryptPrivateField(bankRoutingEncrypted, "employee:" + employeeNumber + ":bank-routing"),
+      } : {}),
+      privateDataPresent: {
+        ssn: Boolean(ssnEncrypted),
+        dateOfBirth: Boolean(dateOfBirthEncrypted),
+        bankAccount: Boolean(bankAccountEncrypted),
+        bankRouting: Boolean(bankRoutingEncrypted),
+      },
+    };
   });
 }
 
@@ -214,10 +333,13 @@ export async function createEmployee(auth: AuthUser, input: Record<string, unkno
   const hourlyRateCents = optionalInt(input.hourlyRateCents);
   if (fixedSalaryCents !== null && (fixedSalaryCents <= 0 || fixedSalaryCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Monthly salary must be a supported positive amount", "invalid_amount");
   if (hourlyRateCents !== null && (hourlyRateCents <= 0 || hourlyRateCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Hourly rate must be a supported positive amount", "invalid_amount");
+  if (hasPrivateEmployeeInput(input)) actor(auth, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);
+  const employeeNumber = optionalText(input.employeeNumber) ?? internalCode("EMP");
+  const privateFields = privateEmployeeFields(employeeNumber, input);
   const employee = await prisma.$transaction(async (tx) => {
     const created = await tx.employee.create({
       data: {
-        employeeNumber: optionalText(input.employeeNumber) ?? internalCode("EMP"),
+        employeeNumber,
         name: requireText(input.name, "Employee name"),
         storeId,
         email: optionalText(input.email),
@@ -232,14 +354,14 @@ export async function createEmployee(auth: AuthUser, input: Record<string, unkno
         paymentMethod: optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
         payrollRef: optionalText(input.payrollRef),
         bankName: optionalText(input.bankName),
-        bankAccountLast4: optionalText(input.bankAccountLast4),
+        ...privateFields,
         notes: optionalText(input.notes),
       },
     });
     await tx.employeeStoreAssignment.create({
       data: { employeeId: created.id, storeId, effectiveFrom: employmentStartDate, allocationPercent: 100 },
     });
-    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "EMPLOYEE_CREATED", entityType: "Employee", entityId: created.id, after: created }, tx);
+    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "EMPLOYEE_CREATED", entityType: "Employee", entityId: created.id, after: safeEmployeeAudit(created) }, tx);
     return created;
   });
   return { id: employee.id, name: employee.name };
@@ -249,6 +371,7 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
   actor(auth, PERMISSIONS.EMPLOYEE_MANAGE);
   const before = await prisma.employee.findUnique({ where: { id: employeeId }, include: { storeAssignments: true } });
   if (!before) throw new ApiError(404, "Employee not found", "not_found");
+  if (hasPrivateEmployeeInput(input)) actor(auth, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);
   const linkedStoreIds = [...new Set([before.storeId, ...before.storeAssignments.map((assignment) => assignment.storeId)].filter((id): id is string => Boolean(id)))];
   const linkedStores = linkedStoreIds.length ? await prisma.store.findMany({ where: { id: { in: linkedStoreIds } }, select: { id: true, companyId: true } }) : [];
   if (!linkedStores.length && auth.roleKey !== "SUPER_ADMIN") throw new ApiError(403, "Unassigned employees can only be managed by a super administrator", "company_forbidden");
@@ -307,11 +430,11 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
         paymentMethod: input.paymentMethod === undefined ? before.paymentMethod : optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
         payrollRef: input.payrollRef === undefined ? before.payrollRef : optionalText(input.payrollRef),
         bankName: input.bankName === undefined ? before.bankName : optionalText(input.bankName),
-        bankAccountLast4: input.bankAccountLast4 === undefined ? before.bankAccountLast4 : optionalText(input.bankAccountLast4),
+        ...privateEmployeeFields(before.employeeNumber, input, before),
         notes: input.notes === undefined ? before.notes : optionalText(input.notes),
       },
     });
-    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "EMPLOYEE_UPDATED", entityType: "Employee", entityId: employeeId, before, after: result }, tx);
+    await writeAudit({ userId: auth.id, userEmail: auth.email, action: "EMPLOYEE_UPDATED", entityType: "Employee", entityId: employeeId, before: safeEmployeeAudit(before), after: safeEmployeeAudit(result) }, tx);
     return result;
   });
   return { id: updated.id, name: updated.name };

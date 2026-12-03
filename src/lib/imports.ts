@@ -1,10 +1,11 @@
-export type ImportEntity = "stores" | "employees" | "recurring" | "payables" | "payments";
+export type ImportEntity = "stores" | "storeDetails" | "employees" | "recurring" | "payables" | "payments";
 
 export interface ImportField {
   key: string;
   label: string;
   aliases: string[];
   required?: boolean;
+  sensitive?: boolean;
 }
 
 export const IMPORT_FIELDS: Record<ImportEntity, ImportField[]> = {
@@ -23,19 +24,50 @@ export const IMPORT_FIELDS: Record<ImportEntity, ImportField[]> = {
     { key: "openingDate", label: "Opening date", aliases: ["opening date", "opened", "start date"] },
     { key: "notes", label: "Notes", aliases: ["notes", "comments"] },
   ],
+  storeDetails: [
+    { key: "storeAddress", label: "Store address", aliases: ["store address", "location address", "address", "store location"], required: true },
+    { key: "store", label: "Store name or code", aliases: ["store", "store name", "store code", "location"], },
+    { key: "taxId", label: "EIN", aliases: ["ein", "tax id", "employer identification number"], sensitive: true },
+    { key: "paymentProvider", label: "Payment provider", aliases: ["payment provider", "processor name"] , sensitive: true },
+    { key: "paymentProviderAccount", label: "Provider account ID", aliases: ["tsp id", "vikpay", "provider account id", "processor id"], sensitive: true },
+    { key: "operatingBankName", label: "Store bank name", aliases: ["operating bank name", "store bank name"] , sensitive: true },
+    { key: "operatingBankAccount", label: "Store bank account", aliases: ["bank account", "operating bank account", "store bank account", "account number", "acc no"], sensitive: true },
+    { key: "operatingBankRouting", label: "Store bank routing", aliases: ["routing", "routing number", "routing no", "bank routing"], sensitive: true },
+    { key: "landlordContact", label: "Landlord contact", aliases: ["landlord contact", "ll contact"], sensitive: true },
+    { key: "landlordInfo", label: "Landlord contact details", aliases: ["landlord info", "ll info", "landlord contact info"], sensitive: true },
+    { key: "landlordPayee", label: "Landlord or rent payee", aliases: ["landlord / rent payee", "landlord rent payee", "rent payee", "landlord"], sensitive: true },
+    { key: "landlordBankName", label: "Landlord bank name", aliases: ["ll bank", "landlord bank", "landlord bank name", "bank name"], sensitive: true },
+    { key: "landlordBankAccount", label: "Landlord bank account", aliases: ["ll acc", "landlord account", "landlord bank account"], sensitive: true },
+    { key: "landlordBankRouting", label: "Landlord bank routing", aliases: ["ll routing", "landlord routing", "landlord bank routing"], sensitive: true },
+    { key: "rentAmount", label: "Monthly rent", aliases: ["rent", "monthly rent", "rent amount"] },
+    { key: "securityProvider", label: "Security provider", aliases: ["security provider", "alarm provider"] , sensitive: true },
+    { key: "securityAccount", label: "Security account", aliases: ["adt", "adt account", "security account"], sensitive: true },
+    { key: "electricityProvider", label: "Electricity provider", aliases: ["electricity provider", "electric provider", "power provider", "electricity provider portal"], sensitive: true },
+    { key: "electricityAccount", label: "Electricity account", aliases: ["electricity account", "electric account", "power account"], sensitive: true },
+    { key: "internetProvider", label: "Internet provider", aliases: ["internet provider", "internet provider portal"], sensitive: true },
+    { key: "internetAccount", label: "Internet account", aliases: ["internet account", "spectrum account no", "spectrum account number"], sensitive: true },
+    { key: "spectrumAccount", label: "Spectrum account", aliases: ["spectrum account", "spectrum acc no"], sensitive: true },
+    { key: "spectrumPassword", label: "Spectrum password", aliases: ["spectrum password", "spectrum pass"], sensitive: true },
+    { key: "intercomPin", label: "Intercom PIN", aliases: ["intercom pin", "inter pin", "door pin"], sensitive: true },
+    { key: "notes", label: "Notes", aliases: ["notes", "comments"], sensitive: true },
+  ],
   employees: [
-    { key: "name", label: "Employee name", aliases: ["employee", "employee name", "name", "full name"], required: true },
+    { key: "name", label: "Employee name", aliases: ["employee", "employee name", "emp name", "name", "full name"], required: true },
     { key: "store", label: "Store", aliases: ["store", "store name", "location", "location name"], required: true },
     { key: "employeeNumber", label: "Employee number", aliases: ["employee number", "employee id", "employee no", "staff id"] },
     { key: "email", label: "Email", aliases: ["email", "email address"] },
     { key: "phone", label: "Phone", aliases: ["phone", "phone number", "telephone"] },
-    { key: "address", label: "Address", aliases: ["address", "home address", "street address"] },
+    { key: "address", label: "Address", aliases: ["address", "home address", "street address"], sensitive: true },
     { key: "status", label: "Status", aliases: ["status", "employment status"] },
     { key: "salaryType", label: "Pay type", aliases: ["pay type", "salary type", "employment type", "hourly or salary"] },
     { key: "fixedSalary", label: "Monthly salary", aliases: ["monthly salary", "salary", "fixed salary", "monthly pay"] },
-    { key: "hourlyRate", label: "Hourly rate", aliases: ["hourly rate", "rate per hour", "hourly pay"] },
+    { key: "hourlyRate", label: "Hourly rate", aliases: ["hourly rate", "rate per hour", "hourly pay", "hr rate"] },
     { key: "paymentMethod", label: "Payment method", aliases: ["payment method", "pay method"] },
     { key: "bankName", label: "Bank name", aliases: ["bank", "bank name"] },
+    { key: "ssn", label: "SSN", aliases: ["ssn", "social security number", "social security no"], sensitive: true },
+    { key: "dateOfBirth", label: "Date of birth", aliases: ["date of birth", "birth date", "dob"], sensitive: true },
+    { key: "bankAccount", label: "Bank account number", aliases: ["bank account", "bank account number", "account number", "acc no"], sensitive: true },
+    { key: "bankRouting", label: "Bank routing number", aliases: ["bank routing", "bank routing number", "routing number", "routing no"], sensitive: true },
     { key: "payrollRef", label: "Payroll reference", aliases: ["payroll reference", "payroll id", "payroll ref"] },
     { key: "bankAccountLast4", label: "Bank account last 4", aliases: ["bank account last 4", "account last 4", "last four digits"] },
     { key: "employmentStartDate", label: "Start date", aliases: ["start date", "hire date", "employment start", "employment start date"] },
@@ -97,8 +129,8 @@ export function suggestImportMapping(entity: ImportEntity, headers: string[]): R
       mapping[field.key] = exact;
       continue;
     }
-    const partial = normalized.findIndex((header) => aliases.some((alias) => header.includes(alias) || alias.includes(header)));
-    if (partial >= 0) mapping[field.key] = partial;
+    const partialMatches = normalized.flatMap((header, index) => aliases.some((alias) => header.length >= 4 && header.includes(alias)) ? [index] : []);
+    if (partialMatches.length === 1) mapping[field.key] = partialMatches[0];
   }
   return mapping;
 }

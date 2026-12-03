@@ -1,6 +1,6 @@
 {
   "name": "total-stores-management",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Multi-store accounts payable, expense management, and bank reconciliation",
   "scripts": {

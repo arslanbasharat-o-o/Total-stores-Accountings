@@ -40,6 +40,47 @@ describe("spreadsheet imports", () => {
     expect(await prisma.employee.findUnique({ where: { employeeNumber: "EMP-900" } })).toMatchObject({ salaryType: "HOURLY", hourlyRateCents: 2_250 });
   });
 
+  it("imports regular employee rows without requiring private-data access", async () => {
+    const employeeManager = {
+      ...fixture.users.finance.auth,
+      permissions: fixture.users.finance.auth.permissions.filter((permission) => permission !== "employee.sensitive.manage"),
+    };
+    const result = await importSheetRows(employeeManager, {
+      companyId: fixture.companyId,
+      entity: "employees",
+      headers: ["Name", "Store", "Employee Number"],
+      rows: [["Taylor Reed", "Downtown", "EMP-901"]],
+      mapping: { name: 0, store: 1, employeeNumber: 2 },
+    });
+
+    expect(result).toMatchObject({ created: 1, errors: 0 });
+    expect(await prisma.employee.findUnique({ where: { employeeNumber: "EMP-901" } })).toMatchObject({ name: "Taylor Reed" });
+
+    const deniedPrivateData = await importSheetRows(employeeManager, {
+      companyId: fixture.companyId,
+      entity: "employees",
+      headers: ["Name", "Store", "SSN"],
+      rows: [["Morgan Blake", "Downtown", "123-45-6789"]],
+      mapping: { name: 0, store: 1, ssn: 2 },
+    });
+    expect(deniedPrivateData).toMatchObject({ created: 0, errors: 1 });
+    expect(await prisma.employee.findFirst({ where: { name: "Morgan Blake", storeId: fixture.storeA.id } })).toBeNull();
+  });
+
+  it("does not match an address-only import to a store with no address", async () => {
+    await prisma.store.delete({ where: { id: fixture.storeB.id } });
+    const result = await importSheetRows(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      entity: "storeDetails",
+      headers: ["Store address", "Tax ID"],
+      rows: [["101 Main Street, Chicago IL 60601", "TAX-123"]],
+      mapping: { storeAddress: 0, taxId: 1 },
+    });
+
+    expect(result).toMatchObject({ created: 0, errors: 1 });
+    expect(await prisma.storeBusinessProfile.count()).toBe(0);
+  });
+
   it("imports recurring expenses without duplicating a matching template", async () => {
     const input = {
       companyId: fixture.companyId,

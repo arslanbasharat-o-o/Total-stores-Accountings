@@ -5,20 +5,128 @@ production.
 
 ## GitHub update and deployment workflow
 
-The repository is public on GitHub and `main` is the only long-lived branch.
-GitHub protects it with a required pull request and the `checks` status. Each
-pull request and every update to `main` runs the `CI` workflow against an
-isolated PostgreSQL 16 service:
+The public repository keeps `main` as its only long-lived branch. Open a
+short-lived `codex/...` branch and pull request for each change. The `CI and
+production delivery` workflow runs migration safety checks, dependency audit,
+lint, typecheck, tests, production Docker build, container health/version smoke
+check, and CodeQL. The production job depends on successful `checks` and CodeQL
+jobs from the same workflow run and commit. CI also rehearses restoring a
+PostgreSQL dump and uploaded file using disposable data.
 
-1. Install the locked dependencies and generate the Prisma client.
-2. Apply the committed migrations to the CI database.
-3. Run lint, TypeScript checks, and the test suite.
-4. Build the production app and Docker image.
+After a pull request merges to `main`, CI builds one Docker image tagged with
+that full commit SHA. It saves the image into a short-lived GitHub Actions
+artifact and records a SHA-256 checksum plus a version/revision manifest. The
+production job verifies all three, transfers that image to the VPS, and does not
+build from a server checkout or pull a floating image tag. Production deploys
+are guarded by the repository variable `PRODUCTION_DEPLOY_ENABLED`; keep it
+unset or `false` until the first-deployment plan is approved.
 
-Use a short-lived topic branch for each change, merge it after the required
-checks pass, and delete it after merge. This keeps `main` as the only maintained
-branch. Production deployment remains a deliberate manual step after CI passes;
-GitHub does not need SSH access to the production server.
+The only job using the GitHub `production` Environment is `deploy`, so each
+release creates one production deployment record. After the server and public
+health endpoint report the exact package version and commit SHA, a later job
+creates the matching `vX.Y.Z` tag and GitHub Release for a prepared version.
+Routine updates keep the package version and are tracked by their commit SHA.
+A failed check, image
+checksum, migration, startup, or health/version check blocks that release.
+
+### Production setup and required secret
+
+The live app is `https://totalmanagement.txparts.io` on Hostinger KVM 4 at
+`179.236.228.119`. Its Compose project is `/opt/total-stores-management`, with
+an existing Nginx port override at
+`/etc/total-stores-management/compose.override.yml`. The database volume
+`total-stores-management_pgdata` and uploads volume
+`total-stores-management_uploads` are persistent and must remain attached.
+
+Before enabling deployment:
+
+1. Review and approve the first-deployment plan in the task conversation.
+2. Generate a dedicated Ed25519 SSH key pair. Keep its private key out of the
+   repository:
+
+   ```bash
+   ssh-keygen -q -t ed25519 -N '' \
+     -C 'github-actions-total-stores-production' \
+     -f ~/.ssh/total-stores-production
+   ```
+
+3. Copy `scripts/install-production-deploy-agent.sh` and
+   `scripts/production-deploy-agent.sh` to a temporary directory on the VPS,
+   copy `~/.ssh/total-stores-production.pub` there, and run the installer as
+   root with the public-key path. It creates `totalstores-deploy`, which is not
+   added to the Docker group and can use `sudo` only for the validation-based
+   app deploy helper.
+4. Create the GitHub Environment named `production`, limit it to protected
+   branches, and add one environment secret:
+   `PRODUCTION_SSH_PRIVATE_KEY` (the dedicated private key). For example:
+
+   ```bash
+   gh secret set PRODUCTION_SSH_PRIVATE_KEY \
+     --repo arslanbasharat-o-o/Total-stores-Accountings \
+     --env production < ~/.ssh/total-stores-production
+   ```
+
+5. Keep repository variable `PRODUCTION_DEPLOY_ENABLED` set to `false` until
+   the first-deployment plan is approved and the target, account, secret, and
+   pinned host key are verified. Then set it to `true`. The host key is tracked
+   in `.github/deploy/production_known_hosts`; the workflow never uses
+   `ssh-keyscan` or accepts an unverified key.
+
+No database credentials, `.env` values, OpenAI key, or volume path are required
+in GitHub. Compose continues to read the existing server `.env`; deployment
+does not replace it. The SSH private key is the only GitHub Environment secret.
+
+### Data safety, failure recovery, and retries
+
+The deployment job never runs `docker compose down`, removes a volume, runs a
+Docker prune command, or changes the database or uploads volume. It copies the
+temporary image archive into the app's `.incoming` directory and removes that
+archive after deployment. Cleanup only targets unused images from this app's
+image repository and its superseded app image; it checks for containers using
+each image first.
+
+Before migrations run, the helper confirms both named volume mounts and stops
+only the application so uploads and database rows can be captured together.
+PostgreSQL stays running. This introduces a short maintenance window. The
+helper dumps PostgreSQL, reads the full dump with `pg_restore`, archives the
+read-only uploads mount, and verifies both files against their checksums.
+It atomically replaces its previous verified backup at
+`/var/lib/total-stores-management-deploy/backups/pre-deploy.tar` after the new
+backup passes verification. The file is root-only and remains on the VPS.
+
+A backup failure blocks the deployment and triggers application recovery. A
+failed deployment keeps the latest verified backup. Once the public endpoint
+reports the expected version and commit, finalization rechecks the app and
+its mounts and deletes the temporary backup. Cleanup covers this helper's
+backup file, staging directories, and unused app images.
+
+The pending Prisma migration adds nullable fields, a table, and permission rows.
+CI rejects edits to historical migrations and common destructive or rewriting
+SQL. Review migrations for backward compatibility before merging. Automatic
+rollback restores the previous app image. It leaves applied database migrations
+in place. For a database recovery, stop the app, extract the backup in a private
+directory, run `sha256sum --check SHA256SUMS`, and first restore the dump and
+uploads into isolated recovery targets. Preserve the server's existing
+encryption key and review any writes made after the backup before replacing
+live data.
+
+On a deployment failure, the workflow attempts the same app-only rollback. If a
+run is interrupted while it awaits the public check, an administrator can use
+the restricted account to restore the recorded previous image:
+
+```bash
+ssh -i <deploy-private-key> \
+  -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile=.github/deploy/production_known_hosts \
+  totalstores-deploy@179.236.228.119 \
+  'sudo -n /usr/local/sbin/total-stores-deploy rollback <40-character-commit-sha>'
+```
+
+To retry, open **Actions → CI and production delivery** and rerun the failed
+jobs for the original run; this reuses that run's exact SHA and artifact while
+it remains available. If its two-day artifact has expired, run the workflow
+manually on `main` to build and verify the current `main` commit again. A
+release tag is created only after a successful deployment.
 
 ### First-time server setup
 
@@ -37,22 +145,6 @@ GitHub does not need SSH access to the production server.
 2. Start the database and initialize an empty database as described in the
    Docker Compose section below. Keep the `.env`, database volume, and upload
    volume outside Git.
-
-### Deploy a green `main`
-
-After the latest `main` run is green in GitHub Actions, connect to the server and
-run:
-
-```bash
-cd /opt/total-stores-management
-./scripts/deploy-server.sh
-```
-
-The script only deploys a clean checkout on `main`, fast-forwards it from
-`origin/main`, and rebuilds/restarts the app with Docker Compose. The Compose app
-startup applies pending Prisma migrations before serving traffic. Review
-migration changes and take a database backup before deploying schema changes.
-The script does not change `.env` or remove database/upload volumes.
 
 ### Local update flow
 
@@ -75,8 +167,8 @@ period. Name the actual change, avoid generic wording, and do not reuse jokes.
 CI checks the measurable rules for pull request titles and commit subjects.
 Squash merges must use an explicit title and subject that follow the same rule.
 For the full agent instructions and examples, see [AGENTS.md](../AGENTS.md).
-Wait for GitHub Actions to finish successfully before merging, then deploy from
-the server after the `main` CI run passes.
+Wait for both `checks` and `CodeQL` to pass before merging. The production
+workflow handles deployment after merge when its enable variable is true.
 
 ### Versioning and releases
 
@@ -86,21 +178,9 @@ changes under **Unreleased** in [CHANGELOG.md](../CHANGELOG.md). For a release:
 
 1. Bump the version in both package files.
 2. Move the release notes into `## [X.Y.Z] - YYYY-MM-DD` in the changelog.
-3. Merge the release pull request to `main` after CI passes.
-4. Tag that commit with `vX.Y.Z` and push the tag:
-
-   ```bash
-   git tag -a vX.Y.Z -m "Release vX.Y.Z"
-   git push origin vX.Y.Z
-   ```
-
-The release workflow checks the tag, package versions, changelog entry, and
-that the tagged commit is on `main`, then creates the GitHub Release with
-generated notes. No release tag is created until a release is prepared.
-
-> GitHub Actions builds the production Docker image and checks its health against
-> the CI database after changes reach `main`. The
-> deployment server still needs its own startup and health check after release.
+3. Merge the release pull request to `main` after both required checks pass.
+4. The workflow creates the `vX.Y.Z` tag and GitHub Release after the exact
+   commit is healthy in production.
 
 ---
 

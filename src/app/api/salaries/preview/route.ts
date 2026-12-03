@@ -3,7 +3,7 @@ import { withApi, requireApiUser, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
 import { fileFromForm, formNumber, formString, readForm } from "@/server/upload";
 import { parseSpreadsheet } from "@/server/import/tabular";
-import { previewSalaryImport, salaryPreviewForClient, suggestSalaryMapping } from "@/server/services/salary";
+import { previewSalaryImport, SALARY_HEADER_HINTS, salaryPreviewForClient, suggestSalaryMappingWithAI } from "@/server/services/salary";
 
 export const runtime = "nodejs";
 
@@ -17,8 +17,10 @@ export const POST = withApi(async (req) => {
     throw new ApiError(400, "companyId, year and month are required", "invalid");
   }
   const { fileName, buffer } = await fileFromForm(form);
-  const table = await parseSpreadsheet(buffer, fileName);
-  const mapping = suggestSalaryMapping(table.headers);
+  const sheetName = formString(form, "sheetName") ?? undefined;
+  const table = await parseSpreadsheet(buffer, fileName, SALARY_HEADER_HINTS, sheetName);
+  const suggested = await suggestSalaryMappingWithAI(table.headers);
+  const mapping = suggested.mapping;
   const preview = await previewSalaryImport(user, {
     companyId,
     periodYear: Math.trunc(year),
@@ -27,5 +29,5 @@ export const POST = withApi(async (req) => {
     rows: table.rows,
     mapping,
   });
-  return NextResponse.json({ data: { fileName, headers: table.headers, mapping, preview: salaryPreviewForClient(preview) } });
+  return NextResponse.json({ data: { fileName, headers: table.headers, mapping, aiSuggestedFields: suggested.suggestedCount, sheetName: table.sheetName, sheetNames: table.sheetNames, preview: salaryPreviewForClient(preview) } }, { headers: { "Cache-Control": "private, no-store" } });
 });

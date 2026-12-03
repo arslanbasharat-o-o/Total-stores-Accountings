@@ -3,6 +3,7 @@ import { IMPORT_FIELDS, type ImportEntity } from "@/lib/imports";
 
 const ENTITY_LABELS: Record<ImportEntity, string> = {
   stores: "Stores",
+  storeDetails: "Store details",
   employees: "Employees",
   recurring: "Regular bills",
   payables: "Bills",
@@ -10,6 +11,10 @@ const ENTITY_LABELS: Record<ImportEntity, string> = {
 };
 
 const FIELD_NOTES: Partial<Record<ImportEntity, Record<string, string>>> = {
+  storeDetails: {
+    storeAddress: "Used to match this row to a store already in the system.",
+    rentAmount: "Monthly amount in dollars. Use the regular expense flow to create a bill.",
+  },
   stores: {
     state: "Required. Use a US state code (TX) or the full state name.",
     status: "Use Active, Inactive, or Closed.",

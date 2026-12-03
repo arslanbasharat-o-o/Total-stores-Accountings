@@ -7,7 +7,15 @@ export async function GET() {
 
   try {
     await prisma.$queryRaw`SELECT 1`;
-    return Response.json({ status: "ok", checks: { database: "ok" } }, { headers });
+    return Response.json(
+      {
+        status: "ok",
+        version: process.env.APP_VERSION ?? "development",
+        revision: process.env.GIT_SHA ?? "local",
+        checks: { database: "ok" },
+      },
+      { headers },
+    );
   } catch {
     return Response.json(
       { status: "unavailable", checks: { database: "unavailable" } },

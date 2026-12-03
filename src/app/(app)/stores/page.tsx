@@ -62,9 +62,61 @@ interface StoreFormState {
   currency: string;
   openingDate: string;
   notes: string;
+  businessDetails: StoreBusinessDetailsForm;
+}
+
+interface StoreBusinessDetailsForm {
+  taxId: string;
+  paymentProvider: string;
+  paymentProviderAccount: string;
+  operatingBankName: string;
+  operatingBankAccount: string;
+  operatingBankRouting: string;
+  landlordContact: string;
+  landlordInfo: string;
+  landlordPayee: string;
+  landlordBankName: string;
+  landlordBankAccount: string;
+  landlordBankRouting: string;
+  rentAmount: string;
+  securityProvider: string;
+  securityAccount: string;
+  electricityProvider: string;
+  electricityAccount: string;
+  internetProvider: string;
+  internetAccount: string;
+  spectrumAccount: string;
+  spectrumPassword: string;
+  intercomPin: string;
+  notes: string;
 }
 
 const STORE_STATUSES = ["ACTIVE", "INACTIVE", "CLOSED"];
+const EMPTY_BUSINESS_DETAILS: StoreBusinessDetailsForm = {
+  taxId: "",
+  paymentProvider: "",
+  paymentProviderAccount: "",
+  operatingBankName: "",
+  operatingBankAccount: "",
+  operatingBankRouting: "",
+  landlordContact: "",
+  landlordInfo: "",
+  landlordPayee: "",
+  landlordBankName: "",
+  landlordBankAccount: "",
+  landlordBankRouting: "",
+  rentAmount: "",
+  securityProvider: "",
+  securityAccount: "",
+  electricityProvider: "",
+  electricityAccount: "",
+  internetProvider: "",
+  internetAccount: "",
+  spectrumAccount: "",
+  spectrumPassword: "",
+  intercomPin: "",
+  notes: "",
+};
 
 function emptyForm(currency: string): StoreFormState {
   return {
@@ -81,6 +133,7 @@ function emptyForm(currency: string): StoreFormState {
     currency,
     openingDate: "",
     notes: "",
+    businessDetails: { ...EMPTY_BUSINESS_DETAILS },
   };
 }
 
@@ -99,12 +152,14 @@ function formFromRow(row: StoreRow): StoreFormState {
     currency: row.currency ?? "USD",
     openingDate: toDateInput(row.openingDate),
     notes: row.notes ?? "",
+    businessDetails: { ...EMPTY_BUSINESS_DETAILS },
   };
 }
 
 export default function StoresPage() {
   const { companyId, user } = useApp();
   const canManage = hasPermission(user, PERMISSIONS.STORE_MANAGE);
+  const canManageDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
 
   const [rows, setRows] = React.useState<StoreRow[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -121,6 +176,7 @@ export default function StoresPage() {
   const [emailAttempted, setEmailAttempted] = React.useState(false);
   const emailRef = React.useRef<HTMLInputElement>(null);
   const [defaultCurrency, setDefaultCurrency] = React.useState("USD");
+  const [businessDetailsLoaded, setBusinessDetailsLoaded] = React.useState(false);
 
   const load = React.useCallback(async () => {
     if (!companyId) return;
@@ -149,18 +205,29 @@ export default function StoresPage() {
   const openCreate = () => {
     setEditing(null);
     setForm(emptyForm(defaultCurrency));
+    setBusinessDetailsLoaded(true);
     setFormError(null);
     setEmailError(null);
     setEmailAttempted(false);
     setOpen(true);
   };
 
-  const openEdit = (row: StoreRow) => {
+  const openEdit = async (row: StoreRow) => {
     setEditing(row);
     setForm(formFromRow(row));
     setFormError(null);
     setEmailError(null);
     setEmailAttempted(false);
+    setBusinessDetailsLoaded(!canManageDetails);
+    if (canManageDetails) {
+      try {
+        const details = await api.get<StoreBusinessDetailsForm>("/api/stores/" + row.id + "/details");
+        setForm({ ...formFromRow(row), businessDetails: details });
+        setBusinessDetailsLoaded(true);
+      } catch (err) {
+        setFormError("Private store details could not be loaded. " + formatApiError(err) + " You can save the store profile without changing those details.");
+      }
+    }
     setOpen(true);
   };
 
@@ -198,6 +265,7 @@ export default function StoresPage() {
         currency: form.currency.trim() || "USD",
         openingDate: form.openingDate || null,
         notes: form.notes.trim(),
+        ...(canManageDetails && (businessDetailsLoaded || !editing) ? { businessDetails: form.businessDetails } : {}),
       };
       if (editing) {
         await api.patch(`/api/stores/${editing.id}`, payload);
@@ -217,6 +285,13 @@ export default function StoresPage() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const setBusinessDetail = (field: keyof StoreBusinessDetailsForm, value: string) => {
+    setForm((current) => ({
+      ...current,
+      businessDetails: { ...current.businessDetails, [field]: value },
+    }));
   };
 
   if (!companyId) return <LoadingBlock />;
@@ -304,12 +379,17 @@ export default function StoresPage() {
       <PageHeader
         title="Stores"
         actions={
-          canManage ? (
+          canManage || canManageDetails ? (
             <div className="flex flex-wrap items-center gap-2">
-              <SpreadsheetImportButton entity="stores" companyId={companyId} onDone={load} />
-              <Button onClick={openCreate}>
-                <Plus className="h-4 w-4" strokeWidth={1.5} /> New store
-              </Button>
+              {canManageDetails && <SpreadsheetImportButton entity="storeDetails" companyId={companyId} onDone={load} />}
+              {canManage && (
+                <>
+                  <SpreadsheetImportButton entity="stores" companyId={companyId} onDone={load} />
+                  <Button onClick={openCreate}>
+                    <Plus className="h-4 w-4" strokeWidth={1.5} /> New store
+                  </Button>
+                </>
+              )}
             </div>
           ) : null
         }
@@ -437,6 +517,89 @@ export default function StoresPage() {
               <Textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
             </Field>
           </div>
+          {canManageDetails && (
+            <section className="space-y-4 border-t border-border pt-4">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">Bank, landlord and service details</h3>
+                <p className="mt-1 text-xs text-muted-foreground">Private values are encrypted and limited to finance and payroll roles.</p>
+              </div>
+              {businessDetailsLoaded ? (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="EIN">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.taxId} onChange={(event) => setBusinessDetail("taxId", event.target.value)} />
+                  </Field>
+                  <Field label="Payment provider">
+                    <Input value={form.businessDetails.paymentProvider} onChange={(event) => setBusinessDetail("paymentProvider", event.target.value)} />
+                  </Field>
+                  <Field label="Provider account ID">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.paymentProviderAccount} onChange={(event) => setBusinessDetail("paymentProviderAccount", event.target.value)} />
+                  </Field>
+                  <Field label="Store bank name">
+                    <Input value={form.businessDetails.operatingBankName} onChange={(event) => setBusinessDetail("operatingBankName", event.target.value)} />
+                  </Field>
+                  <Field label="Store bank account">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.operatingBankAccount} onChange={(event) => setBusinessDetail("operatingBankAccount", event.target.value)} />
+                  </Field>
+                  <Field label="Store bank routing">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.operatingBankRouting} onChange={(event) => setBusinessDetail("operatingBankRouting", event.target.value)} />
+                  </Field>
+                  <Field label="Landlord or rent payee">
+                    <Input value={form.businessDetails.landlordPayee} onChange={(event) => setBusinessDetail("landlordPayee", event.target.value)} />
+                  </Field>
+                  <Field label="Landlord contact">
+                    <Input value={form.businessDetails.landlordContact} onChange={(event) => setBusinessDetail("landlordContact", event.target.value)} />
+                  </Field>
+                  <Field label="Landlord details" className="sm:col-span-2">
+                    <Textarea value={form.businessDetails.landlordInfo} onChange={(event) => setBusinessDetail("landlordInfo", event.target.value)} />
+                  </Field>
+                  <Field label="Landlord bank name">
+                    <Input value={form.businessDetails.landlordBankName} onChange={(event) => setBusinessDetail("landlordBankName", event.target.value)} />
+                  </Field>
+                  <Field label="Landlord bank account">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.landlordBankAccount} onChange={(event) => setBusinessDetail("landlordBankAccount", event.target.value)} />
+                  </Field>
+                  <Field label="Landlord bank routing">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.landlordBankRouting} onChange={(event) => setBusinessDetail("landlordBankRouting", event.target.value)} />
+                  </Field>
+                  <Field label="Monthly rent">
+                    <Input inputMode="decimal" value={form.businessDetails.rentAmount} onChange={(event) => setBusinessDetail("rentAmount", event.target.value)} />
+                  </Field>
+                  <Field label="Security provider">
+                    <Input value={form.businessDetails.securityProvider} onChange={(event) => setBusinessDetail("securityProvider", event.target.value)} />
+                  </Field>
+                  <Field label="Security account">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.securityAccount} onChange={(event) => setBusinessDetail("securityAccount", event.target.value)} />
+                  </Field>
+                  <Field label="Electricity provider">
+                    <Input value={form.businessDetails.electricityProvider} onChange={(event) => setBusinessDetail("electricityProvider", event.target.value)} />
+                  </Field>
+                  <Field label="Electricity account">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.electricityAccount} onChange={(event) => setBusinessDetail("electricityAccount", event.target.value)} />
+                  </Field>
+                  <Field label="Internet provider">
+                    <Input value={form.businessDetails.internetProvider} onChange={(event) => setBusinessDetail("internetProvider", event.target.value)} />
+                  </Field>
+                  <Field label="Internet account">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.internetAccount} onChange={(event) => setBusinessDetail("internetAccount", event.target.value)} />
+                  </Field>
+                  <Field label="Spectrum account">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.spectrumAccount} onChange={(event) => setBusinessDetail("spectrumAccount", event.target.value)} />
+                  </Field>
+                  <Field label="Spectrum password">
+                    <Input autoComplete="new-password" type="password" value={form.businessDetails.spectrumPassword} onChange={(event) => setBusinessDetail("spectrumPassword", event.target.value)} />
+                  </Field>
+                  <Field label="Intercom PIN">
+                    <Input autoComplete="off" type="password" value={form.businessDetails.intercomPin} onChange={(event) => setBusinessDetail("intercomPin", event.target.value)} />
+                  </Field>
+                  <Field label="Private notes" className="sm:col-span-2">
+                    <Textarea value={form.businessDetails.notes} onChange={(event) => setBusinessDetail("notes", event.target.value)} />
+                  </Field>
+                </div>
+              ) : (
+                <Alert tone="warning">Private details could not be loaded. Saving this form will leave them unchanged.</Alert>
+              )}
+            </section>
+          )}
         </form>
       </Modal>
     </div>
