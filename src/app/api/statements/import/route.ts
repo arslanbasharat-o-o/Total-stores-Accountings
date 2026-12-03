@@ -5,6 +5,7 @@ import { hasPermission } from "@/lib/auth/access";
 import { prisma } from "@/lib/db";
 import { getNumberSetting } from "@/lib/settings";
 import { fileFromForm, formJson, formNumber, formString, readForm } from "@/server/upload";
+import { saveImportRows } from "@/server/import/drafts";
 import { parseSpreadsheet } from "@/server/import/tabular";
 import { deleteUpload, saveUpload } from "@/server/storage";
 import { assertStatementUploadAccount, importStatement, previewStatement, STATEMENT_HEADER_HINTS, suggestStatementMapping } from "@/server/services/statements";
@@ -23,7 +24,7 @@ export const POST = withApi(async (req) => {
   if (!bankAccountId || !periodStartRaw || !periodEndRaw) {
     throw new ApiError(400, "bankAccountId, periodStart and periodEnd are required", "invalid");
   }
-  await assertStatementUploadAccount(user, bankAccountId);
+  const bankAccount = await assertStatementUploadAccount(user, bankAccountId);
   const periodStart = new Date(periodStartRaw);
   const periodEnd = new Date(periodEndRaw);
   if (Number.isNaN(periodStart.getTime()) || Number.isNaN(periodEnd.getTime()) || periodEnd < periodStart) {
@@ -47,10 +48,12 @@ export const POST = withApi(async (req) => {
   });
   preview.aiAssisted = aiAssisted;
   if (aiAssisted) {
-    preview.warnings.unshift("OpenAI read this statement. The uploaded preview was reused; transaction amounts and verification remain subject to the app's validation and review rules.");
+    preview.warnings.unshift("The statement details were extracted automatically. The uploaded preview was reused; transaction amounts and verification remain subject to the app's validation and review rules.");
   }
-  if (preview.validCount === 0) {
-    throw new ApiError(400, "No valid transactions were found in this statement", "no_valid_rows", { preview });
+  const pendingRows = preview.rows.filter((row) => row.errors.length).flatMap((row) => table.rows[row.index] ? [table.rows[row.index]] : []);
+  if (!preview.validCount) {
+    const draft = await saveImportRows(user, bankAccount.companyId, "statements", fileName, table.headers, table.rows);
+    return NextResponse.json({ data: { imported: 0, skippedDuplicates: 0, duplicateFile: false, status: "Needs review", savedForReview: draft ? table.rows.length : 0, preview } });
   }
   const stored = await saveUpload(buffer, fileName, "statements");
   let result;
@@ -72,6 +75,9 @@ export const POST = withApi(async (req) => {
     if (referenced === 0) await deleteUpload(stored.storedPath).catch(() => undefined);
     throw error;
   }
+  const draft = !result.duplicateFile
+    ? await saveImportRows(user, bankAccount.companyId, "statements", fileName, table.headers, pendingRows).catch(() => null)
+    : null;
   if (result.duplicateFile) await deleteUpload(stored.storedPath).catch(() => undefined);
   let matching: { autoConfirmed: number; suggested: number; aiReviewed?: number; aiReviewStatus?: string } | null = null;
   let matchingError: string | null = null;
@@ -91,5 +97,5 @@ export const POST = withApi(async (req) => {
       matchingError = "The statement imported, but matching could not finish. You can run matching from Match payments.";
     }
   }
-  return NextResponse.json({ data: { ...result, preview, aiAssisted, matching, matchingError } });
+  return NextResponse.json({ data: { ...result, savedForReview: draft ? pendingRows.length : 0, preview, aiAssisted, matching, matchingError } });
 });

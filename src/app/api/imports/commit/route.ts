@@ -3,6 +3,7 @@ import { withApi, requireApiUser, ApiError } from "@/lib/api";
 import { fileFromForm, formJson, formString, readForm } from "@/server/upload";
 import { parseSpreadsheet } from "@/server/import/tabular";
 import { IMPORT_FIELDS, type ImportEntity } from "@/lib/imports";
+import { saveImportRows, type ImportDraftKind } from "@/server/import/drafts";
 import { importSheetRows } from "@/server/services/sheet-import";
 
 export const runtime = "nodejs";
@@ -17,10 +18,26 @@ export const POST = withApi(async (req) => {
   if (!companyId) throw new ApiError(400, "companyId is required", "invalid");
   const { fileName, buffer } = await fileFromForm(form, "file", 25);
   const sheetName = formString(form, "sheetName") ?? undefined;
-  const table = await parseSpreadsheet(buffer, fileName, IMPORT_FIELDS[entity].flatMap(({ aliases }) => aliases), sheetName);
+  const table = await parseSpreadsheet(buffer, fileName, IMPORT_FIELDS[entity].flatMap(({ aliases }) => aliases), sheetName, {
+    preferredSheet: entity === "stores" ? "Master" : undefined,
+    preserveTextHeaders: IMPORT_FIELDS[entity].filter((field) => field.sensitive || ["code", "storeNumber", "postalCode", "phone"].includes(field.key)).flatMap((field) => field.aliases),
+  });
+  if (table.rows.length > 1_000) throw new ApiError(413, "Sheets are limited to 1,000 rows per upload", "too_many_rows");
   const mapping = formJson<Record<string, number>>(form, "mapping");
   const defaultStoreId = formString(form, "defaultStoreId") ?? undefined;
   if (!mapping) throw new ApiError(400, "Review and confirm the sheet column mapping", "missing_mapping");
+  const incompleteColumns = IMPORT_FIELDS[entity].some((field) => field.required && mapping[field.key] === undefined && !(field.key === "store" && defaultStoreId)) ||
+    (entity === "stores" && mapping.name === undefined && mapping.addressLine1 === undefined && mapping.code === undefined);
+  if (entity !== "storeDetails" && incompleteColumns) {
+    const draft = await saveImportRows(user, companyId, entity, fileName, table.headers, table.rows);
+    return NextResponse.json({ data: { fileName, created: 0, updated: 0, skipped: 0, errors: 0, results: [], savedForReview: draft ? table.rows.length : 0 } });
+  }
   const result = await importSheetRows(user, { companyId, entity, headers: table.headers, rows: table.rows, mapping, defaultStoreId });
-  return NextResponse.json({ data: { fileName, ...result } });
+  const pending = result.results.filter((row) => row.needsReview);
+  let savedForReview = 0;
+  if (entity !== "storeDetails" && pending.length) {
+    const saved = await saveImportRows(user, companyId, entity as ImportDraftKind, fileName, table.headers, pending.map((row) => table.rows[row.rowNumber - 2])).catch(() => null);
+    savedForReview = saved ? pending.length : 0;
+  }
+  return NextResponse.json({ data: { fileName, ...result, savedForReview, reviewSaveFailed: pending.length > savedForReview } });
 });

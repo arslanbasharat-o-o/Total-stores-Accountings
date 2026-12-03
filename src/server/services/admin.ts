@@ -8,7 +8,7 @@ import type { AuthUser } from "@/lib/auth/access";
 export async function getCleanupSummary(companyId: string) {
   const workspace = await prisma.company.findUnique({ where: { id: companyId }, select: { id: true } });
   if (!workspace) throw new ApiError(404, "Workspace not found", "not_found");
-  const [stores, employees, vendors, recurring, payables, payments, bankAccounts, salaryImports] = await Promise.all([
+  const [stores, employees, vendors, recurring, payables, payments, bankAccounts, salaryImports, importDrafts] = await Promise.all([
     prisma.store.count({ where: { companyId } }),
     prisma.employee.count({ where: { OR: [{ store: { companyId } }, { storeAssignments: { some: { store: { companyId } } } }, { salaryRecords: { some: { store: { companyId } } } }, { payables: { some: { companyId } } }, { payments: { some: { companyId } } }] } }),
     prisma.vendor.count({ where: { companyId } }),
@@ -17,12 +17,13 @@ export async function getCleanupSummary(companyId: string) {
     prisma.payment.count({ where: { companyId } }),
     prisma.bankAccount.count({ where: { companyId } }),
     prisma.salaryImport.count({ where: { companyId } }),
+    prisma.importDraft.count({ where: { companyId } }),
   ]);
   const [statements, transactions] = await Promise.all([
     prisma.bankStatement.count({ where: { bankAccount: { companyId } } }),
     prisma.bankTransaction.count({ where: { bankAccount: { companyId } } }),
   ]);
-  return { counts: { stores, employees, vendors, recurring, payables, payments, bankAccounts, statements, transactions, salaryImports } };
+  return { counts: { stores, employees, vendors, recurring, payables, payments, bankAccounts, statements, transactions, salaryImports, importDrafts } };
 }
 
 function safeUploadPath(storedPath: string): string | null {
@@ -109,6 +110,7 @@ export async function cleanCompanyData(auth: AuthUser, companyId: string, confir
     const paymentsDeleted = await tx.payment.deleteMany({ where: { companyId } });
     const payablesDeleted = await tx.payable.deleteMany({ where: { companyId } });
     const salaryImports = await tx.salaryImport.deleteMany({ where: { companyId } });
+    const importDrafts = await tx.importDraft.deleteMany({ where: { companyId } });
     if (transactionIds.length) await tx.bankTransaction.deleteMany({ where: { id: { in: transactionIds } } });
     if (bankAccountIds.length) {
       await tx.bankStatement.deleteMany({ where: { bankAccountId: { in: bankAccountIds } } });
@@ -139,6 +141,7 @@ export async function cleanCompanyData(auth: AuthUser, companyId: string, confir
         transactions: transactionIds.length,
         salaryRecords: salaryRecords.count,
         salaryImports: salaryImports.count,
+        importDrafts: importDrafts.count,
         notifications: notifications.count,
       },
       filePaths,

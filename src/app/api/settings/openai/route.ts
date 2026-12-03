@@ -51,7 +51,7 @@ export const POST = withApi(async (req: NextRequest) => {
   }
   await assertCompanyAccess(user, body.companyId.trim());
   const apiKey = await getConfiguredOpenAIApiKey();
-  if (!apiKey) throw new ApiError(409, "Save an OpenAI API key before testing the connection.", "openai_not_configured");
+  if (!apiKey) throw new ApiError(409, "Save a processing API key before testing the connection.", "openai_not_configured");
   const models = await listOpenAIStatementModels(apiKey);
   const settings = await readSettings();
   return settingResponse({ ...settings, models, recommendedModel: recommendedOpenAIModel(models) });
@@ -66,7 +66,7 @@ export const PATCH = withApi(async (req: NextRequest) => {
   const companyId = body.companyId.trim();
   await assertCompanyAccess(user, companyId);
   if (process.env.OPENAI_API_KEY?.trim()) {
-    throw new ApiError(409, "OpenAI is managed by the server environment", "environment_managed");
+    throw new ApiError(409, "Document processing is managed by the server", "environment_managed");
   }
   if (
     typeof body.apiKey !== "string" ||
@@ -74,7 +74,7 @@ export const PATCH = withApi(async (req: NextRequest) => {
     body.apiKey.trim().length > 512 ||
     /[\u0000-\u0020\u007f]/.test(body.apiKey.trim())
   ) {
-    throw new ApiError(400, "Enter a valid OpenAI API key", "invalid_api_key");
+    throw new ApiError(400, "Enter a valid processing API key", "invalid_api_key");
   }
 
   if (!(await getOpenAIConfigStatus()).encryptionAvailable) {
@@ -110,13 +110,13 @@ export const PUT = withApi(async (req: NextRequest) => {
   const companyId = body.companyId.trim();
   await assertCompanyAccess(user, companyId);
   if (typeof body.model !== "string" || !/^[a-zA-Z0-9._:-]{1,120}$/.test(body.model)) {
-    throw new ApiError(400, "Choose a valid OpenAI model.", "invalid_model");
+    throw new ApiError(400, "Choose a valid processing model.", "invalid_model");
   }
   const apiKey = await getConfiguredOpenAIApiKey();
-  if (!apiKey) throw new ApiError(409, "Save an OpenAI API key before choosing a model.", "openai_not_configured");
+  if (!apiKey) throw new ApiError(409, "Save a processing API key before choosing a model.", "openai_not_configured");
   const models = await listOpenAIStatementModels(apiKey);
   if (!models.includes(body.model)) {
-    throw new ApiError(400, "That model is not available to this OpenAI key.", "openai_model_unavailable");
+    throw new ApiError(400, "That model is unavailable for this key.", "openai_model_unavailable");
   }
 
   await testOpenAIStatementModel(apiKey, body.model);
@@ -143,7 +143,7 @@ export const DELETE = withApi(async (req: NextRequest) => {
   if (!params.companyId) throw new ApiError(400, "companyId is required", "invalid");
   await assertCompanyAccess(user, params.companyId);
   if (process.env.OPENAI_API_KEY?.trim()) {
-    throw new ApiError(409, "OpenAI is managed by the server environment", "environment_managed");
+    throw new ApiError(409, "Document processing is managed by the server", "environment_managed");
   }
 
   const before = await getOpenAIConfigStatus();

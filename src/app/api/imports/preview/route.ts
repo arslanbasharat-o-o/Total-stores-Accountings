@@ -4,32 +4,43 @@ import { fileFromForm, formString, readForm } from "@/server/upload";
 import { parseSpreadsheet } from "@/server/import/tabular";
 import { IMPORT_FIELDS, suggestImportMapping, type ImportEntity } from "@/lib/imports";
 import { redactSensitiveRows } from "@/server/security/private-fields";
+import { hasPermission } from "@/lib/auth/access";
+import { PERMISSIONS } from "@/lib/constants";
 import { suggestMissingMappingWithAI } from "@/server/import/ai-mapping";
 
 export const runtime = "nodejs";
 const ENTITIES = new Set<ImportEntity>(["stores", "storeDetails", "employees", "recurring", "payables", "payments"]);
 
 export const POST = withApi(async (req) => {
-  await requireApiUser();
+  const user = await requireApiUser();
   const form = await readForm(req, 25);
   const entity = formString(form, "entity") as ImportEntity | null;
   if (!entity || !ENTITIES.has(entity)) throw new ApiError(400, "Choose a supported import type", "invalid_import_type");
   const { fileName, buffer } = await fileFromForm(form, "file", 25);
   const sheetName = formString(form, "sheetName") ?? undefined;
-  const table = await parseSpreadsheet(buffer, fileName, IMPORT_FIELDS[entity].flatMap(({ aliases }) => aliases), sheetName);
+  const table = await parseSpreadsheet(buffer, fileName, IMPORT_FIELDS[entity].flatMap(({ aliases }) => aliases), sheetName, {
+    preferredSheet: entity === "stores" ? "Master" : undefined,
+    preserveTextHeaders: IMPORT_FIELDS[entity].filter((field) => field.sensitive || ["code", "storeNumber", "postalCode", "phone"].includes(field.key)).flatMap((field) => field.aliases),
+  });
   if (table.rows.length > 1_000) throw new ApiError(413, "Sheets are limited to 1,000 rows per upload", "too_many_rows");
-  const deterministicMapping = suggestImportMapping(entity, table.headers);
-  const suggested = await suggestMissingMappingWithAI(table.headers, IMPORT_FIELDS[entity], deterministicMapping);
+  const fields = IMPORT_FIELDS[entity];
+  const canImportPrivateStoreDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
+  const mappingFields = entity === "stores" && !canImportPrivateStoreDetails
+    ? fields.filter((field) => !field.sensitive && field.key !== "rentAmount")
+    : fields;
+  const allowedKeys = new Set(mappingFields.map((field) => field.key));
+  const deterministicMapping = Object.fromEntries(Object.entries(suggestImportMapping(entity, table.headers)).filter(([key]) => allowedKeys.has(key)));
+  const candidates = entity === "stores" ? mappingFields.filter((field) => ["name", "code", "addressLine1", "state"].includes(field.key)) : mappingFields;
+  const suggested = await suggestMissingMappingWithAI(table.headers, candidates, deterministicMapping);
+  const safeIndexes = new Set(mappingFields.filter((field) => !field.sensitive).map((field) => deterministicMapping[field.key]));
+  const redacted = redactSensitiveRows(table.headers, table.rows, "Protected",
+    fields.filter((field) => field.sensitive).flatMap((field) => [field.label, ...field.aliases, table.headers[suggested.mapping[field.key]]].filter(Boolean)),
+  );
   return NextResponse.json({
     data: {
       fileName,
       headers: table.headers,
-      rows: redactSensitiveRows(
-        table.headers,
-        table.rows,
-        "Protected",
-        IMPORT_FIELDS[entity].filter((field) => field.sensitive).flatMap((field) => [field.label, ...field.aliases]),
-      ),
+      rows: entity === "stores" ? redacted.map((row) => row.map((value, index) => safeIndexes.has(index) ? value : value ? "Protected" : value)) : redacted,
       mapping: suggested.mapping,
       aiSuggestedFields: suggested.suggestedCount,
       sheetName: table.sheetName,

@@ -1,5 +1,7 @@
 "use client";
 
+import { SavedImportFiles } from "@/components/imports/saved-import-files";
+
 import * as React from "react";
 import { api, formatApiError } from "@/lib/client";
 import { useApp } from "@/components/providers";
@@ -122,6 +124,7 @@ interface ImportResponse {
   status: string;
   matching?: { autoConfirmed: number; suggested: number } | null;
   matchingError?: string | null;
+  savedForReview?: number;
 }
 
 interface TransactionRow {
@@ -415,12 +418,13 @@ export default function BankStatementsPage() {
       if (notes.trim()) fd.append("notes", notes.trim());
       const result = await api.upload<ImportResponse>("/api/statements/import", fd);
       setImportResult(result);
-      toast.success(
+      if (result.savedForReview) toast.warning(`${result.savedForReview} rows saved for review`);
+      else toast.success(
         result.duplicateFile
           ? "Statement file already imported"
           : `Imported ${result.imported} ${result.imported === 1 ? "transaction" : "transactions"}${result.matching ? ` · ${result.matching.autoConfirmed} matched, ${result.matching.suggested} to review` : ""}`,
       );
-      await load();
+      void load();
     } catch (err) {
       const msg = formatApiError(err);
       setUploadError(msg);
@@ -455,7 +459,7 @@ export default function BankStatementsPage() {
   const summary = data?.summary;
   const preview = previewData?.preview;
   const mappingDirty = Boolean(previewData && !mappingsMatch(mapping, previewData.mapping));
-  const missingMapping = !mapping.date || !mapping.description || (mapping.debit === undefined && mapping.credit === undefined && mapping.amount === undefined);
+  const missingMapping = mapping.date === undefined || mapping.description === undefined || (mapping.debit === undefined && mapping.credit === undefined && mapping.amount === undefined);
 
   return (
     <div>
@@ -666,8 +670,8 @@ export default function BankStatementsPage() {
                   Update preview
                 </Button>
               )}
-              <Button onClick={runImport} loading={importBusy} disabled={importBusy || previewBusy || mappingDirty || missingMapping || preview?.validCount === 0}>
-                Import {preview ? `${preview.validCount} ${preview.validCount === 1 ? "transaction" : "transactions"}` : "transactions"}
+              <Button onClick={runImport} loading={importBusy} disabled={importBusy || previewBusy || mappingDirty || missingMapping}>
+                {preview?.validCount === 0 ? "Save for review" : `Import ${preview ? `${preview.validCount} ${preview.validCount === 1 ? "transaction" : "transactions"}` : "transactions"}`}
               </Button>
             </>
           ) : (
@@ -683,13 +687,15 @@ export default function BankStatementsPage() {
         }
       >
         <StepProgress step={importResult ? 3 : step === "preview" ? 2 : 1} total={3} label={importResult ? "Import complete" : step === "preview" ? "Review transactions" : "Add statement details"} />
+        {uploadOpen && <SavedImportFiles companyId={companyId} kind="statements" file={importResult ? null : file} refreshKey={importResult ? 1 : 0} />}
         {importResult ? (
           <div className="space-y-4">
-            <Alert tone={importResult.duplicateFile ? "warning" : "success"} title={importResult.duplicateFile ? "File already imported" : "Statement imported"}>
+            <Alert tone={importResult.duplicateFile || importResult.savedForReview ? "warning" : "success"} title={importResult.duplicateFile ? "File already imported" : importResult.imported === 0 && importResult.savedForReview ? "Saved for review" : "Statement imported"}>
               {importResult.duplicateFile
                 ? "This exact file was already imported for the selected source. No duplicate transactions were created."
                 : `${importResult.imported} ${importResult.imported === 1 ? "transaction" : "transactions"} imported, ${importResult.skippedDuplicates} ${importResult.skippedDuplicates === 1 ? "duplicate" : "duplicates"} skipped.`}
             </Alert>
+            {Boolean(importResult.savedForReview) && <Alert tone="warning">{importResult.savedForReview} rows were saved for review. Complete the missing details before importing them.</Alert>}
             {importResult.matchingError && <Alert tone="warning" title="Matching did not finish">{importResult.matchingError}</Alert>}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <div>
@@ -710,7 +716,7 @@ export default function BankStatementsPage() {
           <div className="space-y-4">
             {uploadError && <Alert tone="error">{uploadError}</Alert>}
             {previewData.mappingError && <Alert tone="warning">{previewData.mappingError}</Alert>}
-            {previewData.aiAssisted && <Alert tone="warning">OpenAI read this file. Check every date, amount, and debit or credit direction against the original before importing.</Alert>}
+            {previewData.aiAssisted && <Alert tone="warning">Review the extracted dates, amounts, and debit or credit direction before importing.</Alert>}
             {previewData.aiNotice && !previewData.aiAssisted && <Alert tone="info">{previewData.aiNotice}</Alert>}
             <section className="space-y-3 border-b border-border/60 pb-4">
               <h3 className="text-sm font-medium text-foreground">Match the statement columns</h3>
@@ -869,7 +875,7 @@ export default function BankStatementsPage() {
             </div>
 
             <p className="text-xs leading-5 text-muted-foreground">
-              We try to read statements here first. If a file can’t be read, it may be sent to OpenAI to extract its details.
+              If a file can’t be read directly, an external document processing service may extract its details.
               Check every date, amount, and debit or credit direction against the original before importing.
             </p>
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { FilterPanel } from "@/components/filter-panel";
 import * as React from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -301,41 +302,43 @@ export default function PayablesPage() {
                       className="h-10 w-56 pl-9 text-sm"
                     />
                   </div>
-                  <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
-                    <option value="">All stores</option>
-                    {stores.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by category">
-                    <option value="">All categories</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by status">
-                    {STATUS_OPTIONS.map((s) => (
-                      <option key={s.value} value={s.value}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </Select>
-                  <OptionalPeriodPicker
-                    month={month}
-                    year={year}
-                    from={dateFrom || undefined}
-                    to={dateTo || undefined}
-                    onChange={({ year: y, month: m, from, to }) => {
-                      setYear(y);
-                      setMonth(m);
-                      setDateFrom(from ?? "");
-                      setDateTo(to ?? "");
-                    }}
-                  />
+                  <FilterPanel active={Boolean(storeId || categoryId || status || month || dateFrom)}>
+                    <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
+                      <option value="">All stores</option>
+                      {stores.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by category">
+                      <option value="">All categories</option>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by status">
+                      {STATUS_OPTIONS.map((s) => (
+                        <option key={s.value} value={s.value}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </Select>
+                    <OptionalPeriodPicker
+                      month={month}
+                      year={year}
+                      from={dateFrom || undefined}
+                      to={dateTo || undefined}
+                      onChange={({ year: y, month: m, from, to }) => {
+                        setYear(y);
+                        setMonth(m);
+                        setDateFrom(from ?? "");
+                        setDateTo(to ?? "");
+                      }}
+                    />
+                  </FilterPanel>
                 </>
               }
             />

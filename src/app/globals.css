@@ -174,90 +174,6 @@ a {
     box-shadow: none;
   }
 
-  .button-state-icon {
-    @apply relative inline-flex size-4 shrink-0 items-center justify-center;
-  }
-
-  .button-state-icon > svg {
-    @apply absolute size-4;
-    opacity: 0;
-    filter: blur(4px);
-    transform: scale(0.86);
-    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out), transform 180ms var(--ease-out);
-  }
-
-  .button-state-icon[data-loading="true"] .button-loading-icon,
-  .button-state-icon[data-success="true"] .button-success-icon {
-    opacity: 1;
-    filter: blur(0);
-    transform: scale(1);
-  }
-
-  .button-label {
-    @apply inline-flex min-w-0 items-center gap-2;
-    opacity: 1;
-    filter: blur(0);
-    transform: scale(1);
-    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out), transform 180ms var(--ease-out);
-  }
-
-  .button-confirmation {
-    @apply pointer-events-none absolute inset-0 flex items-center justify-center whitespace-nowrap;
-    opacity: 0;
-    filter: blur(4px);
-    transform: scale(0.96);
-    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out), transform 180ms var(--ease-out);
-  }
-
-  button[data-confirmed="true"] .button-label {
-    opacity: 0;
-    filter: blur(4px);
-    transform: scale(0.96);
-  }
-
-  button[data-confirmed="true"] .button-confirmation {
-    opacity: 1;
-    filter: blur(0);
-    transform: scale(1);
-  }
-}
-
-@keyframes button-confirmation-grow {
-  0% { transform: scale(1); }
-  58% { transform: scale(var(--confirm-peak, 1.055)); }
-  80% { transform: scale(var(--confirm-mid, 1.02)); }
-  100% { transform: scale(var(--confirm-rest, 1.03)); }
-}
-
-button[data-confirmed="true"] {
-  --confirm-peak: 1.055;
-  --confirm-mid: 1.02;
-  --confirm-rest: 1.03;
-  animation: button-confirmation-grow 280ms var(--ease-out) both;
-}
-
-button[data-confirmed="true"][data-use-count="2"] {
-  --confirm-peak: 1.045;
-  --confirm-mid: 1.015;
-  --confirm-rest: 1.025;
-}
-
-button[data-confirmed="true"][data-use-count="3"] {
-  --confirm-peak: 1.035;
-  --confirm-mid: 1.01;
-  --confirm-rest: 1.015;
-}
-
-button[data-confirmed="true"][data-use-count="4"] {
-  --confirm-peak: 1.025;
-  --confirm-mid: 1.005;
-  --confirm-rest: 1.005;
-}
-
-button[data-confirmed="true"][data-use-count="5"] {
-  --confirm-peak: 1.015;
-  --confirm-mid: 1;
-  --confirm-rest: 1;
 }
 
 .app-toaster [data-sonner-toast] {
@@ -324,8 +240,4 @@ button[data-confirmed="true"][data-use-count="5"] {
     transition-duration: 0.01ms !important;
   }
 
-  button[data-confirmed="true"] {
-    animation: none;
-    transform: none;
-  }
 }

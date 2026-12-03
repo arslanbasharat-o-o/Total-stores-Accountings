@@ -1,3 +1,4 @@
+import manifest from "../../../../package.json";
 import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, readJson, searchParams, ApiError } from "@/lib/api";
 import { PERMISSIONS, SETTING_DEFAULTS, type SettingKey } from "@/lib/constants";
@@ -83,6 +84,7 @@ export const GET = withApi(async (req: NextRequest) => {
     data: {
       settings,
       cleanup: summary,
+      build: { version: process.env.APP_VERSION ?? manifest.version, revision: process.env.GIT_SHA ?? null },
     },
   });
 });

@@ -84,16 +84,16 @@ export const POST = withApi(async (req) => {
         } catch (error) {
           if (!headers.length) throw error;
           aiNotice = rows.length
-            ? "OpenAI could not read this file. You can still match its columns manually."
-            : "OpenAI could not extract transactions. Try a clearer statement or a CSV or Excel export.";
+            ? "The file could not be read automatically. You can still match its columns manually."
+            : "Transactions could not be read automatically. Try a clearer statement or a CSV or Excel export.";
         }
       } else if (!headers.length) {
         const message = fileName.toLowerCase().endsWith(".pdf")
-          ? "This PDF has no readable table text. Configure OpenAI for scanned-statement OCR, or upload a CSV or Excel statement."
+          ? "This PDF has no readable table text. Enable scanned document processing in Settings, or upload a CSV or Excel statement."
           : parseError instanceof Error ? parseError.message : "Could not read this statement file.";
         throw new ApiError(422, message, "unreadable_statement");
       } else {
-        aiNotice = "OpenAI is not configured. For scanned PDFs or unfamiliar statement formats, configure it or use a CSV or Excel export.";
+        aiNotice = "For scanned PDFs or unfamiliar layouts, enable document processing in Settings or use a CSV or Excel export.";
       }
     } else if (shouldTryAi && rows.length > OPENAI_SPREADSHEET_ROW_LIMIT) {
       aiNotice = "AI reading is limited to 1,000 spreadsheet rows. Map the columns manually or upload a smaller file.";
@@ -132,7 +132,7 @@ export const POST = withApi(async (req) => {
   });
   preview.aiAssisted = aiAssisted;
   if (aiAssisted) {
-    preview.warnings.unshift("OpenAI read this statement. Check dates, amounts, and debit or credit direction against the original before importing.");
+    preview.warnings.unshift("The statement details were extracted automatically. Check dates, amounts, and debit or credit direction against the original before importing.");
   }
   if (aiNotice) preview.warnings.unshift(aiNotice);
   return NextResponse.json({ data: {

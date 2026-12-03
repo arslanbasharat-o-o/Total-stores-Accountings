@@ -4,6 +4,15 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-03
+
+### Changed
+
+- Import the store master from one upload, save private operating details and masked bank accounts, and flag missing Store IDs for follow-up.
+- Save incomplete rows for review across store, employee, bill, payment, salary, and statement imports.
+- Keep navigation stable on hover, group list filters, and show immediate progress on longer actions.
+- Show the app version in Settings and keep permissions with account access.
+
 ## [1.2.0] - 2026-12-03
 
 ### Added

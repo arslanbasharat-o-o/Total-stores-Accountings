@@ -137,7 +137,7 @@ export function OpenAISettingsPanel() {
       setSelectedModel(result.model);
       setConnectionMessage(null);
       setConnectionError(null);
-      toast.success("OpenAI key removed");
+      toast.success("Processing key removed");
     } catch (err) {
       const message = formatApiError(err);
       setError(message);
@@ -148,22 +148,22 @@ export function OpenAISettingsPanel() {
   };
 
   if (loading && !status) return <LoadingBlock />;
-  if (!status) return <Alert tone="error">{error ?? "OpenAI settings could not be loaded."}</Alert>;
+  if (!status) return <Alert tone="error">{error ?? "Processing settings could not be loaded."}</Alert>;
 
   const environmentManaged = status.source === "environment";
 
   return (
     <div className="space-y-4">
       {error && <Alert tone="error">{error}</Alert>}
-      {connectionError && <Alert tone="error" title="OpenAI connection check failed">{connectionError}</Alert>}
+      {connectionError && <Alert tone="error" title="Connection check failed">{connectionError}</Alert>}
 
       <Card>
-        <CardHeader title="OpenAI" />
+        <CardHeader title="Document processing" />
         <form onSubmit={save} className="space-y-4 p-5">
           <div className="flex items-center gap-2 text-sm" role="status" aria-live="polite">
             <span className={`size-2 rounded-full ${connectionError ? "bg-destructive" : status.configured ? "bg-success" : "bg-muted-foreground/50"}`} aria-hidden="true" />
             <span className={connectionError ? "text-destructive" : status.configured ? "text-foreground" : "text-muted-foreground"}>
-              {testing ? "Checking OpenAI…" : environmentManaged ? "Key managed by the server" : status.configured ? "API key saved" : "No API key saved"}
+              {testing ? "Checking connection…" : environmentManaged ? "Key managed by the server" : status.configured ? "API key saved" : "No API key saved"}
             </span>
           </div>
 
@@ -173,7 +173,7 @@ export function OpenAISettingsPanel() {
 
           {!environmentManaged && (
             <Field
-              label="OpenAI API key"
+              label="Processing API key"
               hint={status.configured ? "Saved keys are encrypted and never shown again." : "The key is checked before it is saved and is never returned to the browser."}
             >
               <Input
@@ -185,7 +185,7 @@ export function OpenAISettingsPanel() {
                 value={apiKey}
                 onChange={(event) => setApiKey(event.target.value)}
                 disabled={!status.encryptionAvailable || saving || removing}
-                aria-label="OpenAI API key"
+                aria-label="Processing API key"
               />
             </Field>
           )}
@@ -221,7 +221,7 @@ export function OpenAISettingsPanel() {
                   <Select
                     value={selectedModel}
                     onChange={(event) => setSelectedModel(event.target.value)}
-                    aria-label="Choose the OpenAI model"
+                    aria-label="Choose the processing model"
                     disabled={testing || savingModel || removing}
                   >
                     {models.map((model) => <option key={model} value={model}>{model}</option>)}

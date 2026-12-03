@@ -1,5 +1,6 @@
 "use client";
 
+import { FilterPanel } from "@/components/filter-panel";
 import * as React from "react";
 import { FileSpreadsheet, FileText, RefreshCw } from "lucide-react";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
@@ -292,40 +293,42 @@ export default function ReportsPage() {
       </div>
 
       <div className="mb-6 flex flex-wrap items-center gap-2">
-        <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
-        {tab !== "store" && tab !== "comparison" && (
-          <PeriodPicker
-            year={period.year}
-            month={period.month}
-            from={period.from}
-            to={period.to}
-            onChange={setPeriod}
-            compact
-            size="compact"
-          />
-        )}
-        {tab !== "store" && tab !== "comparison" && (
-          tab !== "matrix" && (
-            <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter reports by category">
-              <option value="">All categories</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          )
-        )}
-        {tab === "comparison" && (
-          <PeriodPicker
-            year={period.year}
-            month={period.month}
-            allowRange={false}
-            onChange={setPeriod}
-            compact
-            size="compact"
-          />
-        )}
+        <FilterPanel active={Boolean(state || storeId || categoryId || period.from)}>
+          <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
+          {tab !== "store" && tab !== "comparison" && (
+            <PeriodPicker
+              year={period.year}
+              month={period.month}
+              from={period.from}
+              to={period.to}
+              onChange={setPeriod}
+              compact
+              size="compact"
+            />
+          )}
+          {tab !== "store" && tab !== "comparison" && (
+            tab !== "matrix" && (
+              <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter reports by category">
+                <option value="">All categories</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            )
+          )}
+          {tab === "comparison" && (
+            <PeriodPicker
+              year={period.year}
+              month={period.month}
+              allowRange={false}
+              onChange={setPeriod}
+              compact
+              size="compact"
+            />
+          )}
+        </FilterPanel>
         <Button variant="secondary" size="sm" onClick={load} loading={loading}>
           <RefreshCw className="size-4" strokeWidth={1.75} />
           Refresh

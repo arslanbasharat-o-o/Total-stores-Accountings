@@ -1,5 +1,6 @@
 "use client";
 
+import { FilterPanel } from "@/components/filter-panel";
 import * as React from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -359,53 +360,55 @@ export default function PaymentsPage() {
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
                     <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search payments" aria-label="Search payments" className="h-10 w-52 pl-9 text-sm" />
                   </div>
-                  <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
-                    <option value="">All stores</option>
-                    {stores.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select value={method} onChange={(e) => setMethod(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payment method">
-                    <option value="">All methods</option>
-                    {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select value={state} onChange={(e) => setState(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payment state">
-                    <option value="">All states</option>
-                    <option value="RECORDED">Recorded</option>
-                    <option value="APPROVED">Approved</option>
-                    <option value="REVERSED">Reversed</option>
-                    <option value="FAILED">Failed</option>
-                  </Select>
-                  <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by bank account">
-                    <option value="">All bank accounts</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.nickname} ••••{a.last4}
-                      </option>
-                    ))}
-                  </Select>
-                  <OptionalPeriodPicker
-                    month={month}
-                    year={year}
-                    from={dateFrom || undefined}
-                    to={dateTo || undefined}
-                    onChange={({ year: y, month: m, from, to }) => {
-                      setYear(y);
-                      setMonth(m);
-                      setDateFrom(from ?? "");
-                      setDateTo(to ?? "");
-                    }}
-                  />
-                  <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-muted-foreground">
-                    <input type="checkbox" checked={unreconciled} onChange={(e) => setUnreconciled(e.target.checked)} className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-                    Unmatched only
-                  </label>
+                  <FilterPanel active={Boolean(storeId || method || state || bankAccountId || month || dateFrom || unreconciled)}>
+                    <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
+                      <option value="">All stores</option>
+                      {stores.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select value={method} onChange={(e) => setMethod(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payment method">
+                      <option value="">All methods</option>
+                      {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select value={state} onChange={(e) => setState(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payment state">
+                      <option value="">All states</option>
+                      <option value="RECORDED">Recorded</option>
+                      <option value="APPROVED">Approved</option>
+                      <option value="REVERSED">Reversed</option>
+                      <option value="FAILED">Failed</option>
+                    </Select>
+                    <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by bank account">
+                      <option value="">All bank accounts</option>
+                      {accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.nickname} ••••{a.last4}
+                        </option>
+                      ))}
+                    </Select>
+                    <OptionalPeriodPicker
+                      month={month}
+                      year={year}
+                      from={dateFrom || undefined}
+                      to={dateTo || undefined}
+                      onChange={({ year: y, month: m, from, to }) => {
+                        setYear(y);
+                        setMonth(m);
+                        setDateFrom(from ?? "");
+                        setDateTo(to ?? "");
+                      }}
+                    />
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-muted-foreground">
+                      <input type="checkbox" checked={unreconciled} onChange={(e) => setUnreconciled(e.target.checked)} className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+                      Unmatched only
+                    </label>
+                  </FilterPanel>
                 </>
               }
             />

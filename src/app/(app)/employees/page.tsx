@@ -1,5 +1,6 @@
 "use client";
 
+import { FilterPanel } from "@/components/filter-panel";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Plus, Search } from "lucide-react";
@@ -411,22 +412,24 @@ export default function EmployeesPage() {
                     className="h-10 pl-9 text-sm"
                   />
                 </div>
-                <Select value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
-                  <option value="">All stores</option>
-                  {stores.map((store) => (
-                    <option key={store.id} value={store.id}>
-                      {store.name}
-                    </option>
-                  ))}
-                </Select>
-                <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by employee status">
-                  <option value="">All statuses</option>
-                  {EMPLOYEE_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                      {status.replace("_", " ")}
-                    </option>
-                  ))}
-                </Select>
+                <FilterPanel active={Boolean(storeFilter || statusFilter)}>
+                  <Select value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
+                    <option value="">All stores</option>
+                    {stores.map((store) => (
+                      <option key={store.id} value={store.id}>
+                        {store.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by employee status">
+                    <option value="">All statuses</option>
+                    {EMPLOYEE_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {status.replace("_", " ")}
+                      </option>
+                    ))}
+                  </Select>
+                </FilterPanel>
                 <span className="text-xs text-muted-foreground tabular-nums">{filtered.length} employees</span>
               </>
             }
