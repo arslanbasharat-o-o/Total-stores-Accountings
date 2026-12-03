@@ -88,17 +88,20 @@ each image first.
 Before migrations run, the helper confirms both named volume mounts and stops
 only the application so uploads and database rows can be captured together.
 PostgreSQL stays running. This introduces a short maintenance window. The
-helper dumps PostgreSQL, reads the full dump with `pg_restore`, archives the
+helper checks for persisted application rows and uploaded files, including
+accounts and settings. A completely empty database and uploads volume need no
+new backup. Otherwise, it dumps PostgreSQL, reads the full dump with
+`pg_restore`, archives the
 read-only uploads mount, and verifies both files against their checksums.
 It atomically replaces its previous verified backup at
 `/var/lib/total-stores-management-deploy/backups/pre-deploy.tar` after the new
 backup passes verification. The file is root-only and remains on the VPS.
 
-A backup failure blocks the deployment and triggers application recovery. A
-failed deployment keeps the latest verified backup. Once the public endpoint
-reports the expected version and commit, finalization rechecks the app and
-its mounts and deletes the temporary backup. Cleanup covers this helper's
-backup file, staging directories, and unused app images.
+A backup failure blocks deployment and triggers application recovery. Both
+successful and failed deployments retain the latest verified backup. Once the
+public endpoint reports the expected version and commit, finalization rechecks
+the app and its mounts and removes unused app images. Backup cleanup is limited
+to this helper's staging files and replacement of the previous verified backup.
 
 The pending Prisma migration adds nullable fields, a table, and permission rows.
 CI rejects edits to historical migrations and common destructive or rewriting
