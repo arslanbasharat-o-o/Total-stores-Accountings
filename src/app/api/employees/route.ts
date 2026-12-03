@@ -9,14 +9,17 @@ export const GET = withApi(async (req: NextRequest) => {
   const user = await requireApiUser(PERMISSIONS.EMPLOYEE_VIEW);
   const params = searchParams(req);
   if (!params.companyId) throw new ApiError(400, "companyId is required", "invalid");
-  return NextResponse.json({
-    data: await listEmployees(user, {
-      companyId: params.companyId,
-      storeId: params.storeId,
-      search: params.search,
-      status: params.status,
-    }),
-  });
+  return NextResponse.json(
+    {
+      data: await listEmployees(user, {
+        companyId: params.companyId,
+        storeId: params.storeId,
+        search: params.search,
+        status: params.status,
+      }),
+    },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
 });
 
 export const POST = withApi(async (req: NextRequest) => {

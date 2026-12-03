@@ -314,11 +314,24 @@ model Store {
   salaryRecords       SalaryRecord[]
   salaryImports       SalaryImport[]
   bankAccounts        BankAccount[]
+  businessProfile     StoreBusinessProfile?
   exceptions          ReconciliationException[]
   notifications       Notification[]
 
   @@unique([companyId, code])
   @@index([companyId, status])
+}
+
+model StoreBusinessProfile {
+  id              String   @id @default(cuid())
+  storeId         String   @unique
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  dataEncrypted   String?
+  rentAmountCents Int?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([updatedAt])
 }
 
 model Role {
@@ -470,6 +483,10 @@ model Employee {
   payrollRef          String?
   bankName            String?
   bankAccountLast4    String?
+  ssnEncrypted         String?
+  dateOfBirthEncrypted String?
+  bankAccountEncrypted String?
+  bankRoutingEncrypted String?
   notes               String?
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
@@ -748,6 +765,8 @@ model SalaryRecord {
   regularCents           Int?
   overtimeCents          Int?
   bonusCents             Int?
+  commissionCents        Int?
+  chargebackCents        Int?
   deductionsCents        Int?
   netSalaryCents         Int
   dueDate                DateTime

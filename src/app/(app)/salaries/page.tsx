@@ -67,6 +67,13 @@ interface PreviewRow {
   employeeName: string;
   storeName: string;
   netSalaryCents: number | null;
+  workingHours: number | null;
+  regularCents: number | null;
+  overtimeCents: number | null;
+  bonusCents: number | null;
+  commissionCents: number | null;
+  chargebackCents: number | null;
+  deductionsCents: number | null;
   action: string;
   errors: string[];
   warnings: string[];
@@ -304,18 +311,48 @@ export default function SalariesPage() {
 
 function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean; onClose: () => void; onDone: () => void; companyId: string; }) {
   const [file, setFile] = React.useState<File | null>(null);
+  const [files, setFiles] = React.useState<File[]>([]);
+  const [fileIndex, setFileIndex] = React.useState(0);
+  const [batchTotals, setBatchTotals] = React.useState({ created: 0, updated: 0, adjusted: 0, skipped: 0 });
   const [year, setYear] = React.useState(now.getFullYear());
   const [month, setMonth] = React.useState(now.getMonth() + 1);
   const [preview, setPreview] = React.useState<SalaryPreview | null>(null);
   const [mapping, setMapping] = React.useState<Record<string, number> | null>(null);
+  const [sheetNames, setSheetNames] = React.useState<string[]>([]);
+  const [selectedSheetName, setSelectedSheetName] = React.useState("");
+  const [previewedSheetName, setPreviewedSheetName] = React.useState("");
+  const [aiSuggestedFields, setAiSuggestedFields] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
 
   const reset = () => {
     setFile(null);
+    setFiles([]);
+    setFileIndex(0);
+    setBatchTotals({ created: 0, updated: 0, adjusted: 0, skipped: 0 });
     setPreview(null);
     setMapping(null);
+    setSheetNames([]);
+    setSelectedSheetName("");
+    setPreviewedSheetName("");
+    setAiSuggestedFields(0);
+    setError(null);
+    setDone(null);
+  };
+
+  const reviewNextFile = () => {
+    const nextIndex = fileIndex + 1;
+    const nextFile = files[nextIndex];
+    if (!nextFile) return;
+    setFileIndex(nextIndex);
+    setFile(nextFile);
+    setPreview(null);
+    setMapping(null);
+    setSheetNames([]);
+    setSelectedSheetName("");
+    setPreviewedSheetName("");
+    setAiSuggestedFields(0);
     setError(null);
     setDone(null);
   };
@@ -326,6 +363,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
     form.set("year", String(year));
     form.set("month", String(month));
     if (file) form.set("file", file);
+    if (selectedSheetName) form.set("sheetName", selectedSheetName);
     if (withMapping && mapping) form.set("mapping", JSON.stringify(mapping));
     return form;
   };
@@ -339,12 +377,16 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
     setError(null);
     setDone(null);
     try {
-      const result = await api.upload<{ fileName: string; mapping: Record<string, number>; preview: SalaryPreview; }>(
+      const result = await api.upload<{ fileName: string; mapping: Record<string, number>; preview: SalaryPreview; sheetName: string; sheetNames: string[]; aiSuggestedFields: number; }>(
         "/api/salaries/preview",
         buildForm(false),
       );
       setPreview(result.preview);
       setMapping(result.mapping);
+      setSheetNames(result.sheetNames ?? []);
+      setSelectedSheetName(result.sheetName ?? "");
+      setPreviewedSheetName(result.sheetName ?? "");
+      setAiSuggestedFields(result.aiSuggestedFields ?? 0);
     } catch (err) {
       setError(formatApiError(err));
     } finally {
@@ -367,9 +409,15 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
       );
       setDone(
         result.duplicateFile
-          ? "This exact file has already been imported."
-          : `Imported: ${result.created} created, ${result.updated} updated, ${result.adjusted} adjusted, ${result.skipped} skipped.`,
+          ? `File ${fileIndex + 1} of ${files.length}: this exact file was already imported.`
+          : `File ${fileIndex + 1} of ${files.length}: ${result.created} created, ${result.updated} updated, ${result.adjusted} adjusted, ${result.skipped} skipped.`,
       );
+      setBatchTotals((current) => ({
+        created: current.created + result.created,
+        updated: current.updated + result.updated,
+        adjusted: current.adjusted + result.adjusted,
+        skipped: current.skipped + result.skipped,
+      }));
       onDone();
     } catch (err) {
       const msg = formatApiError(err);
@@ -394,13 +442,22 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
           <Button
             variant="secondary"
             onClick={() => {
-              if (done) {
+              if (done && fileIndex + 1 < files.length) {
+                reviewNextFile();
+              } else if (done) {
                 reset();
                 onClose();
               } else if (preview) {
                 setFile(null);
+                setFiles([]);
+                setFileIndex(0);
+                setBatchTotals({ created: 0, updated: 0, adjusted: 0, skipped: 0 });
                 setPreview(null);
                 setMapping(null);
+                setSheetNames([]);
+                setSelectedSheetName("");
+                setPreviewedSheetName("");
+                setAiSuggestedFields(0);
                 setError(null);
                 setDone(null);
               } else {
@@ -410,24 +467,24 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
             }}
             disabled={busy}
           >
-            {done ? "Done" : preview ? "Choose another file" : "Close"}
+            {done ? fileIndex + 1 < files.length ? "Review next file" : "Done" : preview ? "Choose another file" : "Close"}
           </Button>
-          <Button
-            onClick={preview ? doImport : doPreview}
+          {!done && <Button
+            onClick={preview && selectedSheetName === previewedSheetName ? doImport : doPreview}
             loading={busy}
-            disabled={busy || Boolean(done)}
+            disabled={busy || Boolean(done) || Boolean(preview && selectedSheetName === previewedSheetName && preview.validCount === 0)}
             success={Boolean(done)}
             successLabel="Imported"
           >
-            {preview ? `Confirm import (${preview.validCount})` : "Review file"}
-          </Button>
+            {preview ? selectedSheetName !== previewedSheetName ? "Read selected tab" : `Confirm import (${preview.validCount})` : "Review file"}
+          </Button>}
         </>
       }
     >
       <div className="space-y-3">
         <StepProgress step={done ? 3 : preview ? 2 : 1} total={3} label={done ? "Import complete" : preview ? "Review salary records" : "Choose payroll file"} />
         {error && <Alert tone="error">{error}</Alert>}
-        {done && <Alert tone="success">{done}</Alert>}
+        {done && <Alert tone="success">{done}{files.length > 1 && <span className="block pt-1">Batch so far: {batchTotals.created} created, {batchTotals.updated} updated, {batchTotals.adjusted} adjusted, {batchTotals.skipped} skipped.</span>}</Alert>}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Billing period">
             <PeriodPicker
@@ -437,6 +494,9 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
               onChange={({ year: y, month: m }) => {
                 setYear(y);
                 setMonth(m);
+                setPreview(null);
+                setMapping(null);
+                setError(null);
               }}
             />
           </Field>
@@ -444,10 +504,27 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
             <input
               type="file"
               accept=".xlsx,.csv"
+              multiple
               onChange={(e) => {
-                setFile(e.target.files?.[0] ?? null);
+                const selectedFiles = Array.from(e.target.files ?? []);
+                if (selectedFiles.length > 10) {
+                  setError("Choose up to 10 salary files at a time.");
+                  setFiles([]);
+                  setFile(null);
+                  setFileIndex(0);
+                  e.target.value = "";
+                  return;
+                }
+                setFiles(selectedFiles);
+                setFileIndex(0);
+                setFile(selectedFiles[0] ?? null);
+                setBatchTotals({ created: 0, updated: 0, adjusted: 0, skipped: 0 });
                 setPreview(null);
                 setMapping(null);
+                setSheetNames([]);
+                setSelectedSheetName("");
+                setPreviewedSheetName("");
+                setAiSuggestedFields(0);
                 setError(null);
                 setDone(null);
               }}
@@ -455,6 +532,18 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
             />
           </Field>
         </div>
+
+        {files.length > 1 && <p className="text-xs text-muted-foreground">File {fileIndex + 1} of {files.length}: {file?.name}</p>}
+
+        {sheetNames.length > 1 && (
+          <Field label="Worksheet" hint="The sheet with payroll columns was selected automatically. Change it if needed, then read it again.">
+            <Select value={selectedSheetName} onChange={(event) => setSelectedSheetName(event.target.value)}>
+              {sheetNames.map((name) => <option key={name} value={name}>{name}</option>)}
+            </Select>
+          </Field>
+        )}
+        {preview && selectedSheetName !== previewedSheetName && <Alert tone="warning">Read the selected worksheet before importing.</Alert>}
+        {aiSuggestedFields > 0 && <Alert tone="info">OpenAI matched {aiSuggestedFields} more columns from their headers. Check the results before importing.</Alert>}
 
         {preview && (
           <div className="space-y-3">
@@ -489,13 +578,20 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
                 </ul>
               </Alert>
             )}
-            <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
+            <div className="max-h-64 overflow-auto rounded-lg border border-border">
               <Table>
                 <thead className="sticky top-0">
                   <tr>
                     <Th>Row</Th>
                     <Th>Employee</Th>
                     <Th>Store</Th>
+                    <Th>Hours</Th>
+                    <Th align="right">Base</Th>
+                    <Th align="right">Overtime</Th>
+                    <Th align="right">Commission</Th>
+                    <Th align="right">Bonus</Th>
+                    <Th align="right">Chargeback</Th>
+                    <Th align="right">Deductions</Th>
                     <Th align="right">Net</Th>
                     <Th>Action</Th>
                     <Th>Issues</Th>
@@ -509,6 +605,13 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
                         <p className="font-medium text-foreground">{row.employeeName || "-"}</p>
                       </Td>
                       <Td className="text-xs">{row.storeName || "-"}</Td>
+                      <Td className="text-xs">{row.workingHours ?? "-"}</Td>
+                      <Td align="right" className="text-xs">{row.regularCents === null ? "-" : formatCents(row.regularCents)}</Td>
+                      <Td align="right" className="text-xs">{row.overtimeCents ? formatCents(row.overtimeCents) : "-"}</Td>
+                      <Td align="right" className="text-xs">{row.commissionCents ? formatCents(row.commissionCents) : "-"}</Td>
+                      <Td align="right" className="text-xs">{row.bonusCents ? formatCents(row.bonusCents) : "-"}</Td>
+                      <Td align="right" className="text-xs">{row.chargebackCents ? formatCents(row.chargebackCents) : "-"}</Td>
+                      <Td align="right" className="text-xs">{row.deductionsCents ? formatCents(row.deductionsCents) : "-"}</Td>
                       <Td align="right" className="text-xs">
                         {row.netSalaryCents === null ? "-" : formatCents(row.netSalaryCents)}
                       </Td>

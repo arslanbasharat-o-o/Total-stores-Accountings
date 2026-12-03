@@ -12,6 +12,8 @@ import { assertCompanyAccess } from "@/server/access";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
+import { redactSensitiveRows } from "@/server/security/private-fields";
+import { suggestMissingMappingWithAI } from "@/server/import/ai-mapping";
 
 const MAX_SALARY_IMPORT_ROWS = 2_000;
 
@@ -47,6 +49,8 @@ export const SALARY_COLUMNS = [
   { field: "regular", label: "Regular Salary (Optional)", required: false },
   { field: "overtime", label: "Overtime (Optional)", required: false },
   { field: "bonus", label: "Bonus (Optional)", required: false },
+  { field: "commission", label: "Commission (Optional)", required: false },
+  { field: "chargeback", label: "Chargeback (Optional)", required: false },
   { field: "deductions", label: "Deductions (Optional)", required: false },
   { field: "net", label: "Net Salary Payable", required: false },
   { field: "dueDate", label: "Due Date", required: false },
@@ -55,24 +59,37 @@ export const SALARY_COLUMNS = [
 
 const SALARY_SYNONYMS: Record<string, string[]> = {
   employeeId: ["employee id", "employeeid", "emp id", "employee number", "employee no", "emp no", "id"],
-  employeeName: ["employee name", "employee", "name", "full name"],
-  storeCode: ["store name", "store code", "store", "storecode", "store number", "store no", "location"],
+  employeeName: ["employee name", "employee", "emp name", "name", "full name"],
+  storeName: ["store name", "store", "location", "location name", "store code"],
+  storeCode: ["store name", "store code", "store", "storecode", "store number", "store no", "location", "location name"],
   month: ["salary month", "month", "pay period month"],
   year: ["salary year", "year", "pay period year"],
   workingHours: ["working hours", "hours", "hours worked", "worked hours"],
-  regular: ["regular salary", "regular", "basic salary", "base salary", "gross salary"],
+  regular: ["regular salary", "regular", "basic salary", "base salary", "gross salary", "hour pay", "calculated base pay", "calculated base salary"],
   overtime: ["overtime", "ot", "overtime pay"],
-  bonus: ["bonus", "incentive"],
+  bonus: ["bonus", "add bonus", "incentive"],
+  commission: ["commission", "commission pay", "commission amount"],
+  chargeback: ["chargeback", "charge back", "chargeback amount"],
   deductions: ["deductions", "deduction", "adjustments"],
-  net: ["net salary payable", "net salary", "net pay", "salary payable", "net amount", "amount", "salary"],
+  net: ["net salary payable", "net salary", "net pay", "salary payable", "net amount", "total pay", "total salary", "amount", "salary"],
   dueDate: ["due date", "duedate", "payment date"],
   notes: ["notes", "note", "comments", "remark", "remarks"],
 };
+
+export const SALARY_HEADER_HINTS = Object.values(SALARY_SYNONYMS).flat();
 
 export function suggestSalaryMapping(headers: string[]): Record<string, number> {
   const mapping = autoMapColumns(headers, SALARY_SYNONYMS);
   if (mapping.storeCode !== undefined) mapping.storeName = mapping.storeCode;
   return mapping;
+}
+
+export async function suggestSalaryMappingWithAI(headers: string[]) {
+  return suggestMissingMappingWithAI(
+    headers,
+    SALARY_COLUMNS.map(({ field, label }) => ({ key: field, label, aliases: SALARY_SYNONYMS[field] ?? [] })),
+    suggestSalaryMapping(headers),
+  );
 }
 
 function str(value: unknown): string {
@@ -128,12 +145,14 @@ interface SalaryPreviewRow {
   regularCents: number | null;
   overtimeCents: number | null;
   bonusCents: number | null;
+  commissionCents: number | null;
+  chargebackCents: number | null;
   deductionsCents: number | null;
   notes: string;
   raw: unknown[];
   errors: string[];
   warnings: string[];
-  action: "CREATE" | "UPDATE_UNPAID" | "ADJUST_PAID" | "SKIP_DUPLICATE" | "ERROR";
+  action: "CREATE" | "UPDATE_BREAKDOWN" | "UPDATE_UNPAID" | "ADJUST_PAID" | "SKIP_DUPLICATE" | "ERROR";
   existingSalaryRecordId?: string;
   existingPayableId?: string;
   existingPaidCents?: number;
@@ -164,6 +183,13 @@ export function salaryPreviewForClient(preview: SalaryPreview) {
       periodYear: row.periodYear,
       periodMonth: row.periodMonth,
       netSalaryCents: row.netSalaryCents,
+      workingHours: row.workingHours,
+      regularCents: row.regularCents,
+      overtimeCents: row.overtimeCents,
+      bonusCents: row.bonusCents,
+      commissionCents: row.commissionCents,
+      chargebackCents: row.chargebackCents,
+      deductionsCents: row.deductionsCents,
       dueDate: row.dueDate,
       errors: row.errors,
       warnings: row.warnings,
@@ -296,16 +322,19 @@ export async function previewSalaryImport(
     if (hours !== null && (hours < 0 || hours > 744 || Math.abs(hours * 100 - Math.round(hours * 100)) > 1e-6)) {
       errors.push("Working hours must be between 0 and 744, with at most two decimal places");
     }
-    const component = (field: string, label: string) => {
+    const component = (field: string, label: string, allowNegative = false) => {
       const cell = get(raw, field);
       const parsed = amount(cell);
       if (cell !== undefined && str(cell) && parsed === null) errors.push(`${label} is invalid`);
-      if (parsed !== null && parsed < 0) errors.push(`${label} cannot be negative`);
+      if (parsed !== null && parsed < 0 && !allowNegative) errors.push(`${label} cannot be negative`);
       return parsed;
     };
     let regular = component("regular", "Regular pay");
     const overtime = component("overtime", "Overtime pay") ?? 0;
     const bonus = component("bonus", "Bonus") ?? 0;
+    const commission = component("commission", "Commission") ?? 0;
+    const chargebackValue = component("chargeback", "Chargeback", true);
+    const chargeback = chargebackValue === null ? 0 : Math.abs(chargebackValue);
     const deductions = component("deductions", "Deductions") ?? 0;
     const netCell = get(raw, "net");
     const netProvided = netCell !== undefined && str(netCell) !== "";
@@ -321,16 +350,19 @@ export async function previewSalaryImport(
         } else {
           const hourlyBaseCents = Math.round(hours * employee.hourlyRateCents);
           regular = regular ?? hourlyBaseCents;
-          net = regular + overtime + bonus - deductions;
-          rowWarnings.push(
-            `Calculated from ${hours} hours × ${formatCents(employee.hourlyRateCents)}/hour, plus listed adjustments.`,
-          );
+          net = regular + overtime + commission + bonus - deductions - chargeback;
+          rowWarnings.push(`Calculated from ${hours} hours × ${formatCents(employee.hourlyRateCents)}/hour, plus commission and bonus, less deductions and chargebacks.`);
         }
       } else if (employee.fixedSalaryCents !== null && employee.fixedSalaryCents > 0) {
         regular = regular ?? employee.fixedSalaryCents;
-        net = regular + overtime + bonus - deductions;
-        rowWarnings.push(`Calculated from the saved monthly salary of ${formatCents(employee.fixedSalaryCents)}, plus listed adjustments.`);
+        net = regular + overtime + commission + bonus - deductions - chargeback;
+        rowWarnings.push(`Calculated from the saved monthly salary of ${formatCents(employee.fixedSalaryCents)}, plus commission and bonus, less deductions and chargebacks.`);
       }
+    }
+
+    if (netProvided && net !== null && regular !== null) {
+      const calculated = regular + overtime + commission + bonus - deductions - chargeback;
+      if (calculated !== net) rowWarnings.push("The listed pay components do not add up to the sheet's total pay. Check the source row before importing.");
     }
 
     if (net === null && !errors.some((error) => /Net salary payable|working hours|hourly rate/.test(error))) {
@@ -371,9 +403,11 @@ export async function previewSalaryImport(
       regularCents: regular,
       overtimeCents: overtime,
       bonusCents: bonus,
+      commissionCents: commission,
+      chargebackCents: chargeback,
       deductionsCents: deductions,
       notes: str(get(raw, "notes")),
-      raw,
+      raw: redactSensitiveRows(input.headers, [raw], "")[0],
       errors,
       warnings: rowWarnings,
       action: "CREATE",
@@ -401,7 +435,17 @@ export async function previewSalaryImport(
       row.existingSalaryRecordId = match.id;
       row.existingPayableId = match.payable?.id;
       row.existingPaidCents = match.payable?.paidCents ?? 0;
-      if (match.netSalaryCents === row.netSalaryCents) row.action = "SKIP_DUPLICATE";
+      const sameBreakdown = match.workingHoursHundredths === (row.workingHours === null ? null : Math.round(row.workingHours * 100))
+        && match.regularCents === row.regularCents
+        && match.overtimeCents === row.overtimeCents
+        && match.bonusCents === row.bonusCents
+        && match.commissionCents === row.commissionCents
+        && match.chargebackCents === row.chargebackCents
+        && match.deductionsCents === row.deductionsCents
+        && match.notes === (row.notes || null);
+      const sameDueDate = match.dueDate.toISOString() === row.dueDate;
+      if (match.netSalaryCents === row.netSalaryCents && sameBreakdown && sameDueDate) row.action = "SKIP_DUPLICATE";
+      else if (match.netSalaryCents === row.netSalaryCents) row.action = "UPDATE_BREAKDOWN";
       else if ((match.payable?.paidCents ?? 0) === 0 && (match.payable?.verifiedCents ?? 0) === 0) row.action = "UPDATE_UNPAID";
       else row.action = "ADJUST_PAID";
     } else {
@@ -415,7 +459,7 @@ export async function previewSalaryImport(
     validCount: valid.length,
     errorCount: rows.length - valid.length,
     createCount: valid.filter((r) => r.action === "CREATE").length,
-    updateCount: valid.filter((r) => r.action === "UPDATE_UNPAID").length,
+    updateCount: valid.filter((r) => r.action === "UPDATE_BREAKDOWN" || r.action === "UPDATE_UNPAID").length,
     adjustCount: valid.filter((r) => r.action === "ADJUST_PAID").length,
     duplicateCount: valid.filter((r) => r.action === "SKIP_DUPLICATE").length,
     totalSalaryCents: valid.reduce((sum, r) => sum + (r.netSalaryCents ?? 0), 0),
@@ -647,6 +691,8 @@ export async function confirmSalaryImport(user: AuthUser, input: ConfirmSalaryIn
             regularCents: row.regularCents,
             overtimeCents: row.overtimeCents,
             bonusCents: row.bonusCents,
+            commissionCents: row.commissionCents,
+            chargebackCents: row.chargebackCents,
             deductionsCents: row.deductionsCents,
             netSalaryCents: net,
             dueDate: new Date(row.dueDate),
@@ -679,15 +725,33 @@ export async function confirmSalaryImport(user: AuthUser, input: ConfirmSalaryIn
         continue;
       }
 
+      const salaryBreakdown = {
+        workingHours: row.workingHours === null ? null : Math.round(row.workingHours),
+        workingHoursHundredths: row.workingHours === null ? null : Math.round(row.workingHours * 100),
+        regularCents: row.regularCents,
+        overtimeCents: row.overtimeCents,
+        bonusCents: row.bonusCents,
+        commissionCents: row.commissionCents,
+        chargebackCents: row.chargebackCents,
+        deductionsCents: row.deductionsCents,
+      };
       if (existing.netSalaryCents === net) {
-        skipped += 1;
+        const breakdownChanged = Object.entries(salaryBreakdown).some(([key, value]) => existing[key as keyof typeof existing] !== value);
+        if (breakdownChanged || existing.dueDate.toISOString() !== row.dueDate) {
+          await tx.salaryRecord.update({
+            where: { id: existing.id },
+            data: { ...salaryBreakdown, dueDate: new Date(row.dueDate), importId: batch.id, notes: row.notes || null },
+          });
+          updated += 1;
+        } else skipped += 1;
+        await tx.salaryImportRow.update({ where: { id: importRow.id }, data: { salaryRecordId: existing.id } });
         continue;
       }
 
       const payable = existing.payable;
       await tx.salaryRecord.update({
         where: { id: existing.id },
-        data: { netSalaryCents: net, dueDate: new Date(row.dueDate), importId: batch.id },
+        data: { ...salaryBreakdown, netSalaryCents: net, dueDate: new Date(row.dueDate), importId: batch.id, notes: row.notes || null },
       });
 
       if (!payable) {
@@ -806,7 +870,7 @@ export async function buildSalaryTemplate(): Promise<Buffer> {
   sheet.getRow(1).height = 26;
   sheet.autoFilter = { from: "A1", to: `${String.fromCharCode(64 + SALARY_COLUMNS.length)}1` };
 
-  for (const field of ["net", "regular", "overtime", "bonus", "deductions"]) {
+  for (const field of ["net", "regular", "overtime", "bonus", "commission", "chargeback", "deductions"]) {
     sheet.getColumn(field).numFmt = "#,##0.00";
   }
   sheet.getColumn("month").alignment = { horizontal: "left" };
@@ -818,7 +882,7 @@ export async function buildSalaryTemplate(): Promise<Buffer> {
   note.addRow([""]);
   note.addRow(["• Use Employee Name and Store Name. If a name appears more than once, add the store name to identify the right person."]);
   note.addRow(["• Net Salary Payable is optional when an employee has a saved salary rate. Hourly pay uses hours × hourly rate; fixed pay uses the saved monthly rate."]);
-  note.addRow(["• You can add overtime pay, bonuses, and deductions as amounts. These are added to or subtracted from base pay."]);
+  note.addRow(["• You can add overtime, commission, and bonuses. Deductions and chargebacks are subtracted from base pay."]);
   note.addRow(["• A supplied Net Salary Payable is used as entered. Payroll taxes are not calculated."]);
   note.addRow(["• Salary Month and Salary Year must match the period selected in the import screen."]);
   note.addRow(["• Duplicate employee rows in one file are rejected."]);

@@ -3,13 +3,19 @@ import Papa from "papaparse";
 import { PDFParse } from "pdf-parse";
 import { isValid } from "date-fns";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
+import { isSensitiveColumnHeader } from "@/server/security/private-fields";
 
 interface ParsedTable {
   headers: string[];
   rows: unknown[][];
+  sheetName?: string;
+  sheetNames?: string[];
 }
 
 type RawRow = unknown[];
+interface FinalizedTable extends ParsedTable {
+  headerRowIndex: number;
+}
 
 function cleanCell(value: unknown): unknown {
   if (value === null || value === undefined) return "";
@@ -29,14 +35,15 @@ function cleanCell(value: unknown): unknown {
   return String(value).trim();
 }
 
-export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerHints: string[] = []): Promise<ParsedTable> {
+export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerHints: string[] = [], requestedSheet?: string): Promise<ParsedTable> {
   const ext = fileName.toLowerCase().split(".").pop();
   if (ext === "xls") throw new Error("Legacy XLS files are not supported; save the file as XLSX or CSV.");
   if (ext === "csv" || ext === "txt") {
     const text = buffer.toString("utf8").replace(/^\uFEFF/, "");
     const result = Papa.parse<string[]>(text, { skipEmptyLines: "greedy" });
     const matrix = (result.data as unknown[][]).map((row) => row.map(cleanCell));
-    return finalizeTable(matrix, headerHints);
+    const { headerRowIndex: _headerRowIndex, ...table } = finalizeTable(matrix, headerHints);
+    return { ...table, sheetName: "Data", sheetNames: ["Data"] };
   }
 
   if (ext === "pdf") {
@@ -47,7 +54,10 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
         ? tableResult.mergedTables
         : tableResult.pages.flatMap((page) => page.tables);
       const extracted = tables.find((table) => table.some((row) => row.filter(Boolean).length >= 2));
-      if (extracted) return finalizeTable(extracted.map((row) => row.map(cleanCell)), headerHints);
+      if (extracted) {
+        const { headerRowIndex: _headerRowIndex, ...table } = finalizeTable(extracted.map((row) => row.map(cleanCell)), headerHints);
+        return { ...table, sheetName: "Data", sheetNames: ["Data"] };
+      }
 
       const text = (await parser.getText()).text;
       const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -58,7 +68,8 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
       if (!matrix.some((row) => row.length > 1)) {
         throw new Error("This PDF has no readable table text. Upload a PDF with selectable text, or use a CSV/Excel statement.");
       }
-      return finalizeTable(matrix, headerHints);
+      const { headerRowIndex: _headerRowIndex, ...table } = finalizeTable(matrix, headerHints);
+      return { ...table, sheetName: "Data", sheetNames: ["Data"] };
     } finally {
       await parser.destroy();
     }
@@ -66,19 +77,61 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
 
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
-  const sheet = workbook.worksheets[0];
-  if (!sheet) throw new Error("The workbook has no worksheets");
-  const matrix: RawRow[] = [];
-  sheet.eachRow({ includeEmpty: false }, (row) => {
-    const values: RawRow = [];
-    const cellCount = Math.max(row.cellCount, 1);
-    for (let i = 1; i <= cellCount; i += 1) values.push(cleanCell(row.getCell(i).value));
-    matrix.push(values);
+  const sheets = workbook.worksheets.filter((sheet) => sheet.state === "visible");
+  if (!sheets.length) throw new Error("The workbook has no visible worksheets");
+  const sheetNames = sheets.map((sheet) => sheet.name);
+  if (requestedSheet && !sheetNames.includes(requestedSheet)) throw new Error("Choose a visible worksheet from this workbook.");
+  const candidates = sheets.flatMap((sheet) => {
+    const matrix: RawRow[] = [];
+    const displayRows: string[][] = [];
+    sheet.eachRow({ includeEmpty: false }, (row) => {
+      const values: RawRow = [];
+      const display: string[] = [];
+      const cellCount = Math.max(row.cellCount, 1);
+      for (let i = 1; i <= cellCount; i += 1) {
+        const cell = row.getCell(i);
+        const value = cleanCell(cell.value);
+        values.push(value);
+        display.push(cell.text?.trim() || (value === null || value === undefined ? "" : String(value)));
+      }
+      matrix.push(values);
+      displayRows.push(display);
+    });
+    try {
+      const table = finalizeTable(matrix, headerHints);
+      return [{ sheet, table, displayRows }];
+    } catch {
+      return [];
+    }
   });
-  return finalizeTable(matrix, headerHints);
+  if (!candidates.length) throw new Error("Could not detect a header row in any visible worksheet.");
+  const hintKeys = headerHints.map(normalizeHeader).filter((hint) => hint.length >= 3);
+  const score = (headers: string[]) => headers.reduce((total, header) => {
+    const normalized = normalizeHeader(header);
+    if (!normalized) return total;
+    const exact = hintKeys.some((hint) => hint === normalized);
+    const partial = !exact && hintKeys.some((hint) => normalized.includes(hint) || hint.includes(normalized));
+    return total + (exact ? 3 : partial ? 1 : 0);
+  }, 0);
+  const selected = requestedSheet
+    ? candidates.find((candidate) => candidate.sheet.name === requestedSheet)
+    : [...candidates].sort((a, b) => score(b.table.headers) - score(a.table.headers))[0];
+  if (!selected) throw new Error("The selected worksheet could not be read.");
+  const headers = selected.table.headers;
+  const rowData = selected.displayRows.slice(selected.table.headerRowIndex + 1)
+    .filter((row) => row.some((cell) => String(cell ?? "").trim()));
+  const rows = selected.table.rows.map((row, rowIndex) => row.map((value, columnIndex) =>
+    isSensitiveColumnHeader(headers[columnIndex]) ? rowData[rowIndex]?.[columnIndex] ?? value : value,
+  ));
+  return {
+    headers,
+    rows,
+    sheetName: selected.sheet.name,
+    sheetNames,
+  };
 }
 
-function finalizeTable(matrix: RawRow[], headerHints: string[] = []): ParsedTable {
+function finalizeTable(matrix: RawRow[], headerHints: string[] = []): FinalizedTable {
   // If callers know the expected column vocabulary, prefer the strongest header
   // candidate. This handles bank exports with account metadata above the table.
   const normalize = (value: unknown) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
@@ -126,7 +179,7 @@ function finalizeTable(matrix: RawRow[], headerHints: string[] = []): ParsedTabl
       return padded;
     });
 
-  return { headers, rows };
+  return { headers, rows, headerRowIndex: headerIndex };
 }
 
 /** Normalise a header for matching. */
