@@ -141,6 +141,7 @@ function resolveStoreByAddress(
   const matches = stores.filter((store) => {
     const parts = [store.addressLine1, store.addressLine2, store.city, store.state, store.postalCode].filter(Boolean) as string[];
     const combined = addressKey(parts.join(" "));
+    if (!combined) return false;
     if (combined === wanted || combined.includes(wanted) || wanted.includes(combined)) return true;
     const street = addressKey(store.addressLine1 ?? "");
     const city = addressKey(store.city ?? "");
@@ -223,6 +224,12 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         const hourlyRateCents = amountValue(get("hourlyRate"), "Hourly rate");
         const fixedSalaryCents = amountValue(get("fixedSalary"), "Monthly salary");
         const inferredSalaryType = text(get("salaryType")) || (hourlyRateCents !== null ? "HOURLY" : "FIXED");
+        const privateEmployeeFields = Object.fromEntries(
+          (["ssn", "dateOfBirth", "bankAccount", "bankRouting"] as const).flatMap((field) => {
+            const value = text(get(field));
+            return input.mapping[field] === undefined || !value ? [] : [[field, value]];
+          }),
+        );
         await createEmployee(user, {
           name, storeId: store.id, employeeNumber, email: text(get("email")), phone: text(get("phone")),
           address: text(get("address")),
@@ -231,10 +238,7 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
           fixedSalaryCents, hourlyRateCents, paymentMethod: text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null,
           bankName: text(get("bankName")),
           payrollRef: text(get("payrollRef")), bankAccountLast4: text(get("bankAccountLast4")),
-          ssn: text(get("ssn")),
-          dateOfBirth: text(get("dateOfBirth")),
-          bankAccount: text(get("bankAccount")),
-          bankRouting: text(get("bankRouting")),
+          ...privateEmployeeFields,
           employmentStartDate: dateValue(get("employmentStartDate"), "Employment start date"), notes: text(get("notes")),
         });
       } else if (input.entity === "storeDetails") {

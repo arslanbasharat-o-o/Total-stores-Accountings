@@ -20,6 +20,7 @@ const unsafeSql = [
   /\bDROP\s+(?:TABLE|COLUMN|SCHEMA|TYPE|INDEX|CONSTRAINT)\b/i,
   /\bTRUNCATE\b/i,
   /\bDELETE\s+FROM\b/i,
+  /(?:^|;)\s*UPDATE\s+(?:"[^"]+"|[A-Za-z_][\w.]*)\s+SET\b/im,
   /\bRENAME\s+(?:COLUMN|TO)\b/i,
   /\bALTER\s+(?:TABLE|COLUMN)[\s\S]{0,250}\b(?:TYPE|SET\s+NOT\s+NULL|DROP\s+DEFAULT)\b/i,
 ];
