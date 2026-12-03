@@ -388,15 +388,18 @@ export default function StoresPage() {
       <PageHeader
         title="Stores"
         actions={
-          canManage ? (
+          canManage || canManageDetails ? (
             <div className="flex flex-wrap items-center gap-2">
+              <SpreadsheetImportButton
+                entity={canManage ? "stores" : "storeDetails"}
+                includePrivateStoreDetails={canManageDetails}
+                companyId={companyId}
+                onDone={load}
+              />
               {canManage && (
-                <>
-                  <SpreadsheetImportButton entity="stores" includePrivateStoreDetails={canManageDetails} companyId={companyId} onDone={load} />
-                  <Button onClick={openCreate}>
-                    <Plus className="h-4 w-4" strokeWidth={1.5} /> New store
-                  </Button>
-                </>
+                <Button onClick={openCreate}>
+                  <Plus className="h-4 w-4" strokeWidth={1.5} /> New store
+                </Button>
               )}
             </div>
           ) : null

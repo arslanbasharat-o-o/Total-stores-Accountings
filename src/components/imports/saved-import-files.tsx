@@ -25,10 +25,10 @@ export function SavedImportFiles({ companyId, kind, file, refreshKey = 0 }: {
   }, [companyId, kind]);
 
   React.useEffect(() => {
-    if (companyId && kind !== "storeDetails") void reload().catch(() => setError("Saved files could not be loaded. Try reopening the import."));
+    if (companyId) void reload().catch(() => setError("Saved files could not be loaded. Try reopening the import."));
   }, [companyId, kind, refreshKey, reload]);
 
-  if (!companyId || kind === "storeDetails") return null;
+  if (!companyId) return null;
 
   const save = async () => {
     if (!file) return;

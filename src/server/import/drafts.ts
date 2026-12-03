@@ -9,6 +9,7 @@ import { decryptPrivateField, encryptPrivateField } from "@/server/security/priv
 
 const DRAFT_PERMISSIONS = {
   stores: PERMISSIONS.STORE_MANAGE,
+  storeDetails: PERMISSIONS.STORE_DETAILS_MANAGE,
   employees: PERMISSIONS.EMPLOYEE_MANAGE,
   recurring: PERMISSIONS.RECURRING_MANAGE,
   payables: PERMISSIONS.PAYABLE_CREATE,

@@ -3,7 +3,7 @@ import { withApi, requireApiUser, ApiError } from "@/lib/api";
 import { fileFromForm, formJson, formString, readForm } from "@/server/upload";
 import { parseSpreadsheet } from "@/server/import/tabular";
 import { IMPORT_FIELDS, type ImportEntity } from "@/lib/imports";
-import { saveImportRows, type ImportDraftKind } from "@/server/import/drafts";
+import { saveImportRows } from "@/server/import/drafts";
 import { importSheetRows } from "@/server/services/sheet-import";
 
 export const runtime = "nodejs";
@@ -28,15 +28,15 @@ export const POST = withApi(async (req) => {
   if (!mapping) throw new ApiError(400, "Review and confirm the sheet column mapping", "missing_mapping");
   const incompleteColumns = IMPORT_FIELDS[entity].some((field) => field.required && mapping[field.key] === undefined && !(field.key === "store" && defaultStoreId)) ||
     (entity === "stores" && mapping.name === undefined && mapping.addressLine1 === undefined && mapping.code === undefined);
-  if (entity !== "storeDetails" && incompleteColumns) {
+  if (incompleteColumns) {
     const draft = await saveImportRows(user, companyId, entity, fileName, table.headers, table.rows);
     return NextResponse.json({ data: { fileName, created: 0, updated: 0, skipped: 0, errors: 0, results: [], savedForReview: draft ? table.rows.length : 0 } });
   }
   const result = await importSheetRows(user, { companyId, entity, headers: table.headers, rows: table.rows, mapping, defaultStoreId });
   const pending = result.results.filter((row) => row.needsReview);
   let savedForReview = 0;
-  if (entity !== "storeDetails" && pending.length) {
-    const saved = await saveImportRows(user, companyId, entity as ImportDraftKind, fileName, table.headers, pending.map((row) => table.rows[row.rowNumber - 2])).catch(() => null);
+  if (pending.length) {
+    const saved = await saveImportRows(user, companyId, entity, fileName, table.headers, pending.map((row) => table.rows[row.rowNumber - 2])).catch(() => null);
     savedForReview = saved ? pending.length : 0;
   }
   return NextResponse.json({ data: { fileName, ...result, savedForReview, reviewSaveFailed: pending.length > savedForReview } });
