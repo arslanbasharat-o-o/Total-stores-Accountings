@@ -12,6 +12,20 @@ Accounts payable, employee pay tracking, and bank reconciliation for teams with 
 
 A payment marked **paid** is an internal record. The reconciliation runner can automatically confirm high-confidence matches with strong evidence and no competing candidate; review the remaining suggestions before confirming them. Cash is tracked with separate evidence and is never bank-verified. The app does not connect to bank feeds, initiate transfers, or calculate payroll taxes.
 
+## Import store and accounting data
+
+Open **Stores → Upload sheet** and review the suggested columns. When a workbook
+has a visible Master tab, the app opens it first. One store row can add the location,
+rent, landlord, utility and bank details. The review lists missing Store IDs.
+Use **Stores → Filters → Missing Store ID** to find those stores again.
+
+Imports save the fields you supply. Rows that need a required field before they
+can create a bill, payment, salary entry, or bank transaction are saved separately
+for review. Open the same upload window to download the saved rows, complete the
+missing details, and upload them. Only the user who saved the file can access it.
+Store rent and utility information can be used when setting up recurring bills
+once their billing dates and amounts are known.
+
 ## Run locally
 
 Requires Node.js 22.11+, npm, and PostgreSQL. For the environment settings, see [.env.example](.env.example).

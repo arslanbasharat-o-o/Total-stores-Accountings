@@ -138,11 +138,11 @@ export default function ReconciliationPage() {
         aiReviewStatus: "reviewed" | "no_recommendation" | "not_needed" | "not_configured" | "unavailable";
       }>("/api/reconciliation/run", { companyId, bankAccountId: bankAccountId || undefined });
       const aiNote = result.aiReviewStatus === "reviewed"
-        ? ` OpenAI reviewed ${result.aiReviewed} close candidate groups; all suggestions still need your approval.`
+        ? ` The system reviewed ${result.aiReviewed} close candidate groups; all suggestions still need your approval.`
         : result.aiReviewStatus === "not_configured"
-          ? " OpenAI matching is not configured; standard matching was used."
+          ? " Standard matching was used."
           : result.aiReviewStatus === "unavailable"
-            ? " OpenAI could not review close matches; standard matching was used."
+            ? " Standard matching was used for close matches."
             : "";
       setRunResult(
         `Checked ${result.paymentsScanned} payments and ${result.transactionsScanned} statement transactions. ${result.autoConfirmed} matched; ${result.suggested} need review.${aiNote}`,

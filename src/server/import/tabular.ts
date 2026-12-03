@@ -35,7 +35,7 @@ function cleanCell(value: unknown): unknown {
   return String(value).trim();
 }
 
-export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerHints: string[] = [], requestedSheet?: string): Promise<ParsedTable> {
+export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerHints: string[] = [], requestedSheet?: string, options?: { preferredSheet?: string; preserveTextHeaders?: string[] }): Promise<ParsedTable> {
   const ext = fileName.toLowerCase().split(".").pop();
   if (ext === "xls") throw new Error("Legacy XLS files are not supported; save the file as XLSX or CSV.");
   if (ext === "csv" || ext === "txt") {
@@ -115,13 +115,14 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
   }, 0);
   const selected = requestedSheet
     ? candidates.find((candidate) => candidate.sheet.name === requestedSheet)
-    : [...candidates].sort((a, b) => score(b.table.headers) - score(a.table.headers))[0];
+    : candidates.find((candidate) => candidate.sheet.name.toLowerCase() === options?.preferredSheet?.toLowerCase()) ?? [...candidates].sort((a, b) => score(b.table.headers) - score(a.table.headers))[0];
   if (!selected) throw new Error("The selected worksheet could not be read.");
   const headers = selected.table.headers;
   const rowData = selected.displayRows.slice(selected.table.headerRowIndex + 1)
     .filter((row) => row.some((cell) => String(cell ?? "").trim()));
+  const preserved = new Set(options?.preserveTextHeaders?.map((header) => header.trim().toLowerCase()));
   const rows = selected.table.rows.map((row, rowIndex) => row.map((value, columnIndex) =>
-    isSensitiveColumnHeader(headers[columnIndex]) ? rowData[rowIndex]?.[columnIndex] ?? value : value,
+    (isSensitiveColumnHeader(headers[columnIndex]) || preserved.has(headers[columnIndex].trim().toLowerCase())) ? rowData[rowIndex]?.[columnIndex] ?? value : value,
   ));
   return {
     headers,

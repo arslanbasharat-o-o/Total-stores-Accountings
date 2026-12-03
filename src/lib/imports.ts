@@ -8,48 +8,55 @@ export interface ImportField {
   sensitive?: boolean;
 }
 
+export const STORE_DETAIL_FIELDS: ImportField[] = [
+  { key: "taxId", label: "EIN", aliases: ["ein", "tax id", "employer identification number"], sensitive: true },
+  { key: "paymentProvider", label: "Payment provider", aliases: ["payment provider", "processor name"], sensitive: true },
+  { key: "paymentProviderAccount", label: "Provider account ID", aliases: ["tsp id", "tspid", "vida pay", "vidapay", "vikpay", "provider account id", "processor id"], sensitive: true },
+  { key: "operatingBankName", label: "Store bank name", aliases: ["operating bank name", "store bank name"], sensitive: true },
+  { key: "operatingBankAccount", label: "Store bank account", aliases: ["bank account", "operating bank account", "store bank account", "account number", "acc no", "bank acc nu"], sensitive: true },
+  { key: "operatingBankRouting", label: "Store bank routing", aliases: ["routing", "routing number", "routing no", "bank routing"], sensitive: true },
+  { key: "landlordContact", label: "Landlord contact", aliases: ["landlord contact", "ll contact", "ll poc"], sensitive: true },
+  { key: "landlordInfo", label: "Landlord contact details", aliases: ["landlord info", "ll info", "landlord contact info", "ll information"], sensitive: true },
+  { key: "landlordPayee", label: "Landlord or rent payee", aliases: ["landlord / rent payee", "landlord rent payee", "rent payee", "landlord", "company / landlord name", "company name", "ll rents"], sensitive: true },
+  { key: "landlordBankName", label: "Landlord bank name", aliases: ["ll bank", "landlord bank", "landlord bank name", "bank name"], sensitive: true },
+  { key: "landlordBankAccount", label: "Landlord bank account", aliases: ["ll acc", "landlord account", "landlord bank account", "ll bank acc"], sensitive: true },
+  { key: "landlordBankRouting", label: "Landlord bank routing", aliases: ["ll routing", "landlord routing", "landlord bank routing", "ll rounting"], sensitive: true },
+  { key: "rentAmount", label: "Monthly rent", aliases: ["rent", "monthly rent", "rent amount"] },
+  { key: "securityProvider", label: "Security provider", aliases: ["security provider", "alarm provider"], sensitive: true },
+  { key: "securityAccount", label: "Security account", aliases: ["adt", "adt account", "security account"], sensitive: true },
+  { key: "electricityProvider", label: "Electricity provider", aliases: ["electricity provider", "electric provider", "power provider", "electricity provider portal", "electricity link"], sensitive: true },
+  { key: "electricityAccount", label: "Electricity account", aliases: ["electricity account", "electric account", "power account", "tep account", "electricity acc", "pnm account elec"], sensitive: true },
+  { key: "internetProvider", label: "Internet provider", aliases: ["internet provider", "internet provider portal"], sensitive: true },
+  { key: "internetAccount", label: "Internet account", aliases: ["internet account", "internet acc", "cox", "verizon wifi"], sensitive: true },
+  { key: "spectrumAccount", label: "Spectrum account", aliases: ["spectrum account", "spectrum acc no", "spectrum account number"], sensitive: true },
+  { key: "spectrumPassword", label: "Spectrum password", aliases: ["spectrum password", "spectrum pass"], sensitive: true },
+  { key: "intercomPin", label: "Intercom PIN", aliases: ["intercom pin", "inter pin", "door pin"], sensitive: true },
+  { key: "notes", label: "Notes", aliases: ["notes", "comments"], sensitive: true },
+];
+
 export const IMPORT_FIELDS: Record<ImportEntity, ImportField[]> = {
   stores: [
-    { key: "name", label: "Store name", aliases: ["store", "store name", "location", "location name"], required: true },
+    { key: "name", label: "Store name", aliases: ["store", "store name", "location", "location name"] },
     { key: "code", label: "Store code", aliases: ["store code", "location code", "code", "store id"] },
     { key: "storeNumber", label: "Store number", aliases: ["store number", "store no", "location number"] },
-    { key: "addressLine1", label: "Address", aliases: ["address", "address line 1", "street address"] },
+    { key: "addressLine1", label: "Address", aliases: ["address", "address line 1", "street address", "store address", "location address", "location addresss"] },
     { key: "city", label: "City", aliases: ["city", "town"] },
-    { key: "state", label: "State", aliases: ["state", "province", "region"], required: true },
+    { key: "state", label: "State", aliases: ["state", "province", "region"] },
     { key: "postalCode", label: "Postal code", aliases: ["postal code", "zip", "zip code"] },
     { key: "country", label: "Country", aliases: ["country"] },
-    { key: "phone", label: "Phone", aliases: ["phone", "phone number", "telephone"] },
+    { key: "phone", label: "Phone", aliases: ["phone", "phone number", "telephone", "store phone"] },
     { key: "email", label: "Email", aliases: ["email", "email address"] },
     { key: "status", label: "Status", aliases: ["status", "store status"] },
     { key: "openingDate", label: "Opening date", aliases: ["opening date", "opened", "start date"] },
     { key: "notes", label: "Notes", aliases: ["notes", "comments"] },
+    ...STORE_DETAIL_FIELDS.map((field) => field.key === "notes"
+      ? { ...field, key: "privateNotes", label: "Memo", aliases: ["memo", "private notes"] }
+      : field),
   ],
   storeDetails: [
-    { key: "storeAddress", label: "Store address", aliases: ["store address", "location address", "address", "store location"], required: true },
-    { key: "store", label: "Store name or code", aliases: ["store", "store name", "store code", "location"], },
-    { key: "taxId", label: "EIN", aliases: ["ein", "tax id", "employer identification number"], sensitive: true },
-    { key: "paymentProvider", label: "Payment provider", aliases: ["payment provider", "processor name"] , sensitive: true },
-    { key: "paymentProviderAccount", label: "Provider account ID", aliases: ["tsp id", "vikpay", "provider account id", "processor id"], sensitive: true },
-    { key: "operatingBankName", label: "Store bank name", aliases: ["operating bank name", "store bank name"] , sensitive: true },
-    { key: "operatingBankAccount", label: "Store bank account", aliases: ["bank account", "operating bank account", "store bank account", "account number", "acc no"], sensitive: true },
-    { key: "operatingBankRouting", label: "Store bank routing", aliases: ["routing", "routing number", "routing no", "bank routing"], sensitive: true },
-    { key: "landlordContact", label: "Landlord contact", aliases: ["landlord contact", "ll contact"], sensitive: true },
-    { key: "landlordInfo", label: "Landlord contact details", aliases: ["landlord info", "ll info", "landlord contact info"], sensitive: true },
-    { key: "landlordPayee", label: "Landlord or rent payee", aliases: ["landlord / rent payee", "landlord rent payee", "rent payee", "landlord"], sensitive: true },
-    { key: "landlordBankName", label: "Landlord bank name", aliases: ["ll bank", "landlord bank", "landlord bank name", "bank name"], sensitive: true },
-    { key: "landlordBankAccount", label: "Landlord bank account", aliases: ["ll acc", "landlord account", "landlord bank account"], sensitive: true },
-    { key: "landlordBankRouting", label: "Landlord bank routing", aliases: ["ll routing", "landlord routing", "landlord bank routing"], sensitive: true },
-    { key: "rentAmount", label: "Monthly rent", aliases: ["rent", "monthly rent", "rent amount"] },
-    { key: "securityProvider", label: "Security provider", aliases: ["security provider", "alarm provider"] , sensitive: true },
-    { key: "securityAccount", label: "Security account", aliases: ["adt", "adt account", "security account"], sensitive: true },
-    { key: "electricityProvider", label: "Electricity provider", aliases: ["electricity provider", "electric provider", "power provider", "electricity provider portal"], sensitive: true },
-    { key: "electricityAccount", label: "Electricity account", aliases: ["electricity account", "electric account", "power account"], sensitive: true },
-    { key: "internetProvider", label: "Internet provider", aliases: ["internet provider", "internet provider portal"], sensitive: true },
-    { key: "internetAccount", label: "Internet account", aliases: ["internet account", "spectrum account no", "spectrum account number"], sensitive: true },
-    { key: "spectrumAccount", label: "Spectrum account", aliases: ["spectrum account", "spectrum acc no"], sensitive: true },
-    { key: "spectrumPassword", label: "Spectrum password", aliases: ["spectrum password", "spectrum pass"], sensitive: true },
-    { key: "intercomPin", label: "Intercom PIN", aliases: ["intercom pin", "inter pin", "door pin"], sensitive: true },
-    { key: "notes", label: "Notes", aliases: ["notes", "comments"], sensitive: true },
+    { key: "storeAddress", label: "Store address", aliases: ["store address", "location address", "location addresss", "address", "store location"], required: true },
+    { key: "store", label: "Store name or code", aliases: ["store", "store name", "store code", "location"] },
+    ...STORE_DETAIL_FIELDS,
   ],
   employees: [
     { key: "name", label: "Employee name", aliases: ["employee", "employee name", "emp name", "name", "full name"], required: true },
@@ -122,15 +129,24 @@ export function suggestImportMapping(entity: ImportEntity, headers: string[]): R
   const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
   const normalized = headers.map(normalize);
   const mapping: Record<string, number> = {};
+  const used = new Set<number>();
   for (const field of IMPORT_FIELDS[entity]) {
     const aliases = field.aliases.map(normalize);
-    const exact = normalized.findIndex((header) => aliases.includes(header));
+    const exact = normalized.findIndex((header, index) => !used.has(index) && aliases.includes(header));
     if (exact >= 0) {
+      used.add(exact);
       mapping[field.key] = exact;
       continue;
     }
-    const partialMatches = normalized.flatMap((header, index) => aliases.some((alias) => header.length >= 4 && header.includes(alias)) ? [index] : []);
-    if (partialMatches.length === 1) mapping[field.key] = partialMatches[0];
+  }
+  for (const field of IMPORT_FIELDS[entity]) {
+    if (mapping[field.key] !== undefined || entity === "stores" || field.sensitive) continue;
+    const aliases = field.aliases.map(normalize);
+    const partialMatches = normalized.flatMap((header, index) => !used.has(index) && aliases.some((alias) => header.length >= 4 && header.includes(alias)) ? [index] : []);
+    if (partialMatches.length === 1) {
+      mapping[field.key] = partialMatches[0];
+      used.add(partialMatches[0]);
+    }
   }
   return mapping;
 }

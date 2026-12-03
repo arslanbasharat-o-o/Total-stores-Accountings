@@ -1,5 +1,6 @@
 "use client";
 
+import { FilterPanel } from "@/components/filter-panel";
 import * as React from "react";
 import Link from "next/link";
 import { Store, Users } from "lucide-react";
@@ -290,16 +291,18 @@ export default function DashboardPage() {
         title="Dashboard"
         actions={
           <>
-            <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
-            <PeriodPicker
-              year={period.year}
-              month={period.month}
-              from={period.from}
-              to={period.to}
-              onChange={setPeriod}
-              compact
-              size="compact"
-            />
+            <FilterPanel active={Boolean(state || storeId || period.from)}>
+              <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
+              <PeriodPicker
+                year={period.year}
+                month={period.month}
+                from={period.from}
+                to={period.to}
+                onChange={setPeriod}
+                compact
+                size="compact"
+              />
+            </FilterPanel>
           </>
         }
       />

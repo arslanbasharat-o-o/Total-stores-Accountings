@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { readImportDraft, saveImportRows } from "@/server/import/drafts";
+import { parseSpreadsheet } from "@/server/import/tabular";
+import { suggestImportMapping } from "@/lib/imports";
+import { getStoreBusinessDetails } from "@/server/services/store-business-profile";
 import { prisma } from "@/lib/db";
 import { createPayable } from "@/server/services/payables";
 import { importSheetRows } from "@/server/services/sheet-import";
@@ -25,6 +29,70 @@ describe("spreadsheet imports", () => {
     expect(await importSheetRows(fixture.users.admin.auth, input)).toMatchObject({ created: 0, skipped: 1, errors: 0 });
     expect(await prisma.store.count({ where: { companyId: fixture.companyId } })).toBe(3);
     expect(await prisma.store.findUniqueOrThrow({ where: { companyId_code: { companyId: fixture.companyId, code: "STORE-003" } } })).toMatchObject({ state: "TX" });
+  });
+
+  it("imports a store master row with billing details and flags a missing store ID", async () => {
+    const headers = ["State", "Store Address", "Bank Account", "Routing Number", "Company / Landlord Name", "Rent", "Internet Account", "Store ID", "Memo"];
+    const mapping = suggestImportMapping("stores", headers);
+    const input = {
+      companyId: fixture.companyId,
+      entity: "stores" as const,
+      headers,
+      mapping,
+      rows: [["Arizona", "120 Example Road, Phoenix AZ 85001", "0000201234", "000000001", "Sample landlord", "850", "INTERNET-EXAMPLE", "", "Example memo"]],
+    };
+
+    const first = await importSheetRows(fixture.users.admin.auth, input);
+    expect(first).toMatchObject({ created: 1, updated: 0, errors: 0 });
+    expect(first.results[0].warning).toContain("Add the store ID");
+    const store = await prisma.store.findFirstOrThrow({ where: { companyId: fixture.companyId, addressLine1: "120 Example Road" } });
+    expect(store).toMatchObject({ storeNumber: null, state: "AZ", city: "Phoenix", postalCode: "85001" });
+    await expect(getStoreBusinessDetails(fixture.users.admin.auth, store.id)).resolves.toMatchObject({
+      operatingBankAccount: "0000201234", operatingBankRouting: "000000001",
+      landlordPayee: "Sample landlord", rentAmount: "850.00", internetAccount: "INTERNET-EXAMPLE", notes: "Example memo",
+    });
+    await expect(prisma.bankAccount.findFirst({ where: { storeId: store.id } })).resolves.toMatchObject({ last4: "1234", maskedNumber: "••••1234" });
+
+    const second = await importSheetRows(fixture.users.admin.auth, {
+      ...input,
+      rows: [["Arizona", "120 Example Road, Phoenix AZ 85001", "", "", "", "", "", "EXT-023", ""]],
+    });
+    expect(second).toMatchObject({ created: 0, updated: 1, errors: 0 });
+    expect(second.results[0].warning).toBeUndefined();
+    await expect(prisma.store.findUnique({ where: { id: store.id } })).resolves.toMatchObject({ storeNumber: "EXT-023" });
+    await expect(getStoreBusinessDetails(fixture.users.admin.auth, store.id)).resolves.toMatchObject({ rentAmount: "850.00" });
+    expect(await prisma.bankAccount.count({ where: { storeId: store.id } })).toBe(1);
+  });
+
+  it("leaves an absent store state and optional profile fields empty", async () => {
+    const result = await importSheetRows(fixture.users.admin.auth, {
+      companyId: fixture.companyId, entity: "stores", headers: ["Store Address"],
+      mapping: { addressLine1: 0 }, rows: [["500 Example Road"]],
+    });
+    expect(result).toMatchObject({ created: 1, errors: 0 });
+    await expect(prisma.store.findFirst({ where: { addressLine1: "500 Example Road" } })).resolves.toMatchObject({
+      state: null, postalCode: null, country: null, storeNumber: null,
+    });
+  });
+
+  it("keeps an incomplete payment private and leaves the ledger untouched", async () => {
+    const headers = ["Invoice number", "Payment amount", "Date paid"];
+    const rows = [["NOT-READY", null, "12/03/2026"]];
+    const result = await importSheetRows(fixture.users.admin.auth, {
+      companyId: fixture.companyId, entity: "payments", headers, rows,
+      mapping: { payable: 0, amount: 1, paymentDate: 2 },
+    });
+    expect(result).toMatchObject({ created: 0, errors: 1 });
+    expect(result.results[0].needsReview).toBe(true);
+    const draft = await saveImportRows(fixture.users.admin.auth, fixture.companyId, "payments", "example.xlsx", headers, rows);
+    expect(draft).toBeTruthy();
+    const saved = await prisma.importDraft.findUniqueOrThrow({ where: { id: draft!.id } });
+    expect(saved.encrypted).not.toContain("NOT-READY");
+    const restored = await readImportDraft(fixture.users.admin.auth, fixture.companyId, "payments", draft!.id);
+    const table = await parseSpreadsheet(Buffer.from(restored.bytes), restored.fileName, headers);
+    expect(table.rows[0][0]).toBe("NOT-READY");
+    await expect(readImportDraft(fixture.users.finance.auth, fixture.companyId, "payments", draft!.id)).rejects.toThrow("Saved import not found");
+    expect(await prisma.payment.count({ where: { companyId: fixture.companyId } })).toBe(0);
   });
 
   it("resolves employee store names and converts hourly pay to cents", async () => {

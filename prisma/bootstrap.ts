@@ -4,6 +4,7 @@ import {
   ALL_PERMISSIONS,
   DEFAULT_EXPENSE_CATEGORIES,
   PERMISSION_GROUPS,
+  PERMISSIONS,
   ROLE_DEFINITIONS,
   ROLE_DEFAULT_PERMISSIONS,
   SETTING_DEFAULTS,
@@ -74,7 +75,8 @@ async function assertEmptyApplicationDatabase(tx: Prisma.TransactionClient) {
     tx.financialPeriod.count(),
     tx.monthlyClosing.count(),
     tx.role.count(),
-    tx.permission.count(),
+    // Additive migrations can seed these permission definitions before first setup.
+    tx.permission.count({ where: { key: { notIn: [PERMISSIONS.STORE_DETAILS_MANAGE, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE] } } }),
     tx.rolePermission.count(),
     tx.systemSetting.count(),
   ]);

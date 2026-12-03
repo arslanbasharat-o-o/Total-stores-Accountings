@@ -51,8 +51,8 @@ function SidebarContent({
 
   return (
     <div className="flex h-full flex-col overflow-x-hidden">
-      <div className={cn("flex h-14 shrink-0 items-center border-b border-sidebar-border", collapsed ? "justify-center px-2" : "px-3")}>
-        <div className={cn("flex min-w-0 items-center", collapsed ? "justify-center" : "gap-2")}>
+      <div className={cn("flex h-14 shrink-0 items-center border-b border-sidebar-border", "px-4")}>
+        <div className={cn("flex min-w-0 items-center", "gap-2")}>
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
             <Wallet className="h-4 w-4" strokeWidth={1.5} />
           </span>
@@ -61,19 +61,17 @@ function SidebarContent({
       </div>
 
       <nav
-        className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-4"
+        className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden px-2 py-3"
         aria-label="Application pages"
       >
         {APP_NAVIGATION_SECTIONS.map((section) => {
           const items = section.items.filter((item) => !item.permission || hasPermission(user, item.permission));
           if (!items.length) return null;
           return (
-            <div key={section.title} className={cn("mt-6 first:mt-0", collapsed && "mt-3 first:mt-0")}>
-              {!collapsed && (
-                <p className="mb-2 whitespace-nowrap px-3 text-xs font-medium text-muted-foreground">
-                  {section.title}
-                </p>
-              )}
+            <div key={section.title} className={cn("mb-2 border-t border-sidebar-border pt-1 first:border-0", section.title === "System" && "mt-auto")}>
+              <p className={cn("h-5 whitespace-nowrap pl-2 text-xs font-medium text-muted-foreground motion-safe:transition-opacity", collapsed && "opacity-0")} aria-hidden={collapsed || undefined}>
+                {section.title}
+              </p>
               <ul className="space-y-1">
                 {items.map((item) => {
                   const active =
@@ -85,29 +83,27 @@ function SidebarContent({
                       onClick={onNavigate}
                       className={cn(
                         "flex h-11 items-center rounded-lg border text-sm font-medium transition-[transform,box-shadow,background-color,color] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset",
-                        collapsed ? "justify-center px-0" : "gap-2 px-3",
+                        "gap-3 overflow-hidden px-[15px]",
                         active
                           ? "border-sidebar-border bg-sidebar-accent text-sidebar-accent-foreground shadow-neu-inset"
                           : "border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                       )}
                       aria-current={active ? "page" : undefined}
-                      aria-label={collapsed ? item.label : undefined}
+                      aria-label={item.label}
                     >
                       <Icon
                         className={cn("h-4 w-4 shrink-0", active ? "text-sidebar-accent-foreground" : "text-muted-foreground")}
                         strokeWidth={1.5}
                       />
-                      {!collapsed && <span className="truncate whitespace-nowrap">{item.label}</span>}
+                      <span className={cn("truncate whitespace-nowrap motion-safe:transition-opacity", collapsed && "opacity-0")} aria-hidden="true">{item.label}</span>
                     </Link>
                   );
                   return (
                     <li key={item.href}>
-                      {collapsed ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>{link}</TooltipTrigger>
-                          <TooltipContent side="right" sideOffset={12}>{item.label}</TooltipContent>
-                        </Tooltip>
-                      ) : link}
+                      <Tooltip open={collapsed ? undefined : false}>
+                        <TooltipTrigger asChild>{link}</TooltipTrigger>
+                        <TooltipContent side="right" sideOffset={12}>{item.label}</TooltipContent>
+                      </Tooltip>
                     </li>
                   );
                 })}
@@ -186,7 +182,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             }
           }}
           className={cn(
-            "fixed inset-y-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width,box-shadow] duration-200 ease-out lg:block",
+            "fixed inset-y-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar motion-safe:transition-[width,box-shadow] duration-200 ease-out lg:block",
             sidebarExpanded ? "w-64 shadow-float" : "w-16",
           )}
         >
@@ -309,7 +305,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                     className="inline-flex size-11 items-center justify-center rounded-full shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={`Account menu for ${user.name}`}
                   >
-                    <span className="flex size-8 items-center justify-center rounded-full bg-primary text-xs font-medium text-primary-foreground shadow-neu-inset">
+                    <span className="flex size-11 items-center justify-center rounded-lg bg-primary text-xs font-medium text-primary-foreground shadow-neu-inset">
                       {initials(user.name)}
                     </span>
                   </button>

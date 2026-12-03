@@ -1,5 +1,6 @@
 "use client";
 
+import { FilterPanel } from "@/components/filter-panel";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Plus, Search } from "lucide-react";
@@ -16,7 +17,6 @@ import {
   Button,
   Card,
   DataTable,
-  DatePicker,
   Field,
   Input,
   LoadingBlock,
@@ -165,6 +165,7 @@ export default function StoresPage() {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [success, setSuccess] = React.useState<string | null>(null);
+  const [missingIdOnly, setMissingIdOnly] = React.useState(false);
   const [query, setQuery] = React.useState("");
 
   const [open, setOpen] = React.useState(false);
@@ -176,7 +177,8 @@ export default function StoresPage() {
   const [emailAttempted, setEmailAttempted] = React.useState(false);
   const emailRef = React.useRef<HTMLInputElement>(null);
   const [defaultCurrency, setDefaultCurrency] = React.useState("USD");
-  const [businessDetailsLoaded, setBusinessDetailsLoaded] = React.useState(false);
+  const detailRequest = React.useRef(0);
+  const [businessDetails, setBusinessDetails] = React.useState<"loading" | "ready" | "unavailable">("unavailable");
 
   const load = React.useCallback(async () => {
     if (!companyId) return;
@@ -202,10 +204,16 @@ export default function StoresPage() {
       .catch(() => undefined);
   }, [companyId]);
 
+  const closeStore = () => {
+    detailRequest.current += 1;
+    setOpen(false);
+  };
+
   const openCreate = () => {
+    detailRequest.current += 1;
     setEditing(null);
     setForm(emptyForm(defaultCurrency));
-    setBusinessDetailsLoaded(true);
+    setBusinessDetails("ready");
     setFormError(null);
     setEmailError(null);
     setEmailAttempted(false);
@@ -213,22 +221,26 @@ export default function StoresPage() {
   };
 
   const openEdit = async (row: StoreRow) => {
+    const requestId = ++detailRequest.current;
     setEditing(row);
     setForm(formFromRow(row));
     setFormError(null);
     setEmailError(null);
     setEmailAttempted(false);
-    setBusinessDetailsLoaded(!canManageDetails);
+    setBusinessDetails(canManageDetails ? "loading" : "ready");
+    setOpen(true);
     if (canManageDetails) {
       try {
         const details = await api.get<StoreBusinessDetailsForm>("/api/stores/" + row.id + "/details");
-        setForm({ ...formFromRow(row), businessDetails: details });
-        setBusinessDetailsLoaded(true);
+        if (requestId !== detailRequest.current) return;
+        setForm((current) => ({ ...current, businessDetails: details }));
+        setBusinessDetails("ready");
       } catch (err) {
+        if (requestId !== detailRequest.current) return;
+        setBusinessDetails("unavailable");
         setFormError("Private store details could not be loaded. " + formatApiError(err) + " You can save the store profile without changing those details.");
       }
     }
-    setOpen(true);
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -239,10 +251,6 @@ export default function StoresPage() {
     if (form.email.trim() && !isValidEmail(form.email)) {
       setEmailError(EMAIL_ERROR);
       emailRef.current?.focus();
-      return;
-    }
-    if (!form.state.trim()) {
-      setFormError("State is required.");
       return;
     }
     setEmailError(null);
@@ -265,7 +273,7 @@ export default function StoresPage() {
         currency: form.currency.trim() || "USD",
         openingDate: form.openingDate || null,
         notes: form.notes.trim(),
-        ...(canManageDetails && (businessDetailsLoaded || !editing) ? { businessDetails: form.businessDetails } : {}),
+        ...(canManageDetails && (businessDetails === "ready" || !editing) ? { businessDetails: form.businessDetails } : {}),
       };
       if (editing) {
         await api.patch(`/api/stores/${editing.id}`, payload);
@@ -297,11 +305,13 @@ export default function StoresPage() {
   if (!companyId) return <LoadingBlock />;
 
   const filtered = rows.filter((row) => {
+    if (missingIdOnly && row.storeNumber) return false;
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return (
       row.name.toLowerCase().includes(q) ||
       (row.storeNumber ?? "").toLowerCase().includes(q) ||
+      (row.addressLine1 ?? "").toLowerCase().includes(q) ||
       (row.city ?? "").toLowerCase().includes(q) ||
       (row.state ?? "").toLowerCase().includes(q)
     );
@@ -310,10 +320,10 @@ export default function StoresPage() {
   const columns: ColumnDef<StoreRow, unknown>[] = [
     {
       accessorKey: "storeNumber",
-      header: "Store #",
+      header: "Store ID",
       cell: ({ row }) => (
         <span className="text-xs text-muted-foreground tabular-nums">
-          {row.original.storeNumber || "-"}
+          {row.original.storeNumber || "Missing ID"}
         </span>
       ),
     },
@@ -333,10 +343,9 @@ export default function StoresPage() {
       cell: ({ row }) => row.original.state || "-",
     },
     {
-      id: "manager",
-      accessorFn: (r) => r.managerName ?? r.manager?.name ?? "",
-      header: "Manager",
-      cell: ({ row }) => row.original.managerName ?? row.original.manager?.name ?? "-",
+      accessorKey: "addressLine1",
+      header: "Address",
+      cell: ({ row }) => row.original.addressLine1 || "—",
     },
     {
       id: "employees",
@@ -381,14 +390,16 @@ export default function StoresPage() {
         actions={
           canManage || canManageDetails ? (
             <div className="flex flex-wrap items-center gap-2">
-              {canManageDetails && <SpreadsheetImportButton entity="storeDetails" companyId={companyId} onDone={load} />}
+              <SpreadsheetImportButton
+                entity={canManage ? "stores" : "storeDetails"}
+                includePrivateStoreDetails={canManageDetails}
+                companyId={companyId}
+                onDone={load}
+              />
               {canManage && (
-                <>
-                  <SpreadsheetImportButton entity="stores" companyId={companyId} onDone={load} />
-                  <Button onClick={openCreate}>
-                    <Plus className="h-4 w-4" strokeWidth={1.5} /> New store
-                  </Button>
-                </>
+                <Button onClick={openCreate}>
+                  <Plus className="h-4 w-4" strokeWidth={1.5} /> New store
+                </Button>
               )}
             </div>
           ) : null
@@ -399,7 +410,7 @@ export default function StoresPage() {
       {success && <Alert tone="success" className="mb-4">{success}</Alert>}
 
       <Card className="overflow-hidden">
-        {loading ? (
+        {loading && rows.length === 0 ? (
           <LoadingBlock />
         ) : (
           <DataTable
@@ -407,7 +418,7 @@ export default function StoresPage() {
             data={filtered}
             columns={columns}
             emptyTitle={rows.length === 0 ? "No stores yet" : "No matches"}
-            emptyAction={rows.length === 0 && canManage ? <Button onClick={openCreate}>New store</Button> : rows.length > 0 && query ? <Button variant="secondary" onClick={() => setQuery("")}>Clear search</Button> : undefined}
+            emptyAction={rows.length === 0 && canManage ? <Button onClick={openCreate}>New store</Button> : rows.length > 0 && (query || missingIdOnly) ? <Button variant="secondary" onClick={() => { setQuery(""); setMissingIdOnly(false); }}>Clear filters</Button> : undefined}
             toolbar={
               <>
                 <div className="relative w-64">
@@ -420,6 +431,12 @@ export default function StoresPage() {
                     className="h-10 pl-9 text-sm"
                   />
                 </div>
+                <FilterPanel active={missingIdOnly}>
+                  <label className="flex min-h-10 items-center gap-2 px-1 text-sm">
+                    <input type="checkbox" checked={missingIdOnly} onChange={(event) => setMissingIdOnly(event.target.checked)} className="size-4 accent-primary" />
+                    Missing Store ID
+                  </label>
+                </FilterPanel>
                 <span className="text-xs text-muted-foreground tabular-nums">{filtered.length} stores</span>
               </>
             }
@@ -429,12 +446,12 @@ export default function StoresPage() {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={closeStore}
         title={editing ? `Edit ${editing.name}` : "New store"}
         width="lg"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOpen(false)} disabled={saving}>
+            <Button variant="secondary" onClick={closeStore} disabled={saving}>
               Cancel
             </Button>
             <Button type="submit" form="store-form" loading={saving}>
@@ -454,7 +471,7 @@ export default function StoresPage() {
                   required
                 />
               </Field>
-              <Field label="Store # / Vikpay" hint="Optional">
+              <Field label="Store ID" hint="Optional">
                 <Input
                   value={form.storeNumber}
                   onChange={(event) => setForm({ ...form, storeNumber: event.target.value })}
@@ -476,17 +493,14 @@ export default function StoresPage() {
             <Field label="City">
               <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} />
             </Field>
-            <Field label="State" hint="Choose the state where this store is located.">
-              <Select required value={form.state} onChange={(event) => setForm({ ...form, state: event.target.value })}>
-                <option value="">Select a state</option>
+            <Field label="State">
+              <Select value={form.state} onChange={(event) => setForm({ ...form, state: event.target.value })}>
+                <option value="">Select a state if known</option>
                 {US_STATES.map(([code, name]) => <option key={code} value={code}>{code} · {name}</option>)}
               </Select>
             </Field>
             <Field label="Postal code">
               <Input value={form.postalCode} onChange={(event) => setForm({ ...form, postalCode: event.target.value })} />
-            </Field>
-            <Field label="Country">
-              <Input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} />
             </Field>
             <Field label="Phone">
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
@@ -507,12 +521,6 @@ export default function StoresPage() {
                 }}
               />
             </Field>
-            <Field label="Currency">
-              <Input value={form.currency} onChange={(event) => setForm({ ...form, currency: event.target.value })} />
-            </Field>
-            <Field label="Opening date">
-              <DatePicker value={form.openingDate} onChange={(val) => setForm({ ...form, openingDate: val })} allowClear />
-            </Field>
             <Field label="Notes" className="sm:col-span-2">
               <Textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
             </Field>
@@ -523,7 +531,7 @@ export default function StoresPage() {
                 <h3 className="text-sm font-semibold text-foreground">Bank, landlord and service details</h3>
                 <p className="mt-1 text-xs text-muted-foreground">Private values are encrypted and limited to finance and payroll roles.</p>
               </div>
-              {businessDetailsLoaded ? (
+              {businessDetails === "ready" ? (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="EIN">
                     <Input autoComplete="off" type="password" value={form.businessDetails.taxId} onChange={(event) => setBusinessDetail("taxId", event.target.value)} />
@@ -595,6 +603,8 @@ export default function StoresPage() {
                     <Textarea value={form.businessDetails.notes} onChange={(event) => setBusinessDetail("notes", event.target.value)} />
                   </Field>
                 </div>
+              ) : businessDetails === "loading" ? (
+                <p role="status" className="text-sm text-muted-foreground">Loading private details…</p>
               ) : (
                 <Alert tone="warning">Private details could not be loaded. Saving this form will leave them unchanged.</Alert>
               )}

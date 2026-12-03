@@ -276,6 +276,7 @@ model Company {
   exceptions       ReconciliationException[]
   settings         SystemSetting[]
   financialPeriods FinancialPeriod[]
+  importDrafts      ImportDraft[]
 
   @@index([active])
 }
@@ -403,6 +404,7 @@ model User {
   exceptionsResolved       ReconciliationException[] @relation("ExceptionResolvedBy")
   matchesCreated           ReconciliationMatch[]     @relation("MatchCreatedBy")
   matchesConfirmed         ReconciliationMatch[]     @relation("MatchConfirmedBy")
+  importDrafts             ImportDraft[]
   settingsUpdated          SystemSetting[]           @relation("SettingUpdatedBy")
 
   @@index([roleId, isActive])
@@ -1149,4 +1151,21 @@ model MonthlyClosing {
   reopenedBy   User?           @relation("MonthlyClosing_reopenedByIdToUser", fields: [reopenedById], references: [id])
 
   @@index([periodId])
+}
+
+
+model ImportDraft {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  ownerId     String
+  owner       User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  kind        String
+  fileName    String
+  fileHash    String
+  encrypted   String
+  createdAt   DateTime @default(now())
+
+  @@unique([ownerId, companyId, kind, fileHash])
+  @@index([ownerId, companyId, kind, createdAt])
 }

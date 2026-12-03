@@ -6,12 +6,13 @@ import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { PERMISSIONS } from "@/lib/constants";
 import { canAccessStore, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { parseAmountCell, parseFlexibleDate, parseMonthName, parseMonthYear } from "@/server/import/tabular";
-import { assertCompanyAccess } from "@/server/access";
-import { createEmployee, createRecurring, createStore } from "@/server/services/masterData";
+import { assertCompanyAccess, assertStoreAccess } from "@/server/access";
+import { createEmployee, createRecurring, createStore, updateStore } from "@/server/services/masterData";
 import { createPayable } from "@/server/services/payables";
 import { recordPayment } from "@/server/services/payments";
-import { mergeStoreBusinessDetails } from "@/server/services/store-business-profile";
-import { IMPORT_FIELDS, type ImportEntity } from "@/lib/imports";
+import { getStoreBusinessDetails, mergeStoreBusinessDetails, parseStoreRent } from "@/server/services/store-business-profile";
+import { isUSState, normalizeUSState } from "@/lib/us-states";
+import { IMPORT_FIELDS, STORE_DETAIL_FIELDS, type ImportEntity } from "@/lib/imports";
 
 const PERMISSION_BY_ENTITY: Record<ImportEntity, string> = {
   stores: PERMISSIONS.STORE_MANAGE,
@@ -35,8 +36,11 @@ export interface SheetImportInput {
 
 interface RowResult {
   rowNumber: number;
-  status: "created" | "skipped" | "error";
+  status: "created" | "updated" | "skipped" | "error";
   message: string;
+  warning?: string;
+  missingStoreId?: boolean;
+  needsReview?: boolean;
 }
 
 const text = (value: unknown) => value === null || value === undefined ? "" : String(value).trim();
@@ -55,6 +59,9 @@ function validateInput(input: SheetImportInput) {
     if (!allowed.has(field) || !Number.isInteger(index) || index < 0 || index >= input.headers.length) {
       throw new ApiError(400, "Column mapping is invalid", "invalid_mapping");
     }
+  }
+  if (input.entity === "stores" && input.mapping.name === undefined && input.mapping.addressLine1 === undefined && input.mapping.code === undefined) {
+    throw new ApiError(400, "Match a store address, name, or code before importing", "missing_mapping");
   }
   const missing = IMPORT_FIELDS[input.entity].filter((field) =>
     field.required && input.mapping[field.key] === undefined && !(field.key === "store" && input.defaultStoreId),
@@ -160,6 +167,12 @@ function resolveStoreByAddress(
   return matches[0];
 }
 
+function storeDetailsFromRow(input: SheetImportInput, get: (field: string) => unknown) {
+  return Object.fromEntries(STORE_DETAIL_FIELDS.map(({ key }) => [
+    key, text(get(key === "notes" && input.entity === "stores" ? "privateNotes" : key)),
+  ]));
+}
+
 function parseBoolean(value: unknown, fallback = true): boolean {
   if (value === null || value === undefined || text(value) === "") return fallback;
   const normalized = key(value);
@@ -196,20 +209,89 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
     const row = input.rows[index];
     const rowNumber = index + 2;
     if (!row.some((cell) => text(cell))) continue;
+    const warnings: string[] = [];
+    let missingStoreId = false;
     try {
       const get = (field: string) => selected(row, input.mapping, field);
       if (input.entity === "stores") {
-        const name = text(get("name"));
-        if (!name) throw new ApiError(400, "Store name is required", "invalid");
-        const code = text(get("code")) || stableImportCode(input.companyId, `${name}|${text(get("city"))}|${text(get("postalCode"))}`, "SHEET");
-        const duplicate = await prisma.store.findFirst({ where: { companyId: input.companyId, code }, select: { id: true } });
-        if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Store code ${code} already exists` }); continue; }
-        await createStore(user, {
-          companyId: input.companyId, code, name, storeNumber: text(get("storeNumber")), addressLine1: text(get("addressLine1")),
-          city: text(get("city")), state: text(get("state")), postalCode: text(get("postalCode")), country: text(get("country")),
+        const address = text(get("addressLine1"));
+        const addressParts = address.match(/^(.+?),\s*([^,]+),?\s+([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/);
+        const explicitState = text(get("state"));
+        const stateFromAddress = addressParts?.[3] ?? address.match(/\b([A-Za-z]{2})\s+\d{5}(?:-\d{4})?$/)?.[1] ?? "";
+        const state = normalizeUSState(explicitState || (isUSState(stateFromAddress) ? stateFromAddress : ""));
+        if (state && !isUSState(state)) throw new ApiError(400, "Check the state in this row", "invalid_state");
+        if (explicitState && isUSState(stateFromAddress) && normalizeUSState(stateFromAddress) !== state) {
+          throw new ApiError(400, "The state column does not match the address", "invalid_state");
+        }
+        const name = text(get("name")) || addressParts?.[1] || address || text(get("code"));
+        if (!name) throw new ApiError(400, "Enter a store address, name, or code", "invalid");
+        const suppliedId = text(get("code")) || text(get("storeNumber"));
+        const code = (suppliedId || stableImportCode(input.companyId, `${addressKey(address || name)}|${state}|${text(get("postalCode"))}`, "SHEET")).toUpperCase();
+        const addressId = addressKey(address);
+        const matches = stores.filter((store) =>
+          store.code.toUpperCase() === code || (suppliedId && key(store.storeNumber) === key(suppliedId)) ||
+          (addressId && normalizeUSState(store.state ?? "") === state &&
+            [[store.addressLine1], [store.addressLine1, store.city, store.state, store.postalCode]]
+              .some((parts) => addressKey(parts.filter(Boolean).join(" ")) === addressId)),
+        );
+        if (matches.length > 1) throw new ApiError(400, "The code and address match different stores. Review this row.", "ambiguous_store");
+        const match = matches[0];
+        if (match?.state && state && normalizeUSState(match.state) !== state) throw new ApiError(400, "The store code belongs to a different state", "store_conflict");
+        missingStoreId = !suppliedId && !match?.storeNumber;
+        if (missingStoreId) warnings.push(`Add the store ID for ${name} in Stores.`);
+        const details = storeDetailsFromRow(input, get);
+        if (!state && !match?.state) warnings.push("Add the state to include this store in state reports.");
+        if (!match && input.mapping.rentAmount !== undefined && !details.rentAmount) warnings.push("Add monthly rent before setting up a rent bill.");
+        if (details.rentAmount) {
+          try {
+            parseStoreRent(details.rentAmount);
+          } catch {
+            warnings.push("Monthly rent needs review. The sheet did not contain a single positive amount.");
+            details.rentAmount = "";
+          }
+        }
+        const hasDetails = Object.values(details).some(Boolean);
+        if (hasDetails && !hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE)) {
+          throw new ApiError(403, "You do not have permission to import private store details", "forbidden");
+        }
+        if (match) {
+          assertStoreAccess(user, match.id);
+          if (importedDetailStores.has(match.id)) throw new ApiError(400, "This store appears more than once in the worksheet", "duplicate_store");
+          const fields = {
+            ...(suppliedId && suppliedId !== match.storeNumber ? { storeNumber: suppliedId } : {}),
+            ...(text(get("name")) && text(get("name")) !== match.name ? { name: text(get("name")) } : {}),
+            ...(!match.addressLine1 && address ? { addressLine1: addressParts?.[1] || address } : {}),
+            ...(!match.state && state ? { state } : {}),
+            ...(!match.city && (text(get("city")) || addressParts?.[2]) ? { city: text(get("city")) || addressParts?.[2] } : {}),
+            ...(!match.postalCode && (text(get("postalCode")) || addressParts?.[4]) ? { postalCode: text(get("postalCode")) || addressParts?.[4] } : {}),
+          };
+          if (!hasDetails && Object.keys(fields).length === 0) {
+            results.push({ rowNumber, status: "skipped", message: "This store already exists", warning: warnings.join(" ") || undefined, missingStoreId });
+            continue;
+          }
+          if (hasDetails) {
+            const current = await getStoreBusinessDetails(user, match.id);
+            const incoming = Object.fromEntries(Object.entries(details).filter(([, value]) => value));
+            await updateStore(user, match.id, { ...fields, businessDetails: { ...current, ...incoming } }, { registerOperatingAccount: Boolean(details.operatingBankAccount) });
+          } else {
+            await updateStore(user, match.id, fields);
+          }
+          importedDetailStores.add(match.id);
+          results.push({ rowNumber, status: "updated", message: "Store details updated", warning: warnings.join(" ") || undefined, missingStoreId });
+          continue;
+        }
+        const city = text(get("city")) || addressParts?.[2] || "";
+        const postalCode = text(get("postalCode")) || addressParts?.[4] || "";
+        const addressLine1 = addressParts?.[1] || address;
+        const created = await createStore(user, {
+          companyId: input.companyId, code, name, storeNumber: suppliedId, addressLine1,
+          city, state, postalCode, country: text(get("country")),
           phone: text(get("phone")), email: text(get("email")), status: enumChoice(get("status"), { active: "ACTIVE", open: "ACTIVE", inactive: "INACTIVE", closed: "CLOSED" }, "ACTIVE"),
           openingDate: dateValue(get("openingDate"), "Opening date"), notes: text(get("notes")),
-        });
+          ...(hasDetails ? { businessDetails: details } : {}),
+        }, { registerOperatingAccount: Boolean(details.operatingBankAccount) });
+        stores.push({ ...created, code, storeNumber: suppliedId || null, currency: "USD", addressLine1, addressLine2: null, city, state, postalCode });
+        if (hasDetails) importedDetailStores.add(created.id);
       } else if (input.entity === "employees") {
         const name = text(get("name"));
         const store = text(get("store"))
@@ -249,33 +331,7 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         if (!address && !text(get("store"))) throw new ApiError(400, "Store address is required to match this row", "invalid_store_address");
         if (importedDetailStores.has(store.id)) throw new ApiError(400, "This store appears more than once in the workbook", "duplicate_store_details");
         importedDetailStores.add(store.id);
-        const providerHeader = input.mapping.paymentProviderAccount === undefined ? "" : input.headers[input.mapping.paymentProviderAccount];
-        const securityHeader = input.mapping.securityAccount === undefined ? "" : input.headers[input.mapping.securityAccount];
-        await mergeStoreBusinessDetails(user, store.id, {
-          taxId: text(get("taxId")),
-          paymentProvider: text(get("paymentProvider")) || (/^vikpay$/i.test(providerHeader) ? "Vikpay" : /^tsp id$/i.test(providerHeader) ? "TSP" : ""),
-          paymentProviderAccount: text(get("paymentProviderAccount")),
-          operatingBankName: text(get("operatingBankName")),
-          operatingBankAccount: text(get("operatingBankAccount")),
-          operatingBankRouting: text(get("operatingBankRouting")),
-          landlordContact: text(get("landlordContact")),
-          landlordInfo: text(get("landlordInfo")),
-          landlordPayee: text(get("landlordPayee")),
-          landlordBankName: text(get("landlordBankName")),
-          landlordBankAccount: text(get("landlordBankAccount")),
-          landlordBankRouting: text(get("landlordBankRouting")),
-          rentAmount: text(get("rentAmount")),
-          securityProvider: text(get("securityProvider")) || (/^adt$/i.test(securityHeader) ? "ADT" : ""),
-          securityAccount: text(get("securityAccount")),
-          electricityProvider: text(get("electricityProvider")),
-          electricityAccount: text(get("electricityAccount")),
-          internetProvider: text(get("internetProvider")),
-          internetAccount: text(get("internetAccount")),
-          spectrumAccount: text(get("spectrumAccount")),
-          spectrumPassword: text(get("spectrumPassword")),
-          intercomPin: text(get("intercomPin")),
-          notes: text(get("notes")),
-        });
+        await mergeStoreBusinessDetails(user, store.id, storeDetailsFromRow(input, get));
       } else if (input.entity === "recurring") {
         const store = findNamed(stores, get("store"), "Store");
         const category = findNamed(categories, get("category"), "Category");
@@ -286,7 +342,7 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         const frequency = enumChoice(get("frequency"), { weekly: "WEEKLY", monthly: "MONTHLY", quarterly: "QUARTERLY", semiannual: "SEMI_ANNUAL", annual: "ANNUAL", yearly: "ANNUAL" }, "MONTHLY");
         const expenseType = enumChoice(get("expenseType"), { fixed: "FIXED", variable: "VARIABLE", onetime: "ONE_TIME", once: "ONE_TIME" }, "FIXED");
         const defaultAmountCents = amountValue(get("amount"), "Default amount", expenseType === "FIXED");
-        const startDate = dateValue(get("startDate"), "Start date") ?? new Date().toISOString();
+        const startDate = dateValue(get("startDate"), "Start date", true)!;
         const startDateOnly = parseDateOnly(startDate);
         const duplicate = await prisma.recurringExpenseTemplate.findFirst({
           where: { companyId: input.companyId, storeId: store.id, categoryId: category.id, vendorId, frequency: frequency as never, name: { equals: name, mode: "insensitive" }, startDate: startDateOnly },
@@ -294,7 +350,7 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         });
         if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Recurring expense “${name}” already exists for this store` }); continue; }
         const dueDayText = text(get("dueDay"));
-        const dueDay = dueDayText ? Number(dueDayText) : 10;
+        const dueDay = Number(dueDayText);
         if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) throw new ApiError(400, "Due day must be from 1 to 31", "invalid_due_day");
         await createRecurring(user, {
           companyId: input.companyId, storeId: store.id, categoryId: category.id, vendorId, bankAccountId, name, expenseType,
@@ -337,6 +393,7 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         const amountCents = amountValue(get("amount"), "Payment amount", true)!;
         const paymentDate = dateValue(get("paymentDate"), "Payment date", true)!;
         const bankAccountId = text(get("bankAccount")) ? findNamed(bankAccounts.map((account) => ({ id: account.id, name: account.nickname, code: account.last4 })), get("bankAccount"), "Bank account").id : null;
+        if (!text(get("method"))) throw new ApiError(400, "Choose the payment method before recording this payment", "missing_method");
         await recordPayment(user, {
           payableIds: [candidates[0].id], amountCents, paymentDate: parseDateOnly(paymentDate),
           method: enumChoice(get("method"), paymentMethods, "ACH") as never,
@@ -344,16 +401,18 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
           transactionRef: text(get("transactionRef")) || null, memo: text(get("memo")) || null,
         });
       }
-      results.push({ rowNumber, status: "created", message: "Imported" });
+      results.push({ rowNumber, status: "created", message: "Imported", warning: warnings.join(" ") || undefined, missingStoreId });
     } catch (error) {
-      const message = error instanceof ApiError ? error.message : error instanceof Error ? error.message : "This row could not be imported";
-      results.push({ rowNumber, status: "error", message });
+      const message = error instanceof ApiError ? error.message : "This row could not be imported. Check the values and try again.";
+      const needsReview = error instanceof ApiError && error.status >= 400 && error.status < 500 && !error.code.startsWith("duplicate") && !["forbidden", "store_forbidden"].includes(error.code);
+      results.push({ rowNumber, status: "error", message, needsReview });
     }
   }
 
   return {
     results,
     created: results.filter(({ status }) => status === "created").length,
+    updated: results.filter(({ status }) => status === "updated").length,
     skipped: results.filter(({ status }) => status === "skipped").length,
     errors: results.filter(({ status }) => status === "error").length,
   };

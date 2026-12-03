@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { Check, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
@@ -31,6 +31,7 @@ interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
   loading?: boolean;
+  loadingLabel?: string;
   success?: boolean;
   successLabel?: string;
 }
@@ -43,6 +44,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       size,
       type = "button",
       loading = false,
+      loadingLabel = "Working…",
       success = false,
       successLabel = "Saved",
       children,
@@ -53,37 +55,29 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     },
     ref,
   ) => {
-    const [useCount, setUseCount] = React.useState(0);
-
     return (
       <button
         ref={ref}
         type={type}
         disabled={disabled || loading}
         aria-busy={loading || undefined}
-        aria-label={success ? successLabel : ariaLabel}
-        aria-live={success ? "polite" : undefined}
-        data-confirmed={success ? "true" : undefined}
-        data-use-count={Math.min(useCount, 5)}
-        onClick={(event) => {
-          setUseCount((count) => Math.min(count + 1, 5));
-          onClick?.(event);
-        }}
+        aria-label={loading ? loadingLabel : success ? successLabel : ariaLabel}
+        onClick={onClick}
         className={cn(
           buttonVariants({ variant, size }),
-          success && "bg-success text-success-foreground shadow-neu-inset disabled:opacity-100",
+          loading && "disabled:opacity-100",
+          success && !loading && "bg-success text-success-foreground shadow-neu-inset disabled:opacity-100",
           className,
         )}
         {...props}
       >
+        <span className={cn("inline-flex min-w-0 items-center gap-2", (loading || success) && "invisible")} aria-hidden={loading || success || undefined}>{children}</span>
         {(loading || success) && (
-          <span className="button-state-icon" data-loading={loading} data-success={success} aria-hidden="true">
-            <Loader2 className="button-loading-icon animate-spin" strokeWidth={1.75} />
-            <Check className="button-success-icon" strokeWidth={2} />
+          <span role="status" className="absolute inset-0 flex items-center justify-center gap-1.5 overflow-hidden px-1 text-xs">
+            {loading && <Loader2 className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />}
+            <span className="truncate">{loading ? loadingLabel : successLabel}</span>
           </span>
         )}
-        <span className="button-label" aria-hidden={success || undefined}>{children}</span>
-        <span className="button-confirmation" aria-hidden="true">{successLabel}</span>
       </button>
     );
   },

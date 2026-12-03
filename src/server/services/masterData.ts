@@ -1,4 +1,5 @@
 import { randomBytes } from "crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
@@ -163,7 +164,34 @@ export async function listStores(user: AuthUser, companyId: string) {
   });
 }
 
-export async function createStore(auth: AuthUser, input: Record<string, unknown>) {
+async function registerStoreOperatingAccount(
+  tx: Prisma.TransactionClient,
+  auth: AuthUser,
+  store: { id: string; companyId: string; name: string; currency: string },
+  details: ReturnType<typeof normalizeStoreBusinessDetails>,
+) {
+  if (!hasPermission(auth, PERMISSIONS.BANKACCOUNT_MANAGE)) return;
+  const account = details.operatingBankAccount.trim();
+  if (!/^\d[\d -]*$/.test(account)) return;
+  const digits = account.replace(/\D/g, "");
+  if (digits.length < 4 || digits.length > 34) return;
+  const last4 = digits.slice(-4);
+  const existing = await tx.bankAccount.findFirst({ where: { companyId: store.companyId, storeId: store.id, last4 } });
+  if (existing) return;
+  const created = await tx.bankAccount.create({
+    data: {
+      companyId: store.companyId, storeId: store.id, currency: store.currency,
+      nickname: `${store.name} operating account`, institution: details.operatingBankName,
+      type: "OTHER", last4, maskedNumber: `••••${last4}`,
+    },
+  });
+  await writeAudit({
+    userId: auth.id, userEmail: auth.email, action: "BANK_ACCOUNT_CREATED",
+    entityType: "BankAccount", entityId: created.id, after: created,
+  }, tx);
+}
+
+export async function createStore(auth: AuthUser, input: Record<string, unknown>, options?: { registerOperatingAccount?: boolean }) {
   actor(auth, PERMISSIONS.STORE_MANAGE);
   const companyId = requireText(input.companyId, "Company");
   assertCompanyAccess(auth, companyId);
@@ -171,8 +199,8 @@ export async function createStore(auth: AuthUser, input: Record<string, unknown>
   if (!company) throw new ApiError(404, "Company not found", "not_found");
   const code = (optionalText(input.code) ?? internalCode("ST")).toUpperCase();
   const openingDate = input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
-  const state = normalizeUSState(requireText(input.state, "State"));
-  if (!isUSState(state)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
+  const state = normalizeUSState(optionalText(input.state) ?? "") || null;
+  if (state && !isUSState(state)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
   const store = await prisma.$transaction(async (tx) => {
     const created = await tx.store.create({
       data: {
@@ -200,6 +228,7 @@ export async function createStore(auth: AuthUser, input: Record<string, unknown>
       actor(auth, PERMISSIONS.STORE_DETAILS_MANAGE);
       const details = normalizeStoreBusinessDetails(input.businessDetails);
       if (hasStoreBusinessDetails(details)) await saveStoreBusinessDetails(tx, created.id, details);
+      if (options?.registerOperatingAccount) await registerStoreOperatingAccount(tx, auth, created, details);
     }
     await writeAudit({
       userId: auth.id,
@@ -214,13 +243,13 @@ export async function createStore(auth: AuthUser, input: Record<string, unknown>
   return { id: store.id, name: store.name };
 }
 
-export async function updateStore(auth: AuthUser, storeId: string, input: Record<string, unknown>) {
+export async function updateStore(auth: AuthUser, storeId: string, input: Record<string, unknown>, options?: { registerOperatingAccount?: boolean }) {
   actor(auth, PERMISSIONS.STORE_MANAGE);
   const before = await prisma.store.findUnique({ where: { id: storeId } });
   if (!before) throw new ApiError(404, "Store not found", "not_found");
   assertCompanyAccess(auth, before.companyId);
   assertStoreAccess(auth, storeId);
-  const state = input.state === undefined ? before.state : normalizeUSState(requireText(input.state, "State"));
+  const state = input.state === undefined ? before.state : (normalizeUSState(optionalText(input.state) ?? "") || null);
   if (state && !isUSState(state)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
   const openingDate = input.openingDate === undefined ? before.openingDate : input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
   const closingDate = input.closingDate === undefined ? before.closingDate : input.closingDate ? parseDateOnly(String(input.closingDate)) : null;
@@ -252,6 +281,7 @@ export async function updateStore(auth: AuthUser, storeId: string, input: Record
       actor(auth, PERMISSIONS.STORE_DETAILS_MANAGE);
       const details = normalizeStoreBusinessDetails(input.businessDetails);
       await saveStoreBusinessDetails(tx, storeId, details);
+      if (options?.registerOperatingAccount) await registerStoreOperatingAccount(tx, auth, result, details);
     }
     await writeAudit({ userId: auth.id, userEmail: auth.email, action: "STORE_UPDATED", entityType: "Store", entityId: storeId, before, after: result }, tx);
     return result;

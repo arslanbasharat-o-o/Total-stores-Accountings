@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Download, FileSpreadsheet, Upload } from "lucide-react";
+import { SavedImportFiles } from "@/components/imports/saved-import-files";
 import { Alert, Button, Field, Modal, Select, Table, Td, Th, toast } from "@/components/ui";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
 import { IMPORT_FIELDS, type ImportEntity } from "@/lib/imports";
@@ -24,9 +25,12 @@ interface StoreOption {
 interface ImportResult {
   fileName: string;
   created: number;
+  updated: number;
   skipped: number;
   errors: number;
-  results: { rowNumber: number; status: "created" | "skipped" | "error"; message: string }[];
+  savedForReview: number;
+  reviewSaveFailed?: boolean;
+  results: { rowNumber: number; status: "created" | "updated" | "skipped" | "error"; message: string; warning?: string; missingStoreId?: boolean }[];
 }
 
 function cellText(value: unknown) {
@@ -39,8 +43,8 @@ function cellText(value: unknown) {
 }
 
 function downloadErrorReport(results: ImportResult["results"]) {
-  const failed = results.filter((result) => result.status !== "created");
-  const csv = ["Row,Status,Details", ...failed.map((result) => [result.rowNumber, result.status, `"${result.message.replaceAll('"', '""')}"`].join(","))].join("\r\n");
+  const failed = results.filter((result) => result.status === "error" || result.status === "skipped" || result.warning);
+  const csv = ["Row,Status,Details", ...failed.map((result) => [result.rowNumber, result.status, `"${(result.warning ? result.message + ". " + result.warning : result.message).replaceAll('"', '""')}"`].join(","))].join("\r\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -53,12 +57,14 @@ export function SpreadsheetImportButton({
   entity,
   companyId,
   onDone,
+  includePrivateStoreDetails = true,
 }: {
   entity: ImportEntity;
   companyId: string;
   onDone: () => void | Promise<void>;
+  includePrivateStoreDetails?: boolean;
 }) {
-  const fields = IMPORT_FIELDS[entity];
+  const fields = IMPORT_FIELDS[entity].filter((field) => entity !== "stores" || includePrivateStoreDetails || (!field.sensitive && field.key !== "rentAmount"));
   const entityLabel = {
     stores: "stores",
     storeDetails: "store details",
@@ -126,8 +132,6 @@ export function SpreadsheetImportButton({
 
   const confirm = async () => {
     if (!file || !preview) return;
-    const missing = fields.filter((field) => field.required && mapping[field.key] === undefined && !(field.key === "store" && defaultStoreId));
-    if (missing.length) { setError(`Choose a column for ${missing.map(({ label }) => label).join(", ")}.`); return; }
     setBusy(true);
     setError(null);
     try {
@@ -141,9 +145,10 @@ export function SpreadsheetImportButton({
       const imported = await api.upload<ImportResult>("/api/imports/commit", form);
       setResult(imported);
       setImportResults((current) => [...current, imported]);
-      await onDone();
-      if (imported.errors === 0) toast.success(`Imported ${imported.created} ${entityLabel}`);
-      else toast.warning(`Imported ${imported.created}; review ${imported.errors} failed rows`);
+      void Promise.resolve().then(onDone).catch(() => toast.warning("Import saved. Refresh this page to see the latest records."));
+      if (imported.savedForReview) toast.warning(`${imported.savedForReview} rows saved for review`);
+      else if (imported.errors === 0) toast.success(`Imported ${imported.created + imported.updated} ${entityLabel}`);
+      else toast.warning(`Imported ${imported.created + imported.updated}; review ${imported.errors} failed rows`);
     } catch (err) {
       setError(formatApiError(err));
     } finally {
@@ -169,10 +174,11 @@ export function SpreadsheetImportButton({
   };
 
   const requiredMissing = fields.filter((field) => field.required && mapping[field.key] === undefined && !(field.key === "store" && defaultStoreId));
+  const unmappedCount = preview ? preview.headers.length - new Set(Object.values(mapping)).size : 0;
   const previewFields = fields.filter((field) => mapping[field.key] !== undefined).slice(0, 5);
   const sheetNeedsReview = Boolean(preview && selectedSheetName && selectedSheetName !== preview.sheetName);
   const aggregate = importResults.reduce((total, item) => ({
-    created: total.created + item.created,
+    created: total.created + item.created + item.updated,
     skipped: total.skipped + item.skipped,
     errors: total.errors + item.errors,
   }), { created: 0, skipped: 0, errors: 0 });
@@ -198,34 +204,40 @@ export function SpreadsheetImportButton({
           <>
             {sheetNames.length > 1 && <Button variant="secondary" onClick={() => review(file, selectedSheetName)} loading={busy} disabled={busy || !selectedSheetName || !sheetNeedsReview}>Read selected tab</Button>}
             <Button variant="secondary" onClick={() => { setPreview(null); setFiles([]); setFileIndex(0); setError(null); }} disabled={busy}>Choose another file</Button>
-            <Button onClick={confirm} loading={busy} disabled={busy || requiredMissing.length > 0 || sheetNeedsReview}>Import {preview.rows.length} rows</Button>
+            <Button onClick={confirm} loading={busy} loadingLabel="Saving…" disabled={busy || sheetNeedsReview}>{requiredMissing.length ? "Save for review" : `Import ${preview.rows.length} ${preview.rows.length === 1 ? "row" : "rows"}`}</Button>
           </>
         ) : (
           <>
             <Button variant="secondary" onClick={downloadTemplate}><Download className="size-4" /> Sample sheet</Button>
-            <Button onClick={() => review()} loading={busy} disabled={!file || busy}>Review sheet</Button>
+            <Button onClick={() => review()} loading={busy} loadingLabel="Reading…" disabled={!file || busy}>Review sheet</Button>
           </>
         )}
       >
         {error && <Alert tone="error" className="mb-4">{error}</Alert>}
+        {open && <SavedImportFiles companyId={companyId} kind={entity} file={!result ? file : null} refreshKey={importResults.length} />}
 
         {result ? (
           <div className="space-y-4">
-            <Alert tone={result.errors ? "warning" : "success"} title={result.errors ? "Import finished with rows to review" : "Import complete"}>
-              {result.created} added · {result.skipped} already in the system · {result.errors} need attention.
-              {files.length > 1 && <span className="block pt-1">File {fileIndex + 1} of {files.length} · Batch total: {aggregate.created} added, {aggregate.skipped} skipped, {aggregate.errors} with issues.</span>}
+            <Alert tone={result.errors || result.savedForReview ? "warning" : "success"} title={result.errors ? "Import finished with rows to review" : result.savedForReview && !result.created && !result.updated ? "Saved for review" : "Import complete"}>
+              {result.created} added · {result.updated} updated · {result.skipped} already in the system · {result.errors} need attention.
+              {files.length > 1 && <span className="block pt-1">File {fileIndex + 1} of {files.length} · Batch total: {aggregate.created} saved, {aggregate.skipped} skipped, {aggregate.errors} with issues.</span>}
             </Alert>
-            {result.results.some((row) => row.status !== "created") && (
+            {result.savedForReview > 0 && <Alert tone="warning">{result.savedForReview} {result.savedForReview === 1 ? "row was" : "rows were"} saved for review. Fill in the missing information before those rows can be used.</Alert>}
+            {result.reviewSaveFailed && <Alert tone="warning">Some rows could not be saved for review. Keep the original file and check the row report.</Alert>}
+            {result.results.some((row) => row.missingStoreId) && <Alert tone="warning">
+              Missing Store IDs: {result.results.filter((row) => row.missingStoreId).length}. Add them in Stores when you have them.
+            </Alert>}
+            {result.results.some((row) => row.status === "error" || row.status === "skipped" || row.warning) && (
               <div className="max-h-72 overflow-auto border-t border-border/60">
                 <Table>
                   <thead><tr><Th>Row</Th><Th>Status</Th><Th>Details</Th></tr></thead>
-                  <tbody>{result.results.filter((row) => row.status !== "created").slice(0, 30).map((row) => (
-                    <tr key={`${row.rowNumber}-${row.status}`}><Td>{row.rowNumber}</Td><Td className="capitalize">{row.status}</Td><Td className="whitespace-normal text-sm">{row.message}</Td></tr>
+                  <tbody>{result.results.filter((row) => row.status === "error" || row.status === "skipped" || row.warning).slice(0, 30).map((row) => (
+                    <tr key={`${row.rowNumber}-${row.status}`}><Td>{row.rowNumber}</Td><Td className="capitalize">{row.status}</Td><Td className="whitespace-normal text-sm">{row.message}{row.warning && <p className="mt-1 text-muted-foreground">{row.warning}</p>}</Td></tr>
                   ))}</tbody>
                 </Table>
               </div>
             )}
-            {result.results.filter((row) => row.status !== "created").length > 30 && <p className="text-xs text-muted-foreground">Showing the first 30 rows with issues.</p>}
+            {result.results.filter((row) => row.status === "error" || row.status === "skipped" || row.warning).length > 30 && <p className="text-xs text-muted-foreground">Showing the first 30 rows with issues.</p>}
           </div>
         ) : preview ? (
           <div className="space-y-5">
@@ -244,7 +256,10 @@ export function SpreadsheetImportButton({
               </div>
             )}
             {sheetNeedsReview && <Alert tone="warning">Read the selected worksheet before importing.</Alert>}
-            {!!preview.aiSuggestedFields && <Alert tone="info">OpenAI matched {preview.aiSuggestedFields} more columns from their headers. Check the suggested matches before importing.</Alert>}
+            {unmappedCount > 0 && <p className="text-xs text-muted-foreground">
+              Unmatched columns: {unmappedCount}. Match any that belong in the app. Unmatched columns are skipped.
+            </p>}
+            {!!preview.aiSuggestedFields && <Alert tone="info">We found more possible column matches. Review them before importing.</Alert>}
             {entity === "employees" && mapping.store === undefined && (
               <Field label="Store for these employees" hint="This worksheet has no store column. Choose where these employees belong.">
                 <Select value={defaultStoreId} onChange={(event) => setDefaultStoreId(event.target.value)}>
@@ -271,7 +286,7 @@ export function SpreadsheetImportButton({
                 </Field>
               ))}
             </div>
-            {requiredMissing.length > 0 && <Alert tone="warning">Choose columns for {requiredMissing.map(({ label }) => label).join(", ")} to continue.</Alert>}
+            {requiredMissing.length > 0 && <Alert tone="warning">Missing columns: {requiredMissing.map(({ label }) => label).join(", ")}. You can save this file for review.</Alert>}
             {preview.rows.length > 0 && previewFields.length > 0 && (
               <div className="overflow-hidden rounded-lg border border-border">
                 <div className="border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground">First {Math.min(5, preview.rows.length)} rows</div>

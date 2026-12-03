@@ -1,5 +1,8 @@
 "use client";
 
+import { SavedImportFiles } from "@/components/imports/saved-import-files";
+
+import { FilterPanel } from "@/components/filter-panel";
 import * as React from "react";
 import { Download, Search, Upload } from "lucide-react";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
@@ -185,32 +188,34 @@ export default function SalariesPage() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
             <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search employees" aria-label="Search salary records by employee" className="h-10 w-56 pl-9 text-sm" />
           </div>
-          <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
-            <option value="">All stores</option>
-            {stores.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
-          <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by salary status">
-            <option value="">All statuses</option>
-            <option value="ACTIVE">Active</option>
-            <option value="ADJUSTED">Adjusted</option>
-            <option value="CANCELLED">Cancelled</option>
-          </Select>
-          <OptionalPeriodPicker
-            month={month}
-            year={year}
-            from={dateFrom || undefined}
-            to={dateTo || undefined}
-            onChange={({ year: y, month: m, from, to }) => {
-              setYear(y);
-              setMonth(m);
-              setDateFrom(from ?? "");
-              setDateTo(to ?? "");
-            }}
-          />
+          <FilterPanel active={Boolean(storeId || status || month || dateFrom)}>
+            <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
+              <option value="">All stores</option>
+              {stores.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </Select>
+            <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by salary status">
+              <option value="">All statuses</option>
+              <option value="ACTIVE">Active</option>
+              <option value="ADJUSTED">Adjusted</option>
+              <option value="CANCELLED">Cancelled</option>
+            </Select>
+            <OptionalPeriodPicker
+              month={month}
+              year={year}
+              from={dateFrom || undefined}
+              to={dateTo || undefined}
+              onChange={({ year: y, month: m, from, to }) => {
+                setYear(y);
+                setMonth(m);
+                setDateFrom(from ?? "");
+                setDateTo(to ?? "");
+              }}
+            />
+          </FilterPanel>
         </div>
         {loading && !data ? (
           <LoadingBlock />
@@ -396,17 +401,14 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
 
   const doImport = async () => {
     if (!file || !preview) return;
-    if (preview.validCount === 0) {
-      setError("Fix the row issues above or choose another file. There are no valid salary records to import yet.");
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
-      const result = await api.upload<{ created: number; updated: number; adjusted: number; skipped: number; duplicateFile?: boolean; }>(
+      const result = await api.upload<{ created: number; updated: number; adjusted: number; skipped: number; savedForReview?: number; duplicateFile?: boolean; }>(
         "/api/salaries/import",
         buildForm(true),
       );
+      if (result.savedForReview) toast.warning(`${result.savedForReview} rows saved for review`);
       setDone(
         result.duplicateFile
           ? `File ${fileIndex + 1} of ${files.length}: this exact file was already imported.`
@@ -472,16 +474,17 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
           {!done && <Button
             onClick={preview && selectedSheetName === previewedSheetName ? doImport : doPreview}
             loading={busy}
-            disabled={busy || Boolean(done) || Boolean(preview && selectedSheetName === previewedSheetName && preview.validCount === 0)}
+            disabled={busy || Boolean(done)}
             success={Boolean(done)}
             successLabel="Imported"
           >
-            {preview ? selectedSheetName !== previewedSheetName ? "Read selected tab" : `Confirm import (${preview.validCount})` : "Review file"}
+            {preview ? selectedSheetName !== previewedSheetName ? "Read selected tab" : preview.validCount ? `Confirm import (${preview.validCount})` : "Save for review" : "Review file"}
           </Button>}
         </>
       }
     >
       <div className="space-y-3">
+        {open && <SavedImportFiles companyId={companyId} kind="salaries" file={done ? null : file} refreshKey={done ? fileIndex + 1 : 0} />}
         <StepProgress step={done ? 3 : preview ? 2 : 1} total={3} label={done ? "Import complete" : preview ? "Review salary records" : "Choose payroll file"} />
         {error && <Alert tone="error">{error}</Alert>}
         {done && <Alert tone="success">{done}{files.length > 1 && <span className="block pt-1">Batch so far: {batchTotals.created} created, {batchTotals.updated} updated, {batchTotals.adjusted} adjusted, {batchTotals.skipped} skipped.</span>}</Alert>}
@@ -543,7 +546,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
           </Field>
         )}
         {preview && selectedSheetName !== previewedSheetName && <Alert tone="warning">Read the selected worksheet before importing.</Alert>}
-        {aiSuggestedFields > 0 && <Alert tone="info">OpenAI matched {aiSuggestedFields} more columns from their headers. Check the results before importing.</Alert>}
+        {aiSuggestedFields > 0 && <Alert tone="info">We found more possible column matches. Review them before importing.</Alert>}
 
         {preview && (
           <div className="space-y-3">

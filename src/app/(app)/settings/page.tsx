@@ -4,6 +4,7 @@ import * as React from "react";
 import { AlertTriangle, Save, Trash2 } from "lucide-react";
 import { useApp } from "@/components/providers";
 import { UserAccessPanel } from "@/components/settings/user-access";
+import { AccessSummary } from "@/components/settings/access-summary";
 import { OpenAISettingsPanel } from "@/components/settings/openai-settings";
 import { Alert, Button, Card, CardHeader, Field, Input, LoadingBlock, Modal, PageHeader, TabNav, toast } from "@/components/ui";
 import { api, formatApiError, queryString } from "@/lib/client";
@@ -20,6 +21,7 @@ interface CleanupSummary {
 interface SettingsResponse {
   settings: Record<string, SettingValue>;
   cleanup: CleanupSummary;
+  build: { version: string; revision: string | null };
 }
 
 const EDITABLE_KEYS = [
@@ -40,6 +42,7 @@ const COUNT_LABELS: Record<string, string> = {
   statements: "Statements",
   transactions: "Statement transactions",
   salaryImports: "Salary imports",
+  importDrafts: "Saved import files",
 };
 
 function ToggleSetting({ label, checked, onChange, disabled }: {
@@ -80,6 +83,7 @@ export default function SettingsPage() {
   const canManageUsers = hasPermission(user, PERMISSIONS.USER_MANAGE);
   const [activeArea, setActiveArea] = React.useState<SettingsArea>("general");
   const [settings, setSettings] = React.useState<Record<string, SettingValue>>({});
+  const [build, setBuild] = React.useState<SettingsResponse["build"] | null>(null);
   const [summary, setSummary] = React.useState<CleanupSummary | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
@@ -96,6 +100,7 @@ export default function SettingsPage() {
       const response = await api.get<SettingsResponse>(`/api/settings${queryString({ companyId })}`);
       setSettings(response.settings);
       setSummary(response.cleanup);
+      setBuild(response.build);
       setError(null);
     } catch (err) {
       setError(formatApiError(err));
@@ -203,6 +208,17 @@ export default function SettingsPage() {
             </dl>
           </Card>
 
+          {build && (
+            <Card>
+              <CardHeader title="App version" />
+              <dl className="grid gap-4 p-5 sm:grid-cols-2">
+                <div><dt className="text-xs text-muted-foreground">Version</dt><dd className="mt-1 text-sm font-medium">v{build.version}</dd></div>
+                <div><dt className="text-xs text-muted-foreground">Build</dt><dd className="mt-1 font-mono text-sm" title={build.revision ?? undefined}>{build.revision?.slice(0, 12) ?? "Local development"}</dd></div>
+              </dl>
+            </Card>
+          )}
+          {!canViewUsers && <AccessSummary permissions={user.permissions} />}
+
           <Card>
             <CardHeader title="Bill defaults" />
             <div className="grid gap-4 p-5 sm:grid-cols-2 sm:items-start">
@@ -255,7 +271,12 @@ export default function SettingsPage() {
 
       {activeArea === "integrations" && canManage && <OpenAISettingsPanel />}
 
-      {activeArea === "users" && canViewUsers && <UserAccessPanel canManage={canManageUsers} />}
+      {activeArea === "users" && canViewUsers && (
+        <div className="space-y-4">
+          <UserAccessPanel canManage={canManageUsers} />
+          <AccessSummary permissions={user.permissions} />
+        </div>
+      )}
 
       {activeArea === "data" && canManage && summary && (
         <Card>

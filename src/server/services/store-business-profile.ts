@@ -57,7 +57,7 @@ function cleanText(value: unknown, label: string): string {
   return text;
 }
 
-function parseRent(value: unknown): number | null {
+export function parseStoreRent(value: unknown): number | null {
   const text = cleanText(value, "Monthly rent");
   if (!text) return null;
   const normalized = text.replace(/[$,\s]/g, "");
@@ -87,8 +87,8 @@ export async function saveStoreBusinessDetails(db: ProfileDb, storeId: string, v
     : null;
   return db.storeBusinessProfile.upsert({
     where: { storeId },
-    create: { storeId, dataEncrypted, rentAmountCents: parseRent(details.rentAmount) },
-    update: { dataEncrypted, rentAmountCents: parseRent(details.rentAmount) },
+    create: { storeId, dataEncrypted, rentAmountCents: parseStoreRent(details.rentAmount) },
+    update: { dataEncrypted, rentAmountCents: parseStoreRent(details.rentAmount) },
   });
 }
 
