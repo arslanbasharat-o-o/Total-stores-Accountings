@@ -32,9 +32,13 @@ COPY . .
 ARG DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build?schema=public
 ARG SESSION_SECRET=build-only-placeholder-secret-not-for-runtime
 ARG APP_URL=http://localhost:3000
+ARG APP_VERSION=development
+ARG GIT_SHA=local
 ENV DATABASE_URL=${DATABASE_URL}
 ENV SESSION_SECRET=${SESSION_SECRET}
 ENV APP_URL=${APP_URL}
+ENV APP_VERSION=${APP_VERSION}
+ENV GIT_SHA=${GIT_SHA}
 # Next.js does not require a public/ directory, but the runtime stage copies it.
 RUN mkdir -p public
 RUN npx prisma generate
@@ -44,6 +48,13 @@ RUN npm run build
 FROM base AS runner
 ENV NODE_ENV=production
 ENV PORT=3000
+ARG APP_VERSION=development
+ARG GIT_SHA=local
+ENV APP_VERSION=${APP_VERSION}
+ENV GIT_SHA=${GIT_SHA}
+LABEL org.opencontainers.image.source="https://github.com/arslanbasharat-o-o/Total-stores-Accountings" \
+      org.opencontainers.image.version=${APP_VERSION} \
+      org.opencontainers.image.revision=${GIT_SHA}
 
 RUN addgroup --system --gid 1001 nodejs \
  && adduser --system --uid 1001 nextjs

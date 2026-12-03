@@ -1,8 +1,8 @@
-name: CI
+name: CI and production delivery
 
 on:
   push:
-    branches: ["main"]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -11,14 +11,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: total-stores-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   checks:
     name: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:16-alpine
@@ -34,16 +34,18 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/total_stores_test?schema=public
-      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/total_stores_test?schema=public
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/total_stores_test?schema=public
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/total_stores_test?schema=public
       SESSION_SECRET: ci-only-session-secret-do-not-use-in-production
+      SETTINGS_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       APP_URL: http://localhost:3000
       STORAGE_DIR: ./storage/test-uploads
     steps:
       - name: Check out source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check commit subjects
         run: node .github/scripts/check-commit-subject.mjs
@@ -51,14 +53,40 @@ jobs:
       - name: Check package version
         run: node scripts/check-version.mjs
 
+      - name: Check release metadata
+        run: |
+          RELEASE_TAG="v$(node -p 'require("./package.json").version')" node scripts/validate-release.mjs
+          node scripts/check-release-tag.mjs "$GITHUB_SHA"
+
+      - name: Check migration safety
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+        run: |
+          base_sha="$PR_BASE_SHA"
+          if [[ -z "$base_sha" ]]; then
+            base_sha="$PUSH_BASE_SHA"
+          fi
+          if [[ -z "$base_sha" || "$base_sha" =~ ^0+$ ]]; then
+            base_sha="$(git rev-parse "${GITHUB_SHA}^" 2>/dev/null || true)"
+          fi
+          if [[ -z "$base_sha" ]]; then
+            echo "Cannot determine a base commit for migration safety checks." >&2
+            exit 1
+          fi
+          node scripts/check-migration-safety.mjs "$base_sha" "$GITHUB_SHA"
+
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce1
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Audit production dependencies
+        run: npm audit --audit-level=high
 
       - name: Generate Prisma client
         run: npx prisma generate
@@ -75,20 +103,35 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Build production app
-        run: npm run build
+      - name: Build the commit-specific production image
+        id: image
+        env:
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          app_version="$(node -p 'require("./package.json").version')"
+          image_ref="ghcr.io/arslanbasharat-o-o/total-stores-accountings:sha-${GITHUB_SHA}"
+          docker build \
+            --build-arg "APP_VERSION=$app_version" \
+            --build-arg "GIT_SHA=$GIT_SHA" \
+            --tag "$image_ref" \
+            .
+          echo "app_version=$app_version" >> "$GITHUB_OUTPUT"
+          echo "image_ref=$image_ref" >> "$GITHUB_OUTPUT"
 
-      - name: Build production Docker image
-        run: docker build --tag total-stores-management:ci .
-
-      - name: Start and check production container
+      - name: Smoke-test the production image
+        env:
+          APP_VERSION: ${{ steps.image.outputs.app_version }}
+          IMAGE_REF: ${{ steps.image.outputs.image_ref }}
         run: |
           docker run --detach --rm --name total-stores-smoke --network host \
             --env DATABASE_URL="$DATABASE_URL" \
             --env SESSION_SECRET="$SESSION_SECRET" \
+            --env SETTINGS_ENCRYPTION_KEY="$SETTINGS_ENCRYPTION_KEY" \
             --env APP_URL="$APP_URL" \
             --env STORAGE_DIR=/app/storage/uploads \
-            total-stores-management:ci \
+            --env APP_VERSION="$APP_VERSION" \
+            --env GIT_SHA="$GITHUB_SHA" \
+            "$IMAGE_REF" \
             sh -c 'npx prisma migrate deploy && npm start'
 
           cleanup() {
@@ -98,15 +141,187 @@ jobs:
           trap cleanup EXIT
 
           for attempt in $(seq 1 60); do
-            if curl --fail --silent http://127.0.0.1:3000/api/health; then
+            health="$(curl --fail --silent http://127.0.0.1:3000/api/health || true)"
+            if printf '%s' "$health" | jq -e \
+              --arg version "$APP_VERSION" \
+              --arg revision "$GITHUB_SHA" \
+              '.status == "ok" and .version == $version and .revision == $revision' >/dev/null; then
               exit 0
             fi
             if ! docker inspect --format='{{.State.Running}}' total-stores-smoke | grep -qx true; then
-              echo "The production container exited before it became healthy." >&2
+              echo "The production container exited before becoming healthy." >&2
               exit 1
             fi
             sleep 2
           done
-
-          echo "The production container did not become healthy within 120 seconds." >&2
+          echo "The production image did not report the expected health and version." >&2
           exit 1
+
+      - name: Package and checksum the deployment artifact
+        if: github.event_name != 'pull_request'
+        env:
+          APP_VERSION: ${{ steps.image.outputs.app_version }}
+          IMAGE_REF: ${{ steps.image.outputs.image_ref }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/deployment-artifact"
+          docker save --output "$RUNNER_TEMP/deployment-artifact/production-image.tar" "$IMAGE_REF"
+          checksum="$(sha256sum "$RUNNER_TEMP/deployment-artifact/production-image.tar" | cut -d ' ' -f 1)"
+          printf '%s  production-image.tar\n' "$checksum" > "$RUNNER_TEMP/deployment-artifact/production-image.tar.sha256"
+          jq -n \
+            --arg image "$IMAGE_REF" \
+            --arg version "$APP_VERSION" \
+            --arg revision "$GITHUB_SHA" \
+            --arg checksum "$checksum" \
+            '{image: $image, version: $version, revision: $revision, artifactSha256: $checksum}' \
+            > "$RUNNER_TEMP/deployment-artifact/deployment-manifest.json"
+
+      - name: Upload immutable deployment artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd92
+        with:
+          name: production-image-${{ github.sha }}
+          path: ${{ runner.temp }}/deployment-artifact/
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: false
+
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          languages: javascript-typescript
+
+      - name: Analyze source
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          category: /language:javascript-typescript
+          upload: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+
+  deploy:
+    name: deploy
+    needs: [checks, codeql]
+    if: >-
+      github.repository == 'arslanbasharat-o-o/Total-stores-Accountings' &&
+      github.ref == 'refs/heads/main' &&
+      vars.PRODUCTION_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: production
+      url: https://totalmanagement.txparts.io
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out deployment scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download the exact commit artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef83333
+        with:
+          name: production-image-${{ github.sha }}
+          path: ${{ runner.temp }}/deployment-artifact
+
+      - name: Verify artifact checksum and metadata
+        id: artifact
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_IMAGE: ghcr.io/arslanbasharat-o-o/total-stores-accountings:sha-${{ github.sha }}
+        run: |
+          expected_version="$(node -p 'require("./package.json").version')"
+          cd "$RUNNER_TEMP/deployment-artifact"
+          sha256sum --check production-image.tar.sha256
+          jq -e \
+            --arg revision "$EXPECTED_SHA" \
+            --arg image "$EXPECTED_IMAGE" \
+            --arg version "$expected_version" \
+            '.revision == $revision and .image == $image and .version == $version' \
+            deployment-manifest.json >/dev/null
+          manifest_sha="$(jq -r '.artifactSha256' deployment-manifest.json)"
+          actual_sha="$(sha256sum production-image.tar | cut -d ' ' -f 1)"
+          [[ "$manifest_sha" == "$actual_sha" ]]
+          echo "app_version=$(jq -r '.version' deployment-manifest.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare pinned SSH access
+        env:
+          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$PRODUCTION_SSH_PRIVATE_KEY" ]]; then
+            echo "Configure PRODUCTION_SSH_PRIVATE_KEY in the production environment." >&2
+            exit 1
+          fi
+          install -m 700 -d "$RUNNER_TEMP/production-ssh"
+          install -m 600 .github/deploy/production_known_hosts "$RUNNER_TEMP/production-ssh/known_hosts"
+          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/production-ssh/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/production-ssh/id_ed25519"
+          ssh-keygen -lf "$RUNNER_TEMP/production-ssh/known_hosts" >/dev/null
+
+      - name: Deploy and verify production
+        env:
+          DEPLOY_HOST: 179.236.228.119
+          DEPLOY_USER: totalstores-deploy
+          SSH_KEY_PATH: ${{ runner.temp }}/production-ssh/id_ed25519
+          SSH_KNOWN_HOSTS: ${{ runner.temp }}/production-ssh/known_hosts
+          APP_VERSION: ${{ steps.artifact.outputs.app_version }}
+          GIT_SHA: ${{ github.sha }}
+          IMAGE_REF: ghcr.io/arslanbasharat-o-o/total-stores-accountings:sha-${{ github.sha }}
+          PUBLIC_HEALTH_URL: https://totalmanagement.txparts.io/api/health
+        run: scripts/deploy-production.sh "$RUNNER_TEMP/deployment-artifact"
+
+  release:
+    name: release
+    needs: [deploy]
+    if: needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out deployed source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Validate and publish the deployed version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          RELEASE_TAG="v$(node -p 'require("./package.json").version')"
+          export RELEASE_TAG
+          node scripts/check-version.mjs
+          node scripts/validate-release.mjs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null; then
+            tag_sha="$(git rev-list -n 1 "$RELEASE_TAG")"
+            [[ "$tag_sha" == "$GIT_SHA" ]] || {
+              echo "Existing $RELEASE_TAG points to a different commit." >&2
+              exit 1
+            }
+          else
+            git tag -a "$RELEASE_TAG" "$GIT_SHA" -m "Release $RELEASE_TAG"
+          fi
+          git push origin "refs/tags/$RELEASE_TAG"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "GitHub release $RELEASE_TAG already exists."
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --generate-notes
+          fi

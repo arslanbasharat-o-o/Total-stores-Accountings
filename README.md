@@ -31,15 +31,13 @@ For Docker Compose, production setup, or first-time server deployment, follow th
 
 ## Check changes and deploy
 
-Open a pull request to `main`. Required CI applies database migrations, runs lint, typecheck and tests, builds the app and Docker image, then starts the image against the CI database and checks `/api/health`. Merge only when the required `checks` status passes.
-
-Deployment is a manual server step after `main` is green:
-
-```bash
-./scripts/deploy-server.sh
-```
-
-The script only updates a clean checkout on `main`. It fast-forwards from GitHub and rebuilds the app with Docker Compose.
+Open a pull request to `main`. CI runs migration safety checks, lint, typecheck,
+tests, dependency auditing, CodeQL, and a production-image health check. A merge
+to `main` builds one commit-specific image artifact. Production deploys that
+artifact only when CI and CodeQL pass for the same commit and the
+`PRODUCTION_DEPLOY_ENABLED` repository variable is `true`. The deploy job checks
+the public health endpoint and exact version before creating the matching GitHub
+release. See [the deployment guide](docs/deployment.md) for setup and recovery.
 
 ## Common commands
 
