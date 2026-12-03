@@ -21,7 +21,7 @@ docker run --name "$upload_container" --network none --entrypoint sh \
   -v "$upload_fixture:/app/storage/uploads" "$db_image" \
   -ec 'printf "upload probe" > /app/storage/uploads/probe.txt'
 
-create_backup "$upload_container" "$TEST_DB_CONTAINER" "$GITHUB_SHA" "$scratch"
+backup_if_needed "$upload_container" "$TEST_DB_CONTAINER" "$GITHUB_SHA" "$scratch"
 mkdir "$scratch/restore"
 tar -xf "$scratch/pre-deploy.tar" -C "$scratch/restore"
 cd "$scratch/restore"

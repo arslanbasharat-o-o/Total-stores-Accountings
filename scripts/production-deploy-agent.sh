@@ -95,6 +95,31 @@ create_backup() {
   printf 'Verified PostgreSQL and uploads backup is ready.\n'
 }
 
+backup_if_needed() {
+  local app_id="$1" db_id="$2" sha="$3" backup_dir="$4"
+  local db_image db_rows upload_entries
+
+  # Check exact rows and include account and configuration data.
+  db_rows="$(docker exec -i "$db_id" bash -ec \
+    'exec psql -X -qAt --set=ON_ERROR_STOP=1 --username="$POSTGRES_USER" --dbname="$POSTGRES_DB"' <<'SQL'
+SELECT format('SELECT 1 WHERE EXISTS (SELECT FROM %I.%I);', schemaname, tablename)
+FROM pg_catalog.pg_tables
+WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
+\gexec
+SQL
+)"
+  db_image="$(docker inspect --format '{{.Image}}' "$db_id")"
+  upload_entries="$(docker run --rm --network none --read-only --user 0:0 \
+    --volumes-from "$app_id:ro" --entrypoint find "$db_image" \
+    /app/storage/uploads -mindepth 1 -print -quit)"
+
+  if [[ -n "$db_rows" || -n "$upload_entries" ]]; then
+    create_backup "$app_id" "$db_id" "$sha" "$backup_dir"
+  else
+    printf 'The database and uploads are empty; no new backup is needed.\n'
+  fi
+}
+
 wait_for_health() {
   local image="$1"
   local expected_version="${2:-}"
@@ -214,7 +239,7 @@ deploy_image() {
 
   # Pause writes so PostgreSQL and the uploaded files represent the same app state.
   docker stop --time 60 "$container_id" >/dev/null
-  create_backup "$container_id" "$db_id" "$sha" "$BACKUP_DIR"
+  backup_if_needed "$container_id" "$db_id" "$sha" "$BACKUP_DIR"
   write_release_override "$image"
   if ! compose up --detach --no-build --no-deps app; then
     printf 'New container did not start; restoring its previous app image.\n' >&2
@@ -257,8 +282,7 @@ finalize_deployment() {
   done < <(docker image ls --no-trunc --format '{{.ID}} {{.Repository}}:{{.Tag}}')
 
   rm -f -- "$state_file"
-  rm -f -- "$BACKUP_FILE"
-  printf 'Health-verified application finalized and temporary backup removed.\n'
+  printf 'Health-verified application finalized. At most one verified backup is retained.\n'
 }
 
 main() {

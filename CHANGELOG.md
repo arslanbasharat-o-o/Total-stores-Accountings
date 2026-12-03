@@ -16,7 +16,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 ### Changed
 
 - Make date ranges easier to select and split key table details into clear columns.
-- Verify one temporary user-data backup before production updates.
+- Keep the latest verified user-data backup across production updates.
 
 ### Fixed
 
