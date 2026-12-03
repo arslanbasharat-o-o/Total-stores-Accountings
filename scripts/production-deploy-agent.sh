@@ -9,9 +9,16 @@ readonly STATE_DIR=/var/lib/total-stores-management-deploy
 readonly INCOMING_DIR="$PROJECT_DIR/.incoming"
 readonly IMAGE_REPOSITORY=ghcr.io/arslanbasharat-o-o/total-stores-accountings
 readonly PROJECT_LABEL=total-stores-management
+readonly BACKUP_DIR="$STATE_DIR/backups"
+readonly BACKUP_FILE="$BACKUP_DIR/pre-deploy.tar"
 
 cleanup_archive=""
-trap 'if [[ -n "$cleanup_archive" ]]; then rm -f -- "$cleanup_archive"; fi' EXIT
+backup_stage=""
+cleanup() {
+  if [[ -n "$cleanup_archive" ]]; then rm -f -- "$cleanup_archive"; fi
+  if [[ -n "$backup_stage" ]]; then rm -rf -- "$backup_stage"; fi
+}
+trap cleanup EXIT
 
 fail() {
   printf 'Deployment helper: %s\n' "$*" >&2
@@ -54,6 +61,38 @@ app_container_id() {
   docker ps --all --quiet \
     --filter "label=com.docker.compose.project=$PROJECT_LABEL" \
     --filter "label=com.docker.compose.service=app" | head -n 1
+}
+
+check_mounts() {
+  local app_id="$1" db_id="$2"
+  [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/storage/uploads"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$app_id")" == volume:total-stores-management_uploads ]] || fail "unexpected uploads mount."
+  [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$db_id")" == volume:total-stores-management_pgdata ]] || fail "unexpected database mount."
+}
+
+create_backup() {
+  local app_id="$1" db_id="$2" sha="$3" backup_dir="$4"
+  local db_image
+  local database_script='exec "$1" --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" "${@:2}"'
+  backup_stage="$(mktemp -d "$backup_dir/.staging.XXXXXXXX")"
+  db_image="$(docker inspect --format '{{.Image}}' "$db_id")"
+  docker exec "$db_id" bash -ec "$database_script" backup pg_dump --format=custom > "$backup_stage/database.dump"
+  # Decode the whole dump, not just its table of contents.
+  docker exec -i "$db_id" pg_restore --exit-on-error --file=/dev/null < "$backup_stage/database.dump"
+  docker run --rm --network none --read-only --user 0:0 \
+    --volumes-from "$app_id:ro" --entrypoint tar "$db_image" \
+    -C /app/storage/uploads -cf - . > "$backup_stage/uploads.tar"
+  tar -tf "$backup_stage/uploads.tar" >/dev/null
+  printf '%s\n' "$sha" > "$backup_stage/deployment-sha"
+  (
+    cd "$backup_stage"
+    sha256sum database.dump uploads.tar deployment-sha > SHA256SUMS
+    tar -cf backup.tar database.dump uploads.tar deployment-sha SHA256SUMS
+    rm -- database.dump uploads.tar deployment-sha SHA256SUMS
+    tar -xf backup.tar
+    sha256sum --check --status SHA256SUMS
+  )
+  mv -fT -- "$backup_stage/backup.tar" "$backup_dir/pre-deploy.tar"
+  printf 'Verified PostgreSQL and uploads backup is ready.\n'
 }
 
 wait_for_health() {
@@ -122,8 +161,8 @@ restore_previous_app() {
     return 0
   fi
 
-  write_release_override "$state_old_ref"
-  if ! compose up --detach --no-build --no-deps app || ! wait_for_health "$state_old_ref"; then
+  write_release_override "$state_rollback_ref"
+  if ! compose up --detach --no-build --no-deps app || ! wait_for_health "$state_rollback_ref"; then
     fail "previous application image could not be restored; database migrations were left applied."
   fi
 
@@ -144,7 +183,7 @@ deploy_image() {
   local archive="$INCOMING_DIR/$sha.tar"
   local state_file="$STATE_DIR/release-$sha.state"
   local image="$IMAGE_REPOSITORY:sha-$sha"
-  local container_id old_ref old_id rollback_ref image_version image_revision image_source
+  local container_id db_id old_ref old_id rollback_ref image_version image_revision image_source
   cleanup_archive="$archive"
   [[ -f "$archive" && ! -L "$archive" ]] || fail "the uploaded deployment archive is missing or invalid."
   [[ ! -e "$state_file" ]] || fail "this commit already has an unfinished deployment; run rollback or finalize first."
@@ -160,6 +199,9 @@ deploy_image() {
 
   container_id="$(app_container_id)"
   [[ -n "$container_id" ]] || fail "the existing application container is missing."
+  db_id="$(docker ps --quiet --filter "label=com.docker.compose.project=$PROJECT_LABEL" --filter label=com.docker.compose.service=db)"
+  [[ -n "$db_id" && "$db_id" != *$'\n'* ]] || fail "expected exactly one running database container."
+  check_mounts "$container_id" "$db_id"
   old_ref="$(docker inspect --format '{{.Config.Image}}' "$container_id")"
   old_id="$(docker inspect --format '{{.Image}}' "$container_id")"
   rollback_ref="total-stores-management:rollback-$sha"
@@ -170,6 +212,9 @@ deploy_image() {
   chmod 0600 "$state_file.tmp"
   mv -f -- "$state_file.tmp" "$state_file"
 
+  # Pause writes so PostgreSQL and the uploaded files represent the same app state.
+  docker stop --time 60 "$container_id" >/dev/null
+  create_backup "$container_id" "$db_id" "$sha" "$BACKUP_DIR"
   write_release_override "$image"
   if ! compose up --detach --no-build --no-deps app; then
     printf 'New container did not start; restoring its previous app image.\n' >&2
@@ -197,11 +242,13 @@ finalize_deployment() {
   live_id="$(docker inspect --format '{{.Image}}' "$live_container")"
   new_id="$(docker image inspect --format '{{.Id}}' "$state_new_image")"
   [[ "$live_id" == "$new_id" ]] || fail "the live application image changed before finalization."
+  check_mounts "$live_container" "$(compose ps --quiet db)"
+  wait_for_health "$state_new_image" "$state_version" "$state_sha" || fail "application health changed before finalization."
 
   local candidate id reference
   while IFS=' ' read -r id reference; do
     [[ -n "$id" && -n "$reference" ]] || continue
-    if [[ "$reference" == "$IMAGE_REPOSITORY":sha-* || ( "$id" == "$state_old_id" && ( "$reference" == total-stores-management-app:* || "$reference" == "$state_rollback_ref" ) ) ]]; then
+    if [[ "$reference" == "$IMAGE_REPOSITORY":sha-* || "$reference" == total-stores-management:rollback-* || ( "$id" == "$state_old_id" && "$reference" == total-stores-management-app:* ) ]]; then
       [[ "$id" == "$live_id" ]] && continue
       candidate="$(docker ps --all --quiet --filter "ancestor=$id")"
       [[ -n "$candidate" ]] && continue
@@ -210,12 +257,18 @@ finalize_deployment() {
   done < <(docker image ls --no-trunc --format '{{.ID}} {{.Repository}}:{{.Tag}}')
 
   rm -f -- "$state_file"
-  printf 'Health-verified app image retained; unused superseded app images removed.\n'
+  rm -f -- "$BACKUP_FILE"
+  printf 'Health-verified application finalized and temporary backup removed.\n'
 }
 
 main() {
   require_root
+  umask 077
   check_project
+  install -d -o root -g root -m 0700 "$BACKUP_DIR"
+  exec 9>"$STATE_DIR/deploy.lock"
+  flock --exclusive --wait 300 9 || fail "another operation holds the deployment lock."
+  find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '.staging.*' -exec rm -rf -- {} +
   local action="${1:-}"
   shift || true
   case "$action" in
@@ -238,4 +291,6 @@ main() {
   esac
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

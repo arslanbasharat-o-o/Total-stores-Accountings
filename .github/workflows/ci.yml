@@ -56,7 +56,6 @@ jobs:
       - name: Check release metadata
         run: |
           RELEASE_TAG="v$(node -p 'require("./package.json").version')" node scripts/validate-release.mjs
-          node scripts/check-release-tag.mjs "$GITHUB_SHA"
 
       - name: Check migration safety
         env:
@@ -102,6 +101,11 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Rehearse database and upload backup recovery
+        env:
+          TEST_DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/check-production-backup.sh
 
       - name: Build the commit-specific production image
         id: image
@@ -258,6 +262,14 @@ jobs:
           [[ "$manifest_sha" == "$actual_sha" ]]
           echo "app_version=$(jq -r '.version' deployment-manifest.json)" >> "$GITHUB_OUTPUT"
 
+      - name: Confirm this commit is still on top of main
+        run: |
+          main_sha="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          [[ "$main_sha" == "$GITHUB_SHA" ]] || {
+            echo "A newer main commit superseded this deployment." >&2
+            exit 1
+          }
+
       - name: Prepare pinned SSH access
         env:
           PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
@@ -312,10 +324,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null; then
             tag_sha="$(git rev-list -n 1 "$RELEASE_TAG")"
-            [[ "$tag_sha" == "$GIT_SHA" ]] || {
-              echo "Existing $RELEASE_TAG points to a different commit." >&2
-              exit 1
-            }
+            if [[ "$tag_sha" != "$GIT_SHA" ]]; then
+              echo "$RELEASE_TAG was already published for an earlier commit. This update uses its own revision."
+              exit 0
+            fi
           else
             git tag -a "$RELEASE_TAG" "$GIT_SHA" -m "Release $RELEASE_TAG"
           fi

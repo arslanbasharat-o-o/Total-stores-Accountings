@@ -10,8 +10,8 @@ short-lived `codex/...` branch and pull request for each change. The `CI and
 production delivery` workflow runs migration safety checks, dependency audit,
 lint, typecheck, tests, production Docker build, container health/version smoke
 check, and CodeQL. The production job depends on successful `checks` and CodeQL
-jobs from the same workflow run and commit. CI blocks deployment if that app
-version was already released on a different commit.
+jobs from the same workflow run and commit. CI also rehearses restoring a
+PostgreSQL dump and uploaded file using disposable data.
 
 After a pull request merges to `main`, CI builds one Docker image tagged with
 that full commit SHA. It saves the image into a short-lived GitHub Actions
@@ -24,7 +24,9 @@ unset or `false` until the first-deployment plan is approved.
 The only job using the GitHub `production` Environment is `deploy`, so each
 release creates one production deployment record. After the server and public
 health endpoint report the exact package version and commit SHA, a later job
-creates the matching `vX.Y.Z` tag and GitHub Release. A failed check, image
+creates the matching `vX.Y.Z` tag and GitHub Release for a prepared version.
+Routine updates keep the package version and are tracked by their commit SHA.
+A failed check, image
 checksum, migration, startup, or health/version check blocks that release.
 
 ### Production setup and required secret
@@ -83,16 +85,30 @@ archive after deployment. Cleanup only targets unused images from this app's
 image repository and its superseded app image; it checks for containers using
 each image first.
 
-The current pending Prisma migration only adds nullable fields, one table and
-permission rows. It does not rewrite existing records. CI rejects edits to
-historical migrations and obvious destructive or data-rewriting SQL. This scan
-is a guardrail, not proof that arbitrary SQL is safe. Do not enable automatic
-deployment for a migration whose safety depends on a database backup or a data
-conversion plan. The current preference is to retain no backup files on the
-server. The deployment does not make backups and does not roll migrations back.
-If app verification fails, it restores the previous app image and leaves any
-successfully applied migration in place; this release's additive migration is
-compatible with the prior app.
+Before migrations run, the helper confirms both named volume mounts and stops
+only the application so uploads and database rows can be captured together.
+PostgreSQL stays running. This introduces a short maintenance window. The
+helper dumps PostgreSQL, reads the full dump with `pg_restore`, archives the
+read-only uploads mount, and verifies both files against their checksums.
+It atomically replaces its previous verified backup at
+`/var/lib/total-stores-management-deploy/backups/pre-deploy.tar` after the new
+backup passes verification. The file is root-only and remains on the VPS.
+
+A backup failure blocks the deployment and triggers application recovery. A
+failed deployment keeps the latest verified backup. Once the public endpoint
+reports the expected version and commit, finalization rechecks the app and
+its mounts and deletes the temporary backup. Cleanup covers this helper's
+backup file, staging directories, and unused app images.
+
+The pending Prisma migration adds nullable fields, a table, and permission rows.
+CI rejects edits to historical migrations and common destructive or rewriting
+SQL. Review migrations for backward compatibility before merging. Automatic
+rollback restores the previous app image. It leaves applied database migrations
+in place. For a database recovery, stop the app, extract the backup in a private
+directory, run `sha256sum --check SHA256SUMS`, and first restore the dump and
+uploads into isolated recovery targets. Preserve the server's existing
+encryption key and review any writes made after the backup before replacing
+live data.
 
 On a deployment failure, the workflow attempts the same app-only rollback. If a
 run is interrupted while it awaits the public check, an administrator can use
@@ -162,9 +178,9 @@ changes under **Unreleased** in [CHANGELOG.md](../CHANGELOG.md). For a release:
 
 1. Bump the version in both package files.
 2. Move the release notes into `## [X.Y.Z] - YYYY-MM-DD` in the changelog.
-3. Merge the release pull request to `main` after CI passes.
-4. Merge only after both required checks pass. The deployment job creates the
-   `vX.Y.Z` tag and GitHub Release after the exact commit is healthy in production.
+3. Merge the release pull request to `main` after both required checks pass.
+4. The workflow creates the `vX.Y.Z` tag and GitHub Release after the exact
+   commit is healthy in production.
 
 ---
 
