@@ -88,6 +88,7 @@ export default function SuppliesPage() {
   const [orderStore, setOrderStore] = React.useState("");
   const [amounts, setAmounts] = React.useState<Record<string, string>>({});
   const [item, setItem] = React.useState({ name: "", unit: "" });
+  const [editingItemId, setEditingItemId] = React.useState<string | null>(null);
   const requestId = React.useRef(crypto.randomUUID());
 
   const load = React.useCallback(async () => {
@@ -176,10 +177,14 @@ export default function SuppliesPage() {
     setDay(today);
   };
 
-  const openDialog = (next: "order" | "item") => {
+  const openDialog = (next: "order" | "item", existingItem?: SupplyItem) => {
     setDialogError("");
-    if (next === "item") setItem({ name: "", unit: "" });
+    if (next === "item") {
+      setEditingItemId(existingItem?.id ?? null);
+      setItem({ name: existingItem?.name ?? "", unit: existingItem?.unit ?? "" });
+    }
     if (next === "order") {
+      setEditingItemId(null);
       setOrderStore(
         activeStores.find((store) => store.id === storeId)?.id ??
           (activeStores.length === 1 ? activeStores[0].id : ""),
@@ -193,6 +198,7 @@ export default function SuppliesPage() {
   const closeDialog = () => {
     if (saving) return;
     setDialogError("");
+    setEditingItemId(null);
     setDialog(null);
     setReview(null);
   };
@@ -575,6 +581,7 @@ export default function SuppliesPage() {
                     <Th align="right">Open requested</Th>
                     <Th align="right">Fulfilled this month</Th>
                     <Th align="right">Total ordered</Th>
+                    {manage && <Th align="right">Actions</Th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -597,6 +604,17 @@ export default function SuppliesPage() {
                         <Td align="right" className="tabular-nums">
                           {metrics.totalQty}
                         </Td>
+                        {manage && (
+                          <Td align="right">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => openDialog("item", entry)}
+                            >
+                              Edit
+                            </Button>
+                          </Td>
+                        )}
                       </tr>
                     );
                   })}
@@ -717,15 +735,19 @@ export default function SuppliesPage() {
       <Modal
         open={dialog === "item"}
         onClose={closeDialog}
-        title="Add a supply"
+        title={editingItemId ? "Edit supply" : "Add a supply"}
         footer={
           <Button
             loading={saving}
-            loadingLabel="Adding…"
+            loadingLabel={editingItemId ? "Saving…" : "Adding…"}
             disabled={!item.name.trim() || !item.unit.trim()}
-            onClick={() => post({ action: "item", ...item }, "Supply added")}
+            onClick={() =>
+              editingItemId
+                ? post({ action: "updateItem", id: editingItemId, ...item }, "Supply updated")
+                : post({ action: "item", ...item }, "Supply added")
+            }
           >
-            Add supply
+            {editingItemId ? "Save changes" : "Add supply"}
           </Button>
         }
       >

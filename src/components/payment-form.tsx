@@ -99,6 +99,26 @@ export function PaymentForm({
       const openPayables = payableData.rows.filter(
         (row) => row.hasAmount && row.outstandingCents > 0 && row.status !== "CANCELLED" && row.status !== "BANK_VERIFIED",
       );
+      if (preselectedPayableId && !openPayables.some((row) => row.id === preselectedPayableId)) {
+        const single = await api.get<Omit<PayableOption, "category"> & { store?: { name: string }; category?: string | { name: string }; billingYear?: number; billingMonth?: number }>(
+          `/api/payables/${encodeURIComponent(preselectedPayableId)}`,
+        ).catch(() => null);
+        if (single && single.hasAmount && single.outstandingCents > 0 && single.status !== "CANCELLED") {
+          openPayables.unshift({
+            id: single.id,
+            storeName: single.storeName ?? single.store?.name ?? "",
+            storeId: single.storeId,
+            category: typeof single.category === "string" ? single.category : single.category?.name ?? "",
+            description: single.description,
+            billingPeriod: single.billingPeriod ?? (single.billingYear && single.billingMonth ? `${single.billingYear}-${String(single.billingMonth).padStart(2, "0")}` : ""),
+            outstandingCents: single.outstandingCents,
+            totalAmountCents: single.totalAmountCents,
+            paidCents: single.paidCents,
+            hasAmount: single.hasAmount,
+            status: single.status,
+          });
+        }
+      }
       setPayables(openPayables);
       setStores(storeData);
       setCategories(categoryData);
@@ -256,14 +276,23 @@ export function PaymentForm({
       title="Record payment"
       width="xl"
       footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={loading}>
-            Cancel
-          </Button>
-          <Button onClick={submit} loading={loading} disabled={expenseMode ? !storeId || !categoryId || !description.trim() || !newAmount.trim() : !chosen.length}>
-            Record payment {!expenseMode && chosen.length ? `· ${formatCents(totalCents)}` : ""}
-          </Button>
-        </>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-muted-foreground">
+            {expenseMode
+              ? (!storeId || !categoryId || !description.trim() || !newAmount.trim()
+                ? "Fill store, category, description, and amount to record."
+                : "")
+              : (!chosen.length ? "Select at least one bill to record payment." : "")}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={onClose} disabled={loading}>
+              Cancel
+            </Button>
+            <Button onClick={submit} loading={loading} disabled={expenseMode ? !storeId || !categoryId || !description.trim() || !newAmount.trim() : !chosen.length}>
+              Record payment {!expenseMode && chosen.length ? `· ${formatCents(totalCents)}` : ""}
+            </Button>
+          </div>
+        </div>
       }
     >
       <div className="space-y-4">
@@ -281,65 +310,44 @@ export function PaymentForm({
             </Select>
           </Field>
         )}
+        {!expenseMode && preselectedPayableId && (() => {
+          const preselectedBill = payables.find((row) => row.id === preselectedPayableId);
+          if (loadingOptions && !preselectedBill) {
+            return <p className="text-sm text-muted-foreground">Loading bill…</p>;
+          }
+          if (!preselectedBill) return null;
+          return (
+            <div className="grid gap-3 rounded-lg border border-border bg-muted/20 p-3.5 sm:grid-cols-[minmax(0,1fr)_160px] sm:items-end">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Paying bill · {preselectedBill.storeName}{preselectedBill.billingPeriod ? ` · ${preselectedBill.billingPeriod}` : ""}
+                </p>
+                <p className="mt-0.5 truncate text-sm font-medium text-foreground">{preselectedBill.description}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                  {preselectedBill.category} · Remaining {formatCents(preselectedBill.outstandingCents)}
+                </p>
+              </div>
+              <Field label="Amount to pay">
+                <Input
+                  type="text"
+                  inputMode="decimal"
+                  value={selected[preselectedBill.id] ?? ""}
+                  onChange={(e) => setSelected((current) => ({ ...current, [preselectedBill.id]: e.target.value }))}
+                  aria-label={`Amount to pay for ${preselectedBill.description}`}
+                  className="text-right tabular-nums"
+                  placeholder="0.00"
+                />
+              </Field>
+            </div>
+          );
+        })()}
         {(canEditDetails || expenseMode) && (
           <StorePaymentDetailsForm stores={stores} storeId={selectedStore} enabled={canEditDetails}
             onStoreChange={(id) => { setStoreId(id); setDetails({}); setBankAccountId(""); }}
             onEdit={(key, value) => setDetails((current) => ({ ...current, [key]: value }))}
           />
         )}
-        {expenseMode && <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Expense category"><Select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
-            <option value="">Choose a category</option>{categories.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-          </Select></Field>
-          <Field label="Payment description"><Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={500} /></Field>
-          <Field label="Payment amount"><Input inputMode="decimal" value={newAmount} onChange={(event) => setNewAmount(event.target.value)} /></Field>
-        </div>}
-
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Payment date">
-            <DatePicker value={paymentDate} onChange={setPaymentDate} required />
-          </Field>
-          <Field label="Method">
-            <Select value={method} onChange={(e) => setMethod(e.target.value)}>
-              {METHODS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Bank account" hint={method === "CASH" ? "Not used for cash" : "Optional"}>
-            <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} disabled={method === "CASH"}>
-              <option value="">Choose later</option>
-              {selectableAccounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.nickname} ••••{account.last4}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-
-        <div className={method === "CHECK" ? "grid gap-3 sm:grid-cols-2" : undefined}>
-          {method === "CHECK" && (
-            <Field label="Check number">
-              <Input value={checkNumber} onChange={(e) => setCheckNumber(e.target.value)} placeholder="1042" />
-            </Field>
-          )}
-          <Field label="Reference / bank trace" hint="Optional">
-            <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Bank trace or reference" />
-          </Field>
-        </div>
-
-        <Field label="Memo" hint="Optional">
-          <Textarea value={memo} onChange={(e) => setMemo(e.target.value)} />
-        </Field>
-
-        {canAttach && <Field label="Payment proof" hint="Optional · PDF, PNG, or JPEG · up to 10 MB">
-          <Input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => setProof(event.target.files?.[0] ?? null)} />
-        </Field>}
-
-        {!expenseMode && <div>
+        {!expenseMode && !preselectedPayableId && <div>
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-muted-foreground">
               Select bills{chosen.length ? ` · ${chosen.length} selected` : ""}
@@ -351,7 +359,7 @@ export function PaymentForm({
               className="h-10 w-56 text-sm"
             />
           </div>
-          <div className="max-h-72 overflow-y-auto rounded-lg border border-border">
+          <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
             {loadingOptions ? (
               <p className="p-4 text-sm text-muted-foreground">Loading bills…</p>
             ) : filtered.length === 0 ? (
@@ -413,6 +421,57 @@ export function PaymentForm({
             )}
           </div>
         </div>}
+        {expenseMode && <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Expense category"><Select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+            <option value="">Choose a category</option>{categories.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </Select></Field>
+          <Field label="Payment description"><Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={500} /></Field>
+          <Field label="Payment amount"><Input inputMode="decimal" value={newAmount} onChange={(event) => setNewAmount(event.target.value)} /></Field>
+        </div>}
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Payment date">
+            <DatePicker value={paymentDate} onChange={setPaymentDate} required />
+          </Field>
+          <Field label="Method">
+            <Select value={method} onChange={(e) => setMethod(e.target.value)}>
+              {METHODS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Bank account" hint={method === "CASH" ? "Not used for cash" : "Optional"}>
+            <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} disabled={method === "CASH"}>
+              <option value="">Choose later</option>
+              {selectableAccounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.nickname} ••••{account.last4}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+
+        <div className={method === "CHECK" ? "grid gap-3 sm:grid-cols-2" : undefined}>
+          {method === "CHECK" && (
+            <Field label="Check number">
+              <Input value={checkNumber} onChange={(e) => setCheckNumber(e.target.value)} placeholder="1042" />
+            </Field>
+          )}
+          <Field label="Reference / bank trace" hint="Optional">
+            <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Bank trace or reference" />
+          </Field>
+        </div>
+
+        <Field label="Memo" hint="Optional">
+          <Textarea value={memo} onChange={(e) => setMemo(e.target.value)} />
+        </Field>
+
+        {canAttach && <Field label="Payment proof" hint="Optional · PDF, PNG, or JPEG · up to 10 MB">
+          <Input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => setProof(event.target.files?.[0] ?? null)} />
+        </Field>}
 
         {!expenseMode && hasPermission(user, PERMISSIONS.PAYMENT_APPROVE) && <label className="flex items-center gap-2 text-xs text-muted-foreground">
           <input

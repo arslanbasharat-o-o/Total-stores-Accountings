@@ -127,7 +127,10 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
       memo: p.memo,
       vendor: p.vendor?.name ?? null,
       employee: p.employee?.name ?? null,
+      bankAccountId: p.bankAccountId,
       bankAccount: p.bankAccount ? `${p.bankAccount.nickname} ••••${p.bankAccount.last4}` : null,
+      achReference: p.achReference,
+      transactionRef: p.transactionRef,
       recordedBy: p.recordedBy?.name ?? null,
       proofs: hasPermission(user, PERMISSIONS.ATTACHMENT_DOWNLOAD) ? p.attachments : [],
       allocations: p.allocations.map((a) => ({

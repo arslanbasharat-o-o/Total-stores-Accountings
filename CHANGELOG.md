@@ -7,6 +7,9 @@ Notable changes to Total Stores Management are recorded here. The application ve
 ### Added
 
 - Move Get help to a floating assistant launcher across the app with expandable actions, quick prompts, `@` mentions, response depth selection, and live page refresh after confirmed changes.
+- Verify store addresses (street number, street line, unit, city, state, and ZIP) with OpenAI and deterministic parsing during store sheet previews/imports, bill creation/imports, and on demand from **Stores**, plus optional bill category auto-classification.
+- Add direct **Edit** actions and edit dialogs across **Bills**, **Payments**, **Supply catalog**, and **Bank accounts** (alongside existing editors on **Stores**, **Employees**, **Regular bills**, and **Users & access**).
+- Surface open unpaid **Bills to pay** directly on the **Payments** tab with one-click **Record payment** buttons that pre-select the bill and prompt right away for payment details, and move bill selection above optional memo/proof fields.
 
 ### Changed
 
@@ -18,6 +21,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 - Fix chronological due-date sorting and out-of-range page clamping on Bills and Payments, fix `Unmatched only` filtering for cash payments, handle nullable table column sorting on Stores and Employees, and wire client filters on Match payments and Bank statements.
 - Prevent concurrent confirmation replays in Get help and honor the active `Store supply user` naming in help guidance.
+- Parse comma-after-state store addresses, automatically clean unsplit store addresses and duplicate state/name labels across deployments, and display ZIP and address verification status on **Stores**.
 
 ## [1.4.0] - 2026-12-04
 

@@ -104,6 +104,18 @@ export async function createSupplyItem(user: AuthUser, companyId: string, name: 
   }, select: { id: true, name: true, unit: true } });
 }
 
+export async function updateSupplyItem(user: AuthUser, companyId: string, id: unknown, name: unknown, unit: unknown) {
+  authorize(user, companyId, PERMISSIONS.SUPPLY_MANAGE);
+  const itemId = requiredText(id, "Item ID");
+  const existing = await prisma.supplyItem.findFirst({ where: { id: itemId, companyId }, select: { id: true } });
+  if (!existing) throw new ApiError(404, "Supply item not found", "not_found");
+  return prisma.supplyItem.update({
+    where: { id: itemId },
+    data: { name: requiredText(name, "Item name"), unit: requiredText(unit, "Unit", 40) },
+    select: { id: true, name: true, unit: true },
+  });
+}
+
 export async function placeSupplyOrder(user: AuthUser, companyId: string, storeId: string, rawLines: unknown, requestId: string) {
   authorize(user, companyId, PERMISSIONS.SUPPLY_ORDER);
   assertStoreAccess(user, storeId);

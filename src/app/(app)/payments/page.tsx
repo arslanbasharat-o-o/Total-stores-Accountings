@@ -8,7 +8,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Plus } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents } from "@/lib/money";
-import { formatDate } from "@/lib/dates";
+import { formatDate, toDateInput } from "@/lib/dates";
 import { PERMISSIONS, PAYMENT_METHOD_LABELS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
@@ -19,7 +19,9 @@ import {
   Alert,
   Button,
   Card,
+  CardHeader,
   DataTable,
+  DatePicker,
   Field,
   Input,
   LoadingBlock,
@@ -49,9 +51,12 @@ interface PaymentRow {
   cashVerifiedCents: number;
   unverifiedCents: number;
   checkNumber: string | null;
+  achReference?: string | null;
+  transactionRef?: string | null;
   memo: string | null;
   vendor: string | null;
   employee: string | null;
+  bankAccountId?: string | null;
   bankAccount: string | null;
   recordedBy: string | null;
   proofs: { id: string; fileName: string }[];
@@ -69,6 +74,19 @@ interface BankAccountOption {
   id: string;
   nickname: string;
   last4: string;
+}
+
+interface OpenBillRow {
+  id: string;
+  storeName: string;
+  category: string;
+  description: string;
+  billingPeriod: string;
+  dueDate: string;
+  totalAmountCents: number;
+  outstandingCents: number;
+  hasAmount: boolean;
+  status: string;
 }
 
 function StateBadge({ state, approvalStatus }: { state: string; approvalStatus: string; }) {
@@ -98,7 +116,9 @@ export default function PaymentsPage() {
   const [page, setPage] = React.useState(1);
 
   const [recordOpen, setRecordOpen] = React.useState(false);
-  const [action, setAction] = React.useState<{ type: "approve" | "reverse" | "cash" | "detail"; row: PaymentRow; } | null>(null);
+  const [paymentForBillId, setPaymentForBillId] = React.useState<string | null>(null);
+  const [openBills, setOpenBills] = React.useState<OpenBillRow[]>([]);
+  const [action, setAction] = React.useState<{ type: "approve" | "reverse" | "cash" | "detail" | "edit"; row: PaymentRow; } | null>(null);
 
   const canEditDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
   const canCreate = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
@@ -136,8 +156,29 @@ export default function PaymentsPage() {
         from: dateFrom || undefined,
         to: dateTo || undefined,
       });
-      const res = await api.get<ListResponse>(`/api/payments${q}`);
+      const billsQ = queryString({
+        companyId,
+        storeState,
+        storeId,
+        search,
+        year: year || undefined,
+        month: month || undefined,
+        from: dateFrom || undefined,
+        to: dateTo || undefined,
+        pageSize: 100,
+      });
+      const [res, billsRes] = await Promise.all([
+        api.get<ListResponse>(`/api/payments${q}`),
+        hasPermission(user, PERMISSIONS.PAYABLE_VIEW)
+          ? api.get<{ rows: OpenBillRow[] }>(`/api/payables${billsQ}`).catch(() => ({ rows: [] }))
+          : Promise.resolve({ rows: [] }),
+      ]);
       setData(res);
+      setOpenBills(
+        billsRes.rows.filter(
+          (row) => row.status !== "CANCELLED" && row.status !== "BANK_VERIFIED" && (row.outstandingCents > 0 || !row.hasAmount),
+        ),
+      );
       if (page > Math.max(1, res.pageCount)) {
         setPage(Math.max(1, res.pageCount));
       }
@@ -147,7 +188,7 @@ export default function PaymentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, storeState, storeId, method, state, bankAccountId, search, page, unreconciled, year, month, dateFrom, dateTo]);
+  }, [companyId, storeState, storeId, method, state, bankAccountId, search, page, unreconciled, year, month, dateFrom, dateTo, user]);
 
   React.useEffect(() => {
     void load();
@@ -322,6 +363,15 @@ export default function PaymentsPage() {
                 Verify cash
               </Button>
             )}
+          {row.original.state !== "REVERSED" &&
+            row.original.state !== "FAILED" &&
+            row.original.verifiedCents === 0 &&
+            row.original.cashVerifiedCents === 0 &&
+            canCreate && (
+              <Button size="sm" variant="secondary" onClick={() => setAction({ type: "edit", row: row.original })}>
+                Edit
+              </Button>
+            )}
           {row.original.state !== "REVERSED" && hasPermission(user, PERMISSIONS.PAYMENT_REVERSE) && (
             <Button size="sm" variant="ghost" onClick={() => setAction({ type: "reverse", row: row.original })}>
               Reverse
@@ -360,7 +410,7 @@ export default function PaymentsPage() {
                 companyId={companyId}
                 onDone={load}
               />
-              {canCreate && <Button onClick={() => setRecordOpen(true)}>
+              {canCreate && <Button onClick={() => { setPaymentForBillId(null); setRecordOpen(true); }}>
                 <Plus className="h-4 w-4" strokeWidth={1.5} /> Record payment
               </Button>}
             </div>
@@ -381,6 +431,73 @@ export default function PaymentsPage() {
           <StatCard label="Confirmed in bank" value={<Money cents={totalVerified} />} tone="success" />
           <StatCard label="Waiting for bank" value={<Money cents={Math.max(0, totalRecorded - totalVerified)} />} tone="warning" />
         </div>
+      )}
+
+      {openBills.length > 0 && (
+        <Card className="mb-6 overflow-hidden">
+          <CardHeader
+            title="Bills to pay"
+            action={
+              <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                {openBills.length} {openBills.length === 1 ? "bill" : "bills"}
+              </span>
+            }
+          />
+          <Table>
+            <thead>
+              <tr>
+                <Th>Store</Th>
+                <Th>Bill</Th>
+                <Th>Category</Th>
+                <Th>Due</Th>
+                <Th align="right">Total</Th>
+                <Th align="right">Remaining</Th>
+                <Th>Status</Th>
+                <Th align="right">Action</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {openBills.map((bill) => (
+                <tr key={bill.id} className="hover:bg-muted/40">
+                  <Td className="whitespace-nowrap text-xs font-medium text-foreground">{bill.storeName}</Td>
+                  <Td>
+                    <span className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">
+                      {bill.description}
+                    </span>
+                  </Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{bill.category}</Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{formatDate(bill.dueDate)}</Td>
+                  <Td align="right">
+                    {bill.hasAmount ? formatCents(bill.totalAmountCents) : <span className="text-xs text-muted-foreground">No amount</span>}
+                  </Td>
+                  <Td align="right" className="font-medium tabular-nums">
+                    {bill.hasAmount ? formatCents(bill.outstandingCents) : "-"}
+                  </Td>
+                  <Td>
+                    <StatusBadge status={bill.status} />
+                  </Td>
+                  <Td align="right">
+                    {bill.hasAmount && bill.outstandingCents > 0 && canCreate ? (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setPaymentForBillId(bill.id);
+                          setRecordOpen(true);
+                        }}
+                      >
+                        Record payment
+                      </Button>
+                    ) : !bill.hasAmount ? (
+                      <Link href="/payables" className="text-xs font-medium text-primary hover:underline">
+                        Set amount
+                      </Link>
+                    ) : null}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
       )}
 
       <Card className="overflow-hidden">
@@ -477,24 +594,41 @@ export default function PaymentsPage() {
         )}
       </Card>
 
-      <PaymentForm open={recordOpen} onClose={() => setRecordOpen(false)} onSaved={load} companyId={companyId} />
+      <PaymentForm
+        open={recordOpen}
+        onClose={() => {
+          setRecordOpen(false);
+          setPaymentForBillId(null);
+        }}
+        onSaved={load}
+        companyId={companyId}
+        preselectedPayableId={paymentForBillId ?? undefined}
+      />
 
-      {action && <PaymentActionModal action={action} onClose={() => setAction(null)} onDone={load} />}
+      {action && <PaymentActionModal action={action} accounts={accounts} onClose={() => setAction(null)} onDone={load} />}
     </div>
   );
 }
 
 function PaymentActionModal({
   action,
+  accounts,
   onClose,
   onDone,
 }: {
-  action: { type: "approve" | "reverse" | "cash" | "detail"; row: PaymentRow; };
+  action: { type: "approve" | "reverse" | "cash" | "detail" | "edit"; row: PaymentRow; };
+  accounts: BankAccountOption[];
   onClose: () => void;
   onDone: () => void;
 }) {
   const { row, type } = action;
   const [note, setNote] = React.useState("");
+  const [paymentDate, setPaymentDate] = React.useState(() => toDateInput(row.paymentDate));
+  const [method, setMethod] = React.useState(row.method);
+  const [bankAccountId, setBankAccountId] = React.useState(row.bankAccountId ?? "");
+  const [checkNumber, setCheckNumber] = React.useState(row.checkNumber ?? "");
+  const [reference, setReference] = React.useState(row.transactionRef ?? row.achReference ?? "");
+  const [memo, setMemo] = React.useState(row.memo ?? "");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -502,6 +636,18 @@ function PaymentActionModal({
     setBusy(true);
     setError(null);
     try {
+      if (type === "edit") {
+        if (!paymentDate) throw new Error("Choose a payment date");
+        await api.patch(`/api/payments/${row.id}`, {
+          paymentDate,
+          method,
+          bankAccountId: method === "CASH" ? null : (bankAccountId || null),
+          checkNumber: method === "CHECK" ? (checkNumber || null) : null,
+          achReference: method === "ACH" ? (reference || null) : null,
+          transactionRef: reference || null,
+          memo: memo || null,
+        });
+      }
       if (type === "approve") await api.post(`/api/payments/${row.id}/approve`, { note: note || undefined });
       if (type === "reverse") {
         if (note.trim().length < 3) throw new Error("A reversal reason is required");
@@ -513,11 +659,13 @@ function PaymentActionModal({
       }
       onDone();
       toast.success(
-        type === "approve"
-          ? "Payment approved"
-          : type === "reverse"
-            ? "Payment reversed"
-            : "Cash evidence verified",
+        type === "edit"
+          ? "Payment updated"
+          : type === "approve"
+            ? "Payment approved"
+            : type === "reverse"
+              ? "Payment reversed"
+              : "Cash evidence verified",
       );
       onClose();
     } catch (err) {
@@ -528,6 +676,71 @@ function PaymentActionModal({
       setBusy(false);
     }
   };
+
+  if (type === "edit") {
+    return (
+      <Modal
+        open
+        onClose={onClose}
+        title={`Edit payment · ${row.reference}`}
+        width="lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={onClose} disabled={busy}>
+              Cancel
+            </Button>
+            <Button onClick={submit} loading={busy} loadingLabel="Saving…">
+              Save changes
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {error && <Alert tone="error">{error}</Alert>}
+          <div className="rounded-lg bg-muted/40 px-3 py-2 text-sm tabular-nums">
+            <span className="font-medium">{row.reference}</span> · {formatCents(row.amountCents)}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Payment date">
+              <DatePicker value={paymentDate} onChange={setPaymentDate} required />
+            </Field>
+            <Field label="Method">
+              <Select value={method} onChange={(e) => setMethod(e.target.value)}>
+                {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Bank account" hint={method === "CASH" ? "Not used for cash" : "Optional"}>
+              <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} disabled={method === "CASH"}>
+                <option value="">None</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.nickname} ••••{a.last4}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          <div className={method === "CHECK" ? "grid gap-3 sm:grid-cols-2" : undefined}>
+            {method === "CHECK" && (
+              <Field label="Check number">
+                <Input value={checkNumber} onChange={(e) => setCheckNumber(e.target.value)} placeholder="1042" />
+              </Field>
+            )}
+            <Field label="Reference / bank trace" hint="Optional">
+              <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Bank trace or reference" />
+            </Field>
+          </div>
+          <Field label="Memo" hint="Optional">
+            <Textarea value={memo} onChange={(e) => setMemo(e.target.value)} className="min-h-[80px]" />
+          </Field>
+        </div>
+      </Modal>
+    );
+  }
 
   if (type === "detail") {
     return (

@@ -5,6 +5,7 @@ import { suggestImportMapping } from "@/lib/imports";
 import { getStoreBusinessDetails } from "@/server/services/store-business-profile";
 import { prisma } from "@/lib/db";
 import { createPayable } from "@/server/services/payables";
+import { listStores } from "@/server/services/masterData";
 import { importSheetRows } from "@/server/services/sheet-import";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
 
@@ -206,5 +207,47 @@ describe("spreadsheet imports", () => {
     expect(await prisma.payable.findUniqueOrThrow({ where: { id: payable.id } })).toMatchObject({ paidCents: 20_000, paymentStatus: "PAID" });
     expect(await importSheetRows(fixture.users.admin.auth, input)).toMatchObject({ created: 0, errors: 1 });
     expect(await prisma.payment.count({ where: { companyId: fixture.companyId } })).toBe(1);
+  });
+
+  it("splits comma-after-state store addresses and auto-repairs unsplit addresses on read", async () => {
+    const importResult = await importSheetRows(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      entity: "stores",
+      headers: ["Store ID", "Store Address", "State"],
+      rows: [["EXT-AZ-1", "1505 W St marys Road, Tucson, AZ, 85745", "AZ"]],
+      mapping: { code: 0, addressLine1: 1, state: 2 },
+    });
+
+    expect(importResult).toMatchObject({ created: 1, errors: 0 });
+    expect(importResult.results[0].warning).toBeUndefined();
+    const imported = await prisma.store.findFirstOrThrow({
+      where: { companyId: fixture.companyId, storeNumber: "EXT-AZ-1" },
+    });
+    expect(imported).toMatchObject({
+      name: "1505 W St marys Road",
+      addressLine1: "1505 W St marys Road",
+      city: "Tucson",
+      state: "AZ",
+      postalCode: "85745",
+    });
+
+    const dirty = await prisma.store.create({
+      data: {
+        companyId: fixture.companyId,
+        code: "DIRTY-ADDR",
+        name: "1505 W St marys Road, Tucson, AZ, 85745, AZ",
+        addressLine1: "1505 W St marys Road, Tucson, AZ, 85745",
+        state: "AZ",
+      },
+    });
+    const listed = await listStores(fixture.users.admin.auth, fixture.companyId);
+    const repaired = listed.find((store) => store.id === dirty.id);
+    expect(repaired).toMatchObject({
+      name: "1505 W St marys Road",
+      addressLine1: "1505 W St marys Road",
+      city: "Tucson",
+      state: "AZ",
+      postalCode: "85745",
+    });
   });
 });

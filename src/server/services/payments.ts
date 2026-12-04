@@ -553,3 +553,121 @@ export async function verifyCashPayment(
     return tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
   });
 }
+
+const EDITABLE_METHODS = new Set([
+  "CHECK",
+  "ACH",
+  "CREDIT_CARD",
+  "DEBIT_CARD",
+  "WIRE",
+  "CASH",
+  "ONLINE",
+  "OTHER",
+]);
+
+export async function updatePayment(
+  user: AuthUser,
+  paymentId: string,
+  input: {
+    paymentDate?: Date;
+    method?: string;
+    bankAccountId?: string | null;
+    checkNumber?: string | null;
+    achReference?: string | null;
+    transactionRef?: string | null;
+    memo?: string | null;
+  },
+) {
+  if (!hasPermission(user, PERMISSIONS.PAYMENT_CREATE)) {
+    throw new ApiError(403, "You do not have permission to edit payments", "forbidden");
+  }
+  if (input.paymentDate && (!(input.paymentDate instanceof Date) || Number.isNaN(input.paymentDate.getTime()))) {
+    throw new ApiError(400, "Payment date is invalid", "invalid_date");
+  }
+  if (input.method !== undefined && !EDITABLE_METHODS.has(input.method)) {
+    throw new ApiError(400, "Choose a supported payment method", "invalid_method");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-state:${paymentId}`})) IS NOT NULL AS locked`;
+    const current = await tx.payment.findUnique({
+      where: { id: paymentId },
+      include: { allocations: { include: { payable: { select: { storeId: true } } } } },
+    });
+    if (!current) throw new ApiError(404, "Payment not found", "not_found");
+    assertCompanyAccess(user, current.companyId);
+    current.allocations.forEach((allocation) => assertStoreAccess(user, allocation.payable.storeId));
+    if (current.state === "REVERSED" || current.state === "FAILED") {
+      throw new ApiError(409, "Reversed or failed payments cannot be edited", "invalid_state");
+    }
+    if (current.verifiedCents > 0 || current.cashVerifiedCents > 0) {
+      throw new ApiError(409, "Confirmed or matched payments cannot be edited before reversing verification", "verified");
+    }
+
+    const nextMethod = (input.method ?? current.method) as RecordPaymentInput["method"];
+    const nextBankAccountId = nextMethod === "CASH"
+      ? null
+      : input.bankAccountId === undefined
+        ? current.bankAccountId
+        : (input.bankAccountId || null);
+
+    if (nextBankAccountId) {
+      const account = await tx.bankAccount.findUnique({ where: { id: nextBankAccountId } });
+      if (!account) throw new ApiError(404, "Bank account not found", "not_found");
+      if (account.companyId !== current.companyId) throw new ApiError(400, "Bank account belongs to a different company", "wrong_company");
+      assertBankAccountAccess(user, account);
+      if (!account.active && nextBankAccountId !== current.bankAccountId) {
+        throw new ApiError(409, "Choose an active bank account", "inactive_account");
+      }
+      if (account.storeId && current.allocations.some((allocation) => allocation.payable.storeId !== account.storeId)) {
+        throw new ApiError(400, "Choose a bank account assigned to these bills or a shared account", "wrong_store_account");
+      }
+    }
+
+    const nextTransactionRef = input.transactionRef === undefined ? current.transactionRef : (input.transactionRef?.trim() || null);
+    if (nextTransactionRef) {
+      const duplicateReference = await tx.payment.findFirst({
+        where: {
+          id: { not: paymentId },
+          companyId: current.companyId,
+          bankAccountId: nextBankAccountId,
+          transactionRef: nextTransactionRef,
+          state: { notIn: ["REVERSED", "FAILED"] },
+        },
+        select: { id: true, reference: true },
+      });
+      if (duplicateReference) {
+        throw new ApiError(409, `Transaction reference "${nextTransactionRef}" is already recorded on payment ${duplicateReference.reference}`, "duplicate_payment_reference");
+      }
+    }
+
+    const updated = await tx.payment.update({
+      where: { id: paymentId },
+      data: {
+        ...(input.paymentDate ? { paymentDate: input.paymentDate } : {}),
+        method: nextMethod,
+        bankAccountId: nextBankAccountId,
+        checkNumber: nextMethod === "CHECK"
+          ? (input.checkNumber === undefined ? current.checkNumber : (input.checkNumber?.trim() || null))
+          : null,
+        achReference: nextMethod === "ACH"
+          ? (input.achReference === undefined ? current.achReference : (input.achReference?.trim() || null))
+          : null,
+        transactionRef: nextTransactionRef,
+        memo: input.memo === undefined ? current.memo : (input.memo?.trim() || null),
+      },
+    });
+
+    await writeAudit({
+      userId: user.id,
+      userEmail: user.email,
+      action: "PAYMENT_UPDATED",
+      entityType: "Payment",
+      entityId: paymentId,
+      before: current,
+      after: updated,
+    }, tx);
+
+    return updated;
+  });
+}

@@ -41,6 +41,8 @@ interface BankAccountOption {
   nickname: string;
   institution: string;
   last4: string;
+  type?: string;
+  active?: boolean;
 }
 
 interface StatementRow {
@@ -231,6 +233,18 @@ export default function BankStatementsPage() {
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [detailError, setDetailError] = React.useState<string | null>(null);
 
+  // Edit bank account state.
+  const [editingAccount, setEditingAccount] = React.useState<CoverageAccount | null>(null);
+  const [accountForm, setAccountForm] = React.useState({
+    nickname: "",
+    institution: "",
+    last4: "",
+    type: "CHECKING",
+    active: true,
+  });
+  const [accountSaving, setAccountSaving] = React.useState(false);
+  const [accountError, setAccountError] = React.useState<string | null>(null);
+
   const applyDetectedStatementDetails = (statementPreview: StatementPreview) => {
     const validRows = statementPreview.rows.filter((row) => row.transactionDate && row.errors.length === 0);
     const datedRows = validRows
@@ -337,6 +351,44 @@ export default function BankStatementsPage() {
     setImportResult(null);
     setUploadError(null);
     setFile(null);
+  };
+
+  const openEditAccount = (account: CoverageAccount) => {
+    const matched = bankAccounts.find((item) => item.id === account.id);
+    setEditingAccount(account);
+    setAccountForm({
+      nickname: account.nickname,
+      institution: account.institution,
+      last4: account.last4,
+      type: account.type || "CHECKING",
+      active: matched?.active ?? true,
+    });
+    setAccountError(null);
+  };
+
+  const saveAccount = async () => {
+    if (!editingAccount || accountSaving) return;
+    setAccountError(null);
+    setAccountSaving(true);
+    try {
+      const updated = await api.patch<BankAccountOption>(`/api/bank-accounts/${editingAccount.id}`, {
+        nickname: accountForm.nickname.trim(),
+        institution: accountForm.institution.trim(),
+        last4: accountForm.last4.trim(),
+        type: accountForm.type,
+        active: accountForm.active,
+      });
+      setBankAccounts((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setEditingAccount(null);
+      toast.success("Bank account updated");
+      await load();
+    } catch (err) {
+      const msg = formatApiError(err);
+      setAccountError(msg);
+      toast.error(msg);
+    } finally {
+      setAccountSaving(false);
+    }
   };
 
   const buildBaseForm = (): FormData => {
@@ -732,9 +784,16 @@ export default function BankStatementsPage() {
                       {account.statements.length > 0 ? ` · ${account.statements.length} ${account.statements.length === 1 ? "statement" : "statements"}` : ""}
                     </p>
                   </div>
-                  <span className="shrink-0 text-xs font-medium">
-                    <StatusBadge status={account.covered ? "COVERED" : "MISSING"} />
-                  </span>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="text-xs font-medium">
+                      <StatusBadge status={account.covered ? "COVERED" : "MISSING"} />
+                    </span>
+                    {canAddSource && (
+                      <Button variant="secondary" size="sm" onClick={() => openEditAccount(account)}>
+                        Edit
+                      </Button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -1121,6 +1180,67 @@ export default function BankStatementsPage() {
             )}
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(editingAccount)}
+        onClose={() => !accountSaving && setEditingAccount(null)}
+        title={editingAccount ? `Edit ${editingAccount.nickname}` : "Edit bank account"}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEditingAccount(null)} disabled={accountSaving}>
+              Cancel
+            </Button>
+            <Button onClick={saveAccount} loading={accountSaving} loadingLabel="Saving…">
+              Save changes
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {accountError && <Alert tone="error">{accountError}</Alert>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Nickname">
+              <Input
+                value={accountForm.nickname}
+                onChange={(e) => setAccountForm((f) => ({ ...f, nickname: e.target.value }))}
+                maxLength={120}
+              />
+            </Field>
+            <Field label="Institution">
+              <Input
+                value={accountForm.institution}
+                onChange={(e) => setAccountForm((f) => ({ ...f, institution: e.target.value }))}
+                maxLength={120}
+              />
+            </Field>
+            <Field label="Last 4 digits">
+              <Input
+                value={accountForm.last4}
+                onChange={(e) => setAccountForm((f) => ({ ...f, last4: e.target.value.replace(/\D/g, "").slice(0, 4) }))}
+                maxLength={4}
+              />
+            </Field>
+            <Field label="Account type">
+              <Select value={accountForm.type} onChange={(e) => setAccountForm((f) => ({ ...f, type: e.target.value }))}>
+                <option value="CHECKING">Checking</option>
+                <option value="SAVINGS">Savings</option>
+                <option value="CREDIT_CARD">Credit card</option>
+                <option value="DEBIT_CARD">Debit card</option>
+                <option value="OTHER">Other</option>
+              </Select>
+            </Field>
+          </div>
+          <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={accountForm.active}
+              onChange={(e) => setAccountForm((f) => ({ ...f, active: e.target.checked }))}
+              className="size-4 accent-primary"
+            />
+            Active account
+          </label>
+        </div>
       </Modal>
     </div>
   );

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { api, formatApiError } from "@/lib/client";
+import { formatStoreAddressLabel } from "@/lib/address";
 import { PAYMENT_DETAIL_FIELDS } from "@/lib/imports";
 import { Alert, Field, Input, Select } from "@/components/ui";
 
@@ -43,10 +44,11 @@ export function StorePaymentDetailsForm({ stores, storeId, onStoreChange, onEdit
       <Field label="Store Address">
         <Select value={storeId} disabled={!stores.length} onChange={(event) => onStoreChange(event.target.value)}>
           <option value="">{stores.length ? "Choose a store address" : "Add a store in Stores first"}</option>
-          {stores.map((store) => {
-            const address = [store.addressLine1, store.addressLine2, store.city, store.state, store.postalCode].filter(Boolean).join(", ");
-            return <option key={store.id} value={store.id}>{address ? `${address} · ${store.name}` : store.name}</option>;
-          })}
+          {stores.map((store) => (
+            <option key={store.id} value={store.id}>
+              {formatStoreAddressLabel(store)}
+            </option>
+          ))}
         </Select>
       </Field>
       {enabled && <>
