@@ -13,6 +13,12 @@ interface PreviewData {
   rows: unknown[][];
   mapping: Record<string, number>;
   aiSuggestedFields?: number;
+  addressSummary?: {
+    total: number;
+    verified: number;
+    needsReview: number;
+    sampleIssues: string[];
+  };
   sheetName?: string;
   sheetNames?: string[];
 }
@@ -121,6 +127,7 @@ export function SpreadsheetImportButton({
     try {
       const form = new FormData();
       form.append("entity", entity);
+      form.append("companyId", companyId);
       form.append("file", targetFile);
       if (targetSheetName) form.append("sheetName", targetSheetName);
       const response = await api.upload<PreviewData>("/api/imports/preview", form);
@@ -274,6 +281,14 @@ export function SpreadsheetImportButton({
               Unmatched columns: {unmappedCount}. Match any that belong in the app. Unmatched columns are skipped.
             </p>}
             {!!preview.aiSuggestedFields && <Alert tone="info">We found more possible column matches. Review them before importing.</Alert>}
+            {preview.addressSummary && preview.addressSummary.total > 0 && (
+              <Alert tone={preview.addressSummary.needsReview > 0 ? "warning" : "success"}>
+                Store address verification: {preview.addressSummary.verified} of {preview.addressSummary.total} verified
+                {preview.addressSummary.needsReview > 0
+                  ? ` · ${preview.addressSummary.needsReview} need review (${preview.addressSummary.sampleIssues.join("; ")})`
+                  : "."}
+              </Alert>
+            )}
             {entity === "employees" && mapping.store === undefined && (
               <Field label="Store for these employees" hint="This worksheet has no store column. Choose where these employees belong.">
                 <Select value={defaultStoreId} onChange={(event) => setDefaultStoreId(event.target.value)}>

@@ -12,6 +12,13 @@ import { createPayable } from "@/server/services/payables";
 import { recordPayment } from "@/server/services/payments";
 import { getStoreBusinessDetails, mergeStoreBusinessDetails, parseStoreRent } from "@/server/services/store-business-profile";
 import { isUSState, normalizeUSState } from "@/lib/us-states";
+import { parseStoreAddress, verifyStoreAddressFields } from "@/lib/address";
+import {
+  classifyAndVerifyStoreAddressesWithAI,
+  classifyBillCategoryWithAI,
+  verifyStoreAddressWithAI,
+  type ClassifiedStoreAddress,
+} from "@/server/ai/address";
 import { IMPORT_FIELDS, STORE_DETAIL_FIELDS, type ImportEntity } from "@/lib/imports";
 
 const PERMISSION_BY_ENTITY: Record<ImportEntity, string> = {
@@ -211,6 +218,28 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
     if (!canAccessStore(user, selectedStore.id)) throw new ApiError(403, "You do not have access to the selected store", "store_forbidden");
   }
 
+  const classifiedStores = new Map<number, ClassifiedStoreAddress>();
+  if (input.entity === "stores") {
+    const storeRowIndexes: number[] = [];
+    const storeAddressInputs = input.rows.flatMap((row, rowIdx) => {
+      if (!row.some((cell) => text(cell))) return [];
+      storeRowIndexes.push(rowIdx);
+      return [{
+        name: text(selected(row, input.mapping, "name")),
+        rawAddress: text(selected(row, input.mapping, "addressLine1")),
+        city: text(selected(row, input.mapping, "city")),
+        state: text(selected(row, input.mapping, "state")),
+        postalCode: text(selected(row, input.mapping, "postalCode")),
+        country: text(selected(row, input.mapping, "country")),
+      }];
+    });
+    if (storeAddressInputs.length > 0) {
+      const classified = await classifyAndVerifyStoreAddressesWithAI(storeAddressInputs);
+      storeRowIndexes.forEach((rowIdx, idx) => classifiedStores.set(rowIdx, classified[idx]));
+    }
+  }
+  const verifiedStoreCache = new Map<string, ClassifiedStoreAddress>();
+
   const results: RowResult[] = [];
   const importedDetailStores = new Set<string>();
   for (let index = 0; index < input.rows.length; index += 1) {
@@ -223,24 +252,41 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
       const get = (field: string) => selected(row, input.mapping, field);
       if (input.entity === "stores") {
         const address = text(get("addressLine1"));
-        const addressParts = address.match(/^(.+?),\s*([^,]+),?\s+([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/);
-        const explicitState = text(get("state"));
-        const stateFromAddress = addressParts?.[3] ?? address.match(/\b([A-Za-z]{2})\s+\d{5}(?:-\d{4})?$/)?.[1] ?? "";
-        const state = normalizeUSState(explicitState || (isUSState(stateFromAddress) ? stateFromAddress : ""));
-        if (state && !isUSState(state)) throw new ApiError(400, "Check the state in this row", "invalid_state");
-        if (explicitState && isUSState(stateFromAddress) && normalizeUSState(stateFromAddress) !== state) {
+        const explicitStateRaw = text(get("state"));
+        const explicitState = normalizeUSState(explicitStateRaw);
+        if (explicitStateRaw && !isUSState(explicitState)) throw new ApiError(400, "Check the state in this row", "invalid_state");
+        const deterministic = parseStoreAddress({ rawAddress: address });
+        if (explicitState && deterministic.state && deterministic.state !== explicitState) {
           throw new ApiError(400, "The state column does not match the address", "invalid_state");
         }
-        const name = text(get("name")) || addressParts?.[1] || address || text(get("code"));
+        const classified = classifiedStores.get(index) ?? {
+          ...parseStoreAddress({
+            name: text(get("name")),
+            rawAddress: address,
+            city: text(get("city")),
+            state: explicitState,
+            postalCode: text(get("postalCode")),
+            country: text(get("country")),
+          }),
+          verification: verifyStoreAddressFields({}),
+          aiVerified: false,
+        };
+        const state = normalizeUSState(explicitState || classified.state);
+        if (state && !isUSState(state)) throw new ApiError(400, "Check the state in this row", "invalid_state");
+        const name = text(get("name")) || classified.addressLine1 || address || text(get("code"));
         if (!name) throw new ApiError(400, "Enter a store address, name, or code", "invalid");
         const suppliedId = text(get("code")) || text(get("storeNumber"));
-        const code = (suppliedId || stableImportCode(input.companyId, `${addressKey(address || name)}|${state}|${text(get("postalCode"))}`, "SHEET")).toUpperCase();
+        const code = (suppliedId || stableImportCode(input.companyId, `${addressKey(address || name)}|${state}|${classified.postalCode || text(get("postalCode"))}`, "SHEET")).toUpperCase();
         const addressId = addressKey(address);
+        const line1Id = addressKey(classified.addressLine1);
         const matches = stores.filter((store) =>
           store.code.toUpperCase() === code || (suppliedId && key(store.storeNumber) === key(suppliedId)) ||
-          (addressId && normalizeUSState(store.state ?? "") === state &&
+          ((addressId || line1Id) && (!state || !store.state || normalizeUSState(store.state) === state) &&
             [[store.addressLine1], [store.addressLine1, store.city, store.state, store.postalCode]]
-              .some((parts) => addressKey(parts.filter(Boolean).join(" ")) === addressId)),
+              .some((parts) => {
+                const candidateKey = addressKey(parts.filter(Boolean).join(" "));
+                return Boolean(candidateKey && (candidateKey === addressId || (line1Id && candidateKey === line1Id)));
+              })),
         );
         if (matches.length > 1) throw new ApiError(400, "The code and address match different stores. Review this row.", "ambiguous_store");
         const match = matches[0];
@@ -248,7 +294,14 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         missingStoreId = !suppliedId && !match?.storeNumber;
         if (missingStoreId) warnings.push(`Add the store ID for ${name} in Stores.`);
         const details = storeDetailsFromRow(input, get);
+        const verification = verifyStoreAddressFields({
+          addressLine1: classified.addressLine1 || match?.addressLine1,
+          city: classified.city || match?.city,
+          state: state || match?.state,
+          postalCode: classified.postalCode || match?.postalCode,
+        });
         if (!state && !match?.state) warnings.push("Add the state to include this store in state reports.");
+        else if (address && !verification.verified) warnings.push(`Address needs review: missing ${verification.issues.join(", ")}.`);
         if (!match && input.mapping.rentAmount !== undefined && !details.rentAmount) warnings.push("Add monthly rent before setting up a rent bill.");
         if (details.rentAmount) {
           try {
@@ -265,13 +318,23 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         if (match) {
           assertStoreAccess(user, match.id);
           if (importedDetailStores.has(match.id)) throw new ApiError(400, "This store appears more than once in the worksheet", "duplicate_store");
+          const shouldReplaceUnsplitLine1 = Boolean(
+            classified.addressLine1 &&
+            match.addressLine1 &&
+            match.addressLine1.includes(",") &&
+            classified.addressLine1 !== match.addressLine1 &&
+            (classified.city || classified.postalCode),
+          );
           const fields = {
             ...(suppliedId && suppliedId !== match.storeNumber ? { storeNumber: suppliedId } : {}),
             ...(text(get("name")) && text(get("name")) !== match.name ? { name: text(get("name")) } : {}),
-            ...(!match.addressLine1 && address ? { addressLine1: addressParts?.[1] || address } : {}),
+            ...((!match.addressLine1 || shouldReplaceUnsplitLine1) && (classified.addressLine1 || address)
+              ? { addressLine1: classified.addressLine1 || address }
+              : {}),
+            ...(!match.addressLine2 && classified.addressLine2 ? { addressLine2: classified.addressLine2 } : {}),
             ...(!match.state && state ? { state } : {}),
-            ...(!match.city && (text(get("city")) || addressParts?.[2]) ? { city: text(get("city")) || addressParts?.[2] } : {}),
-            ...(!match.postalCode && (text(get("postalCode")) || addressParts?.[4]) ? { postalCode: text(get("postalCode")) || addressParts?.[4] } : {}),
+            ...(!match.city && classified.city ? { city: classified.city } : {}),
+            ...(!match.postalCode && classified.postalCode ? { postalCode: classified.postalCode } : {}),
           };
           if (!hasDetails && Object.keys(fields).length === 0) {
             results.push({ rowNumber, status: "skipped", message: "This store already exists", warning: warnings.join(" ") || undefined, missingStoreId });
@@ -288,17 +351,18 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
           results.push({ rowNumber, status: "updated", message: "Store details updated", warning: warnings.join(" ") || undefined, missingStoreId });
           continue;
         }
-        const city = text(get("city")) || addressParts?.[2] || "";
-        const postalCode = text(get("postalCode")) || addressParts?.[4] || "";
-        const addressLine1 = addressParts?.[1] || address;
+        const city = classified.city || text(get("city"));
+        const postalCode = classified.postalCode || text(get("postalCode"));
+        const addressLine1 = classified.addressLine1 || address;
+        const addressLine2 = classified.addressLine2;
         const created = await createStore(user, {
-          companyId: input.companyId, code, name, storeNumber: suppliedId, addressLine1,
+          companyId: input.companyId, code, name, storeNumber: suppliedId, addressLine1, addressLine2,
           city, state, postalCode, country: text(get("country")),
           phone: text(get("phone")), email: text(get("email")), status: enumChoice(get("status"), { active: "ACTIVE", open: "ACTIVE", inactive: "INACTIVE", closed: "CLOSED" }, "ACTIVE"),
           openingDate: dateValue(get("openingDate"), "Opening date"), notes: text(get("notes")),
           ...(hasDetails ? { businessDetails: details } : {}),
         }, { registerOperatingAccount: Boolean(details.operatingBankAccount) });
-        stores.push({ ...created, code, storeNumber: suppliedId || null, currency: "USD", addressLine1, addressLine2: null, city, state, postalCode });
+        stores.push({ ...created, code, storeNumber: suppliedId || null, currency: "USD", addressLine1, addressLine2: addressLine2 || null, city, state, postalCode });
         if (hasDetails) importedDetailStores.add(created.id);
       } else if (input.entity === "employees") {
         const name = text(get("name"));
@@ -373,10 +437,48 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
           accountReference: text(get("accountReference")), expectedDescription: text(get("expectedDescription")), notes: text(get("notes")), active: parseBoolean(get("active")),
         });
       } else if (input.entity === "payables") {
-        const store = findNamed(stores, get("store"), "Store");
-        const category = findNamed(categories, get("category"), "Category");
+        const rawStore = text(get("store"));
+        let store: (typeof stores)[number];
+        try {
+          store = findNamed(stores, rawStore, "Store");
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "unmatched_reference" && rawStore) {
+            const matched = resolveStoreByAddress(stores, rawStore, false);
+            store = stores.find((item) => item.id === matched.id)!;
+          } else {
+            throw err;
+          }
+        }
         const description = text(get("description"));
         if (!description) throw new ApiError(400, "Bill description is required", "invalid");
+        const rawCategory = text(get("category"));
+        const category = rawCategory
+          ? findNamed(categories, rawCategory, "Category")
+          : await classifyBillCategoryWithAI({
+              description,
+              vendorName: text(get("vendor")) || null,
+              categories,
+            }) ?? findNamed(categories, rawCategory, "Category");
+        let verifiedStore = verifiedStoreCache.get(store.id);
+        if (!verifiedStore) {
+          verifiedStore = await verifyStoreAddressWithAI(store);
+          verifiedStoreCache.set(store.id, verifiedStore);
+          const nextState = verifiedStore.state && isUSState(verifiedStore.state) ? verifiedStore.state : store.state;
+          const patch = {
+            ...(verifiedStore.addressLine1 && verifiedStore.addressLine1 !== store.addressLine1 ? { addressLine1: verifiedStore.addressLine1 } : {}),
+            ...(verifiedStore.addressLine2 && !store.addressLine2 ? { addressLine2: verifiedStore.addressLine2 } : {}),
+            ...(verifiedStore.city && !store.city ? { city: verifiedStore.city } : {}),
+            ...(nextState && !store.state ? { state: nextState } : {}),
+            ...(verifiedStore.postalCode && !store.postalCode ? { postalCode: verifiedStore.postalCode } : {}),
+          };
+          if (Object.keys(patch).length > 0 && hasPermission(user, PERMISSIONS.STORE_MANAGE)) {
+            await prisma.store.update({ where: { id: store.id }, data: patch }).catch(() => undefined);
+            Object.assign(store, patch);
+          }
+        }
+        if (!verifiedStore.verification.verified) {
+          warnings.push(`Store address for ${store.name} needs review: missing ${verifiedStore.verification.issues.join(", ")}.`);
+        }
         const dueDate = dateValue(get("dueDate"), "Due date", true)!;
         const invoiceNumber = text(get("invoiceNumber")) || null;
         const vendorId = text(get("vendor")) ? findNamed(vendors, get("vendor"), "Vendor").id : null;

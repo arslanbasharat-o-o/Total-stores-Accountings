@@ -9,6 +9,7 @@ import { Plus } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAdjustmentToCents, parseAmountToCents } from "@/lib/money";
 import { formatDate, toDateInput } from "@/lib/dates";
+import { formatStoreAddress, verifyStoreAddressFields } from "@/lib/address";
 import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
@@ -64,6 +65,13 @@ interface ListResponse {
   totals: { total: number; paid: number; verified: number; outstanding: number; awaiting: number; };
 }
 
+interface StoreOption extends StoreFilterOption {
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  city?: string | null;
+  postalCode?: string | null;
+}
+
 interface Option {
   id: string;
   code?: string;
@@ -90,7 +98,7 @@ export default function PayablesPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
 
-  const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
+  const [stores, setStores] = React.useState<StoreOption[]>([]);
   const [categories, setCategories] = React.useState<Option[]>([]);
   const [vendors, setVendors] = React.useState<Option[]>([]);
   const [employees, setEmployees] = React.useState<Option[]>([]);
@@ -107,15 +115,16 @@ export default function PayablesPage() {
   const [page, setPage] = React.useState(1);
 
   const [createOpen, setCreateOpen] = React.useState(false);
-  const [detailId, setDetailId] = React.useState<string | null>(null);
+  const [detailTarget, setDetailTarget] = React.useState<{ id: string; mode?: "view" | "edit" } | null>(null);
   const [paymentFor, setPaymentFor] = React.useState<string | null>(null);
 
   const canCreate = hasPermission(user, PERMISSIONS.PAYABLE_CREATE);
+  const canEdit = hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
 
   React.useEffect(() => {
     if (!companyId) return;
     Promise.all([
-      api.get<StoreFilterOption[]>(`/api/stores${queryString({ companyId })}`),
+      api.get<StoreOption[]>(`/api/stores${queryString({ companyId })}`),
       api.get<Option[]>("/api/categories"),
       api.get<Option[]>(`/api/vendors${queryString({ companyId })}`),
       api.get<{ id: string; name: string; }[]>(`/api/employees${queryString({ companyId })}`),
@@ -194,7 +203,7 @@ export default function PayablesPage() {
       cell: ({ row }) => (
         <button
           type="button"
-          onClick={() => setDetailId(row.original.id)}
+          onClick={() => setDetailTarget({ id: row.original.id })}
           className="block text-left focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={"View bill for " + row.original.storeName + ": " + row.original.description}
         >
@@ -267,6 +276,29 @@ export default function PayablesPage() {
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => <StatusBadge status={row.original.status} />,
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      enableSorting: false,
+      enableHiding: false,
+      meta: { align: "right" },
+      cell: ({ row }) => (
+        <div className="flex justify-end gap-1">
+          {canEdit && row.original.verifiedCents === 0 && row.original.status !== "CANCELLED" && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setDetailTarget({ id: row.original.id, mode: "edit" })}
+            >
+              Edit
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => setDetailTarget({ id: row.original.id, mode: "view" })}>
+            View
+          </Button>
+        </div>
+      ),
     },
   ];
 
@@ -395,13 +427,14 @@ export default function PayablesPage() {
         employees={employees}
       />
 
-      {detailId && (
+      {detailTarget && (
         <PayableDetailModal
-          payableId={detailId}
-          onClose={() => setDetailId(null)}
+          payableId={detailTarget.id}
+          initialMode={detailTarget.mode}
+          onClose={() => setDetailTarget(null)}
           onChanged={load}
           onRecordPayment={(id) => {
-            setDetailId(null);
+            setDetailTarget(null);
             setPaymentFor(id);
           }}
         />
@@ -432,7 +465,7 @@ function CreatePayableModal({
   onClose: () => void;
   onSaved: () => void;
   companyId: string;
-  stores: Option[];
+  stores: StoreOption[];
   categories: Option[];
   vendors: Option[];
   employees: Option[];
@@ -464,10 +497,14 @@ function CreatePayableModal({
   }, [open, companyId, now]);
   const update = (key: keyof typeof form, value: string | number) => setForm((f) => ({ ...f, [key]: value }));
 
+  const selectedStore = stores.find((s) => s.id === form.storeId);
+  const selectedAddressCheck = selectedStore ? verifyStoreAddressFields(selectedStore) : null;
+  const selectedFormattedAddress = selectedStore ? formatStoreAddress(selectedStore) : "";
+
   const submit = async () => {
     setError(null);
-    if (!form.storeId || !form.categoryId || !form.description || !form.dueDate) {
-      setError("Store, category, description and due date are required.");
+    if (!form.storeId || !form.description || !form.dueDate) {
+      setError("Store, description and due date are required.");
       return;
     }
     let amountCents: number | null = null;
@@ -481,10 +518,10 @@ function CreatePayableModal({
     }
     setLoading(true);
     try {
-      await api.post("/api/payables", {
+      const created = await api.post<{ addressVerification?: { verified: boolean; issues: string[] } }>("/api/payables", {
         companyId,
         storeId: form.storeId,
-        categoryId: form.categoryId,
+        categoryId: form.categoryId || "AUTO",
         vendorId: form.vendorId || null,
         employeeId: form.employeeId || null,
         billingYear: form.billingYear,
@@ -497,7 +534,11 @@ function CreatePayableModal({
         source: "MANUAL",
       });
       onSaved();
-      toast.success("Bill added");
+      if (created.addressVerification && !created.addressVerification.verified) {
+        toast.warning(`Bill added · store address needs review: missing ${created.addressVerification.issues.join(", ")}`);
+      } else {
+        toast.success("Bill added");
+      }
       onClose();
     } catch (err) {
       const msg = formatApiError(err);
@@ -528,7 +569,16 @@ function CreatePayableModal({
       <div className="space-y-3">
         {error && <Alert tone="error">{error}</Alert>}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Store">
+          <Field
+            label="Store"
+            hint={
+              selectedStore && selectedAddressCheck
+                ? selectedAddressCheck.verified
+                  ? `Verified address: ${selectedFormattedAddress}`
+                  : `Address needs review: missing ${selectedAddressCheck.issues.join(", ")}`
+                : undefined
+            }
+          >
             <Select value={form.storeId} onChange={(e) => update("storeId", e.target.value)}>
               <option value="">Select store…</option>
               {stores.map((s) => (
@@ -538,9 +588,9 @@ function CreatePayableModal({
               ))}
             </Select>
           </Field>
-          <Field label="Category">
+          <Field label="Category" hint="Leave blank to classify automatically">
             <Select value={form.categoryId} onChange={(e) => update("categoryId", e.target.value)}>
-              <option value="">Select category…</option>
+              <option value="">Auto-classify from description</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -603,11 +653,13 @@ function CreatePayableModal({
 
 function PayableDetailModal({
   payableId,
+  initialMode = "view",
   onClose,
   onChanged,
   onRecordPayment,
 }: {
   payableId: string;
+  initialMode?: "view" | "edit";
   onClose: () => void;
   onChanged: () => void;
   onRecordPayment: (id: string) => void;
@@ -616,7 +668,7 @@ function PayableDetailModal({
   const [detail, setDetail] = React.useState<Record<string, unknown> | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const [mode, setMode] = React.useState<"view" | "amount" | "adjust" | "cancel" | "edit">("view");
+  const [mode, setMode] = React.useState<"view" | "amount" | "adjust" | "cancel" | "edit">(initialMode);
   const [amount, setAmount] = React.useState("");
   const [reason, setReason] = React.useState("");
   const [edit, setEdit] = React.useState({ description: "", dueDate: "", invoiceNumber: "", amount: "", notes: "" });

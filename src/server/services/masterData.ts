@@ -8,6 +8,8 @@ import { parseDateOnly } from "@/lib/dates";
 import { assertBankAccountAccess, assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { isUSState, normalizeUSState } from "@/lib/us-states";
+import { parseStoreAddress, verifyStoreAddressFields } from "@/lib/address";
+import { classifyAndVerifyStoreAddressesWithAI } from "@/server/ai/address";
 import { decryptPrivateField, encryptPrivateField } from "@/server/security/private-fields";
 import { hasStoreBusinessDetails, normalizeStoreBusinessDetails, registerStoreOperatingAccount, saveStoreBusinessDetails } from "@/server/services/store-business-profile";
 
@@ -145,6 +147,42 @@ function safeEmployeeAudit<T extends {
 
 // Stores
 
+function buildStoreAddressRepairData<T extends {
+  name: string;
+  addressLine1: string | null;
+  addressLine2: string | null;
+  city: string | null;
+  state: string | null;
+  postalCode: string | null;
+  country: string | null;
+}>(store: T) {
+  const parsed = parseStoreAddress(store);
+  const nextName = parsed.name || store.name;
+  const nextLine1 = parsed.addressLine1 || null;
+  const nextLine2 = parsed.addressLine2 || null;
+  const nextCity = parsed.city || null;
+  const nextState = parsed.state && isUSState(parsed.state) ? parsed.state : store.state;
+  const nextPostal = parsed.postalCode || null;
+
+  const changed =
+    nextName !== store.name ||
+    nextLine1 !== store.addressLine1 ||
+    nextLine2 !== store.addressLine2 ||
+    nextCity !== store.city ||
+    nextState !== store.state ||
+    nextPostal !== store.postalCode;
+
+  if (!changed) return null;
+  return {
+    name: nextName,
+    addressLine1: nextLine1,
+    addressLine2: nextLine2,
+    city: nextCity,
+    state: nextState,
+    postalCode: nextPostal,
+  };
+}
+
 export async function listStores(user: AuthUser, companyId: string) {
   assertCompanyAccess(user, companyId);
   const scope = user.roleKey === "STORE_MANAGER" ? { id: { in: user.storeIds.length ? user.storeIds : ["__none__"] } } : user.storeIds.length ? { id: { in: user.storeIds } } : {};
@@ -156,11 +194,91 @@ export async function listStores(user: AuthUser, companyId: string) {
     },
     orderBy: { code: "asc" },
   });
-  return stores.map((store) => {
+
+  // Automatically repair existing unsplit or duplicate comma-packed addresses on read.
+  const normalizedStores = await Promise.all(stores.map(async (store) => {
+    const patch = buildStoreAddressRepairData(store);
+    if (!patch) return store;
+    const repaired = await prisma.store.update({
+      where: { id: store.id },
+      data: patch,
+      include: {
+        _count: { select: { employees: true, payables: true, recurring: true } },
+        manager: { select: { id: true, name: true, email: true } },
+      },
+    }).catch(() => null);
+    return repaired ?? { ...store, ...patch };
+  }));
+
+  return normalizedStores.map((store) => {
     const { code, ...publicStore } = store;
     void code;
     return publicStore;
   });
+}
+
+export async function verifyCompanyStoreAddresses(auth: AuthUser, companyId: string) {
+  actor(auth, PERMISSIONS.STORE_MANAGE);
+  assertCompanyAccess(auth, companyId);
+  const scope = auth.storeIds.length ? { id: { in: auth.storeIds } } : {};
+  const stores = await prisma.store.findMany({
+    where: { companyId, ...(scope.id ? { id: scope.id } : {}) },
+    orderBy: { code: "asc" },
+  });
+  const classified = await classifyAndVerifyStoreAddressesWithAI(stores);
+
+  let updated = 0;
+  let verifiedCount = 0;
+  const needsReview: { id: string; name: string; issues: string[] }[] = [];
+
+  for (let index = 0; index < stores.length; index += 1) {
+    const store = stores[index];
+    const next = classified[index];
+    const nextState = next.state && isUSState(next.state) ? next.state : store.state;
+    const patch = {
+      name: next.name || store.name,
+      addressLine1: next.addressLine1 || store.addressLine1,
+      addressLine2: next.addressLine2 || store.addressLine2,
+      city: next.city || store.city,
+      state: nextState,
+      postalCode: next.postalCode || store.postalCode,
+    };
+    const changed =
+      patch.name !== store.name ||
+      patch.addressLine1 !== store.addressLine1 ||
+      patch.addressLine2 !== store.addressLine2 ||
+      patch.city !== store.city ||
+      patch.state !== store.state ||
+      patch.postalCode !== store.postalCode;
+
+    if (changed) {
+      await prisma.store.update({ where: { id: store.id }, data: patch });
+      updated += 1;
+    }
+
+    const verification = verifyStoreAddressFields(patch);
+    if (verification.verified) {
+      verifiedCount += 1;
+    } else {
+      needsReview.push({ id: store.id, name: patch.name, issues: verification.issues });
+    }
+  }
+
+  await writeAudit({
+    userId: auth.id,
+    userEmail: auth.email,
+    action: "STORE_ADDRESSES_VERIFIED",
+    entityType: "Company",
+    entityId: companyId,
+    after: { total: stores.length, updated, verifiedCount, needsReviewCount: needsReview.length },
+  });
+
+  return {
+    total: stores.length,
+    updated,
+    verifiedCount,
+    needsReview,
+  };
 }
 
 export async function createStore(auth: AuthUser, input: Record<string, unknown>, options?: { registerOperatingAccount?: boolean }) {
@@ -171,21 +289,33 @@ export async function createStore(auth: AuthUser, input: Record<string, unknown>
   if (!company) throw new ApiError(404, "Company not found", "not_found");
   const code = (optionalText(input.code) ?? internalCode("ST")).toUpperCase();
   const openingDate = input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
-  const state = normalizeUSState(optionalText(input.state) ?? "") || null;
+  const explicitState = normalizeUSState(optionalText(input.state) ?? "") || null;
+  if (explicitState && !isUSState(explicitState)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
+  const rawName = requireText(input.name, "Store name");
+  const parsed = parseStoreAddress({
+    name: rawName,
+    addressLine1: optionalText(input.addressLine1),
+    addressLine2: optionalText(input.addressLine2),
+    city: optionalText(input.city),
+    state: explicitState,
+    postalCode: optionalText(input.postalCode),
+    country: optionalText(input.country),
+  });
+  const state = (parsed.state && isUSState(parsed.state) ? parsed.state : explicitState) || null;
   if (state && !isUSState(state)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
   const store = await prisma.$transaction(async (tx) => {
     const created = await tx.store.create({
       data: {
       companyId,
       code,
-      name: requireText(input.name, "Store name"),
+      name: parsed.name || rawName,
       storeNumber: optionalText(input.storeNumber),
-      addressLine1: optionalText(input.addressLine1),
-      addressLine2: optionalText(input.addressLine2),
-      city: optionalText(input.city),
+      addressLine1: parsed.addressLine1 || null,
+      addressLine2: parsed.addressLine2 || null,
+      city: parsed.city || null,
       state,
-      postalCode: optionalText(input.postalCode),
-      country: optionalText(input.country),
+      postalCode: parsed.postalCode || null,
+      country: parsed.country || null,
       phone: optionalText(input.phone),
       email: optionalText(input.email),
       managerId: optionalText(input.managerId),
@@ -221,7 +351,18 @@ export async function updateStore(auth: AuthUser, storeId: string, input: Record
   if (!before) throw new ApiError(404, "Store not found", "not_found");
   assertCompanyAccess(auth, before.companyId);
   assertStoreAccess(auth, storeId);
-  const state = input.state === undefined ? before.state : (normalizeUSState(optionalText(input.state) ?? "") || null);
+  const explicitState = input.state === undefined ? before.state : (normalizeUSState(optionalText(input.state) ?? "") || null);
+  if (explicitState && !isUSState(explicitState)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
+  const parsed = parseStoreAddress({
+    name: input.name ? requireText(input.name, "Store name") : before.name,
+    addressLine1: input.addressLine1 === undefined ? before.addressLine1 : optionalText(input.addressLine1),
+    addressLine2: input.addressLine2 === undefined ? before.addressLine2 : optionalText(input.addressLine2),
+    city: input.city === undefined ? before.city : optionalText(input.city),
+    state: explicitState,
+    postalCode: input.postalCode === undefined ? before.postalCode : optionalText(input.postalCode),
+    country: input.country === undefined ? before.country : optionalText(input.country),
+  });
+  const state = (parsed.state && isUSState(parsed.state) ? parsed.state : explicitState) || null;
   if (state && !isUSState(state)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
   const openingDate = input.openingDate === undefined ? before.openingDate : input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
   const closingDate = input.closingDate === undefined ? before.closingDate : input.closingDate ? parseDateOnly(String(input.closingDate)) : null;
@@ -230,13 +371,13 @@ export async function updateStore(auth: AuthUser, storeId: string, input: Record
     const result = await tx.store.update({
       where: { id: storeId },
       data: {
-      name: input.name ? requireText(input.name, "Store name") : before.name,
+      name: parsed.name || before.name,
       storeNumber: input.storeNumber === undefined ? before.storeNumber : optionalText(input.storeNumber),
-      addressLine1: input.addressLine1 === undefined ? before.addressLine1 : optionalText(input.addressLine1),
-      addressLine2: input.addressLine2 === undefined ? before.addressLine2 : optionalText(input.addressLine2),
-      city: input.city === undefined ? before.city : optionalText(input.city),
+      addressLine1: input.addressLine1 === undefined && !parsed.addressLine1 ? before.addressLine1 : parsed.addressLine1 || null,
+      addressLine2: input.addressLine2 === undefined && !parsed.addressLine2 ? before.addressLine2 : parsed.addressLine2 || null,
+      city: input.city === undefined && !parsed.city ? before.city : parsed.city || null,
       state,
-      postalCode: input.postalCode === undefined ? before.postalCode : optionalText(input.postalCode),
+      postalCode: input.postalCode === undefined && !parsed.postalCode ? before.postalCode : parsed.postalCode || null,
       country: input.country === undefined ? before.country : optionalText(input.country),
       phone: input.phone === undefined ? before.phone : optionalText(input.phone),
       email: input.email === undefined ? before.email : optionalText(input.email),

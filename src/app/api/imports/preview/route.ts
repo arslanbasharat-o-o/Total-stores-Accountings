@@ -7,6 +7,8 @@ import { redactSensitiveRows } from "@/server/security/private-fields";
 import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { suggestMissingMappingWithAI } from "@/server/import/ai-mapping";
+import { classifyAndVerifyStoreAddressesWithAI } from "@/server/ai/address";
+import { prisma } from "@/lib/db";
 
 export const runtime = "nodejs";
 const ENTITIES = new Set<ImportEntity>(["stores", "storeDetails", "employees", "recurring", "payables", "payments", "paymentDetails"]);
@@ -37,6 +39,64 @@ export const POST = withApi(async (req) => {
   const redacted = redactSensitiveRows(table.headers, table.rows, "Protected",
     fields.filter((field) => field.sensitive).flatMap((field) => [field.label, ...field.aliases, table.headers[suggested.mapping[field.key]]].filter(Boolean)),
   );
+  const companyId = formString(form, "companyId") ?? user.companyIds[0] ?? "";
+  let addressSummary: { total: number; verified: number; needsReview: number; sampleIssues: string[] } | undefined;
+  const cellText = (value: unknown) => value === null || value === undefined ? "" : String(value).trim();
+
+  if (entity === "stores" && (suggested.mapping.addressLine1 !== undefined || suggested.mapping.name !== undefined)) {
+    const inputs = table.rows
+      .filter((row) => row.some((cell) => cellText(cell)))
+      .map((row) => ({
+        name: suggested.mapping.name !== undefined ? cellText(row[suggested.mapping.name]) : "",
+        rawAddress: suggested.mapping.addressLine1 !== undefined ? cellText(row[suggested.mapping.addressLine1]) : "",
+        city: suggested.mapping.city !== undefined ? cellText(row[suggested.mapping.city]) : "",
+        state: suggested.mapping.state !== undefined ? cellText(row[suggested.mapping.state]) : "",
+        postalCode: suggested.mapping.postalCode !== undefined ? cellText(row[suggested.mapping.postalCode]) : "",
+      }));
+    if (inputs.length > 0) {
+      const classified = await classifyAndVerifyStoreAddressesWithAI(inputs);
+      const verified = classified.filter((entry) => entry.verification.verified).length;
+      const sampleIssues = classified
+        .filter((entry) => !entry.verification.verified)
+        .slice(0, 3)
+        .map((entry) => `${entry.name || entry.addressLine1 || "Row"}: missing ${entry.verification.issues.join(", ")}`);
+      addressSummary = {
+        total: classified.length,
+        verified,
+        needsReview: classified.length - verified,
+        sampleIssues,
+      };
+    }
+  } else if (entity === "payables" && companyId && suggested.mapping.store !== undefined) {
+    const storeColumn = suggested.mapping.store;
+    const referenced = new Set(
+      table.rows.map((row) => cellText(row[storeColumn]).toLowerCase()).filter(Boolean),
+    );
+    const companyStores = await prisma.store.findMany({
+      where: { companyId },
+      select: { id: true, name: true, code: true, addressLine1: true, addressLine2: true, city: true, state: true, postalCode: true },
+    });
+    const matched = companyStores.filter((store) =>
+      referenced.has(store.name.toLowerCase()) ||
+      referenced.has(store.code.toLowerCase()) ||
+      (store.addressLine1 && referenced.has(store.addressLine1.toLowerCase())),
+    );
+    if (matched.length > 0) {
+      const classified = await classifyAndVerifyStoreAddressesWithAI(matched);
+      const verified = classified.filter((entry) => entry.verification.verified).length;
+      const sampleIssues = classified
+        .filter((entry) => !entry.verification.verified)
+        .slice(0, 3)
+        .map((entry) => `${entry.name}: missing ${entry.verification.issues.join(", ")}`);
+      addressSummary = {
+        total: classified.length,
+        verified,
+        needsReview: classified.length - verified,
+        sampleIssues,
+      };
+    }
+  }
+
   return NextResponse.json({
     data: {
       fileName,
@@ -44,6 +104,7 @@ export const POST = withApi(async (req) => {
       rows: entity === "stores" || entity === "paymentDetails" ? redacted.map((row) => row.map((value, index) => safeIndexes.has(index) ? value : value ? "Protected" : value)) : redacted,
       mapping: suggested.mapping,
       aiSuggestedFields: suggested.suggestedCount,
+      addressSummary,
       sheetName: table.sheetName,
       sheetNames: table.sheetNames,
     },

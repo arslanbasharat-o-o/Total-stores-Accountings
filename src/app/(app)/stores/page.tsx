@@ -4,8 +4,9 @@ import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/component
 import { StateStoreFilter } from "@/components/state-store-filter";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus } from "lucide-react";
+import { Plus, ShieldCheck } from "lucide-react";
 import { api, formatApiError } from "@/lib/client";
+import { verifyStoreAddressFields } from "@/lib/address";
 import { toDateInput } from "@/lib/dates";
 import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
@@ -34,6 +35,7 @@ interface StoreRow {
   name: string;
   storeNumber: string | null;
   addressLine1: string | null;
+  addressLine2?: string | null;
   city: string | null;
   state: string | null;
   postalCode: string | null;
@@ -179,6 +181,7 @@ export default function StoresPage() {
   const [editing, setEditing] = React.useState<StoreRow | null>(null);
   const [form, setForm] = React.useState<StoreFormState>(() => emptyForm("USD"));
   const [saving, setSaving] = React.useState(false);
+  const [verifying, setVerifying] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
   const [emailError, setEmailError] = React.useState<string | null>(null);
   const [emailAttempted, setEmailAttempted] = React.useState(false);
@@ -369,7 +372,27 @@ export default function StoresPage() {
       id: "addressLine1",
       accessorFn: (r) => r.addressLine1 ?? "",
       header: "Address",
-      cell: ({ row }) => row.original.addressLine1 || "—",
+      cell: ({ row }) => {
+        const line = [row.original.addressLine1, row.original.addressLine2].filter(Boolean).join(", ");
+        const check = verifyStoreAddressFields(row.original);
+        return (
+          <div className="space-y-0.5">
+            <span>{line || "—"}</span>
+            {!check.verified && (
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span className="size-1.5 rounded-full bg-warning" aria-hidden="true" />
+                Missing {check.issues.join(", ")}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      id: "postalCode",
+      accessorFn: (r) => r.postalCode ?? "",
+      header: "ZIP",
+      cell: ({ row }) => <span className="text-xs tabular-nums">{row.original.postalCode || "-"}</span>,
     },
     {
       id: "employees",
@@ -407,6 +430,29 @@ export default function StoresPage() {
     },
   ];
 
+  const verifyAddresses = async () => {
+    if (!companyId || verifying) return;
+    setVerifying(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const result = await api.post<{ total: number; updated: number; verifiedCount: number; needsReview: { id: string; name: string; issues: string[] }[] }>(
+        "/api/stores/verify-addresses",
+        { companyId },
+      );
+      await load();
+      const summary = `Verified ${result.verifiedCount} of ${result.total} store addresses${result.updated ? ` · fixed ${result.updated}` : ""}${result.needsReview.length ? ` · ${result.needsReview.length} need review` : ""}`;
+      setSuccess(summary);
+      toast.success(summary);
+    } catch (err) {
+      const msg = formatApiError(err);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   return (
     <div>
       <PageHeader
@@ -420,6 +466,11 @@ export default function StoresPage() {
                 companyId={companyId}
                 onDone={load}
               />
+              {canManage && (
+                <Button variant="secondary" onClick={verifyAddresses} loading={verifying} loadingLabel="Verifying…" disabled={rows.length === 0}>
+                  <ShieldCheck className="h-4 w-4" strokeWidth={1.5} /> Verify addresses
+                </Button>
+              )}
               {canManage && (
                 <Button onClick={openCreate}>
                   <Plus className="h-4 w-4" strokeWidth={1.5} /> New store

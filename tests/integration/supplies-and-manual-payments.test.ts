@@ -4,7 +4,8 @@ import { prisma } from "@/lib/db";
 import { ROLE_DEFAULT_PERMISSIONS } from "@/lib/constants";
 import { toDateInput } from "@/lib/dates";
 import { recordManualPayment } from "@/server/services/manual-payment";
-import { createSupplyItem, getSupplies, placeSupplyOrder, updateSupplyOrder } from "@/server/services/supplies";
+import { updatePayment, verifyCashPayment } from "@/server/services/payments";
+import { createSupplyItem, getSupplies, placeSupplyOrder, updateSupplyItem, updateSupplyOrder } from "@/server/services/supplies";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
 
 let fixture: BaseFixture;
@@ -87,5 +88,29 @@ describe("Manual payments", () => {
     expect(await prisma.payable.count()).toBe(0);
     expect(await prisma.payment.count()).toBe(0);
     expect(await prisma.attachment.count()).toBe(0);
+  });
+
+  it("edits unconfirmed payment details and supply items, while blocking verified payment edits", async () => {
+    const { companyId, storeA, categories, users } = fixture;
+    const item = await createSupplyItem(users.admin.auth, companyId, "Paper cups", "box");
+    const renamed = await updateSupplyItem(users.admin.auth, companyId, item.id, "Hot cups", "case");
+    expect(renamed).toMatchObject({ id: item.id, name: "Hot cups", unit: "case" });
+
+    const payment = await recordManualPayment(
+      users.admin.auth,
+      { payableIds: [], paymentDate: new Date("2026-12-01T18:00:00.000Z"), amountCents: 15_000, method: "CASH", memo: "Initial" },
+      { expense: { companyId, storeId: storeA.id, categoryId: categories.OTHER, description: "Supplies cash" } },
+    );
+
+    const edited = await updatePayment(users.admin.auth, payment.id, {
+      method: "CHECK",
+      checkNumber: "1055",
+      memo: "Corrected check #",
+    });
+    expect(edited).toMatchObject({ method: "CHECK", checkNumber: "1055", memo: "Corrected check #" });
+
+    await updatePayment(users.admin.auth, payment.id, { method: "CASH", memo: "Paid cash" });
+    await verifyCashPayment(users.finance.auth, payment.id, "Signed petty cash receipt");
+    await expect(updatePayment(users.admin.auth, payment.id, { memo: "Blocked" })).rejects.toMatchObject({ code: "verified" });
   });
 });
