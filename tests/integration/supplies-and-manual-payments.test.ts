@@ -1,0 +1,91 @@
+import { randomUUID } from "node:crypto";
+import { beforeEach, describe, expect, it } from "vitest";
+import { prisma } from "@/lib/db";
+import { ROLE_DEFAULT_PERMISSIONS } from "@/lib/constants";
+import { toDateInput } from "@/lib/dates";
+import { recordManualPayment } from "@/server/services/manual-payment";
+import { createSupplyItem, getSupplies, placeSupplyOrder, updateSupplyOrder } from "@/server/services/supplies";
+import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
+
+let fixture: BaseFixture;
+
+beforeEach(async () => {
+  await resetDb();
+  fixture = await seedBase();
+});
+
+describe("Store supply orders", () => {
+  it("scopes order placement and history to assigned stores and handles retries", async () => {
+    const { companyId, storeA, storeB, users } = fixture;
+    const admin = users.admin.auth;
+    const requester = {
+      ...users.storeManager.auth,
+      roleKey: "SUPPLY_REQUESTER" as const,
+      permissions: ROLE_DEFAULT_PERMISSIONS.SUPPLY_REQUESTER,
+      storeIds: [storeA.id],
+    };
+    const item = await createSupplyItem(admin, companyId, "Water", "case");
+    const lines = [{ itemId: item.id, quantity: 30 }];
+    const requestId = randomUUID();
+
+    await expect(placeSupplyOrder(requester, companyId, storeB.id, lines, requestId)).rejects.toMatchObject({ status: 403 });
+    await expect(getSupplies(requester, { companyId, storeId: storeB.id })).rejects.toMatchObject({ status: 403 });
+
+    const first = await placeSupplyOrder(requester, companyId, storeA.id, lines, requestId);
+    await expect(placeSupplyOrder(requester, companyId, storeA.id, lines, requestId)).resolves.toMatchObject({ id: first.id });
+    await expect(updateSupplyOrder(requester, companyId, first.id, "FULFILLED")).rejects.toMatchObject({ status: 403 });
+
+    await prisma.supplyOrder.update({
+      where: { id: first.id },
+      data: { createdAt: new Date(Date.now() - 30 * 86_400_000) },
+    });
+    await updateSupplyOrder(admin, companyId, first.id, "FULFILLED");
+    const today = await placeSupplyOrder(requester, companyId, storeA.id, lines, randomUUID());
+    const cancelled = await placeSupplyOrder(requester, companyId, storeA.id, lines, randomUUID());
+    await updateSupplyOrder(admin, companyId, cancelled.id, "CANCELLED");
+    await placeSupplyOrder(admin, companyId, storeB.id, lines, randomUUID());
+
+    const result = await getSupplies(requester, { companyId, day: toDateInput(today.createdAt) });
+    expect(result.stores.map((store) => store.id)).toEqual([storeA.id]);
+    expect(result.orders).toHaveLength(3);
+    expect(result.report).toEqual([expect.objectContaining({ dayRequested: 30, historyDays: 31, next30: 59, next60: 117 })]);
+  });
+});
+
+describe("Manual payments", () => {
+  const proof = {
+    fileName: "payment.pdf", mimeType: "application/pdf", sizeBytes: 50,
+    storedPath: "test/payment.pdf", sha256: "a".repeat(64),
+  };
+
+  it("creates a paid expense and links its proof in one transaction", async () => {
+    const { companyId, storeA, categories, users, bankAccountId } = fixture;
+    const expense = { companyId, storeId: storeA.id, categoryId: categories.RENT, description: "Rent paid in person" };
+    const input = { payableIds: [], paymentDate: new Date(), amountCents: 25_000, method: "ACH" as const, bankAccountId };
+    const result = await recordManualPayment(users.admin.auth, input, { expense, proof });
+    const recorded = await prisma.payment.findUniqueOrThrow({
+      where: { id: result.id },
+      include: { allocations: { include: { payable: true } }, attachments: true },
+    });
+
+    expect(recorded.allocations[0].payable).toMatchObject({ storeId: storeA.id, description: expense.description, paymentStatus: "PAID", verifiedCents: 0 });
+    expect(recorded.attachments).toEqual([expect.objectContaining({ fileName: proof.fileName, paymentId: result.id })]);
+    await expect(recordManualPayment(users.admin.auth, input, { expense, proof })).rejects.toMatchObject({ code: "duplicate_payment" });
+    expect(await prisma.payable.count()).toBe(1);
+    expect(await prisma.attachment.count()).toBe(1);
+  });
+
+  it("leaves no expense or proof when the bank account belongs to another store", async () => {
+    const { companyId, storeA, storeB, categories, users, bankAccountId } = fixture;
+    await prisma.bankAccount.update({ where: { id: bankAccountId }, data: { storeId: storeB.id } });
+    await expect(recordManualPayment(users.admin.auth, {
+      payableIds: [], paymentDate: new Date(), amountCents: 25_000, method: "ACH", bankAccountId,
+    }, {
+      expense: { companyId, storeId: storeA.id, categoryId: categories.RENT, description: "Rent" }, proof,
+    })).rejects.toMatchObject({ code: "wrong_store_account" });
+
+    expect(await prisma.payable.count()).toBe(0);
+    expect(await prisma.payment.count()).toBe(0);
+    expect(await prisma.attachment.count()).toBe(0);
+  });
+});

@@ -8,9 +8,14 @@ const ENTITY_LABELS: Record<ImportEntity, string> = {
   recurring: "Regular bills",
   payables: "Bills",
   payments: "Payments",
+  paymentDetails: "Store payment details",
 };
 
 const FIELD_NOTES: Partial<Record<ImportEntity, Record<string, string>>> = {
+  paymentDetails: {
+    storeAddress: "Enter the address of a store already in the app.",
+    operatingBankAccount: "Enter the ZM account used by this store. Keep leading zeroes.",
+  },
   storeDetails: {
     storeAddress: "Used to match this row to a store already in the system.",
     rentAmount: "Monthly amount in dollars. Use the regular expense flow to create a bill.",
@@ -68,6 +73,9 @@ export async function buildImportTemplate(entity: ImportEntity): Promise<Buffer>
     key: field.key,
     width: Math.max(16, Math.min(34, field.label.length + 8)),
   }));
+  if (entity === "paymentDetails") {
+    for (const key of ["operatingBankAccount", "landlordBankAccount", "landlordBankRouting"]) data.getColumn(key).numFmt = "@";
+  }
   data.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: fields.length } };
   data.getRow(1).height = 28;
   data.getRow(1).eachCell((cell, columnNumber) => {

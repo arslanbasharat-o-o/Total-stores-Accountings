@@ -1,4 +1,4 @@
-export type ImportEntity = "stores" | "storeDetails" | "employees" | "recurring" | "payables" | "payments";
+export type ImportEntity = "stores" | "storeDetails" | "employees" | "recurring" | "payables" | "payments" | "paymentDetails";
 
 export interface ImportField {
   key: string;
@@ -33,6 +33,15 @@ export const STORE_DETAIL_FIELDS: ImportField[] = [
   { key: "intercomPin", label: "Intercom PIN", aliases: ["intercom pin", "inter pin", "door pin"], sensitive: true },
   { key: "notes", label: "Notes", aliases: ["notes", "comments"], sensitive: true },
 ];
+
+export const PAYMENT_DETAIL_FIELDS = [
+  { key: "storeAddress", label: "Store Address", aliases: ["store address", "address", "location address"], required: true },
+  { key: "operatingBankAccount", label: "ZM Bank Account", aliases: ["zm bank account", "operating bank account", "store bank account", "bank account"], sensitive: true },
+  { key: "landlordContact", label: "Landlord Contact", aliases: ["landlord contact", "ll contact", "ll poc"], sensitive: true },
+  { key: "landlordBankAccount", label: "Landlord Bank Account", aliases: ["landlord bank account", "ll acc", "ll bank acc"], sensitive: true },
+  { key: "landlordBankRouting", label: "Landlord Routing", aliases: ["landlord routing", "landlord bank routing", "ll routing"], sensitive: true },
+  { key: "landlordBankName", label: "Landlord Bank Name", aliases: ["landlord bank name", "landlord bank", "ll bank"], sensitive: true },
+] satisfies ImportField[];
 
 export const IMPORT_FIELDS: Record<ImportEntity, ImportField[]> = {
   stores: [
@@ -112,6 +121,7 @@ export const IMPORT_FIELDS: Record<ImportEntity, ImportField[]> = {
     { key: "employee", label: "Employee", aliases: ["employee", "employee name", "staff name"] },
     { key: "notes", label: "Notes", aliases: ["notes", "comments"] },
   ],
+  paymentDetails: PAYMENT_DETAIL_FIELDS,
   payments: [
     { key: "payable", label: "Bill / invoice number", aliases: ["invoice number", "invoice no", "bill number", "payable", "bill id"], required: true },
     { key: "amount", label: "Payment amount", aliases: ["payment amount", "amount paid", "amount", "paid"] , required: true },

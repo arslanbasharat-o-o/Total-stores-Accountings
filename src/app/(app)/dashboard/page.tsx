@@ -1,5 +1,6 @@
 "use client";
 
+import { HomeAssistant } from "@/components/home-assistant";
 import { FilterPanel } from "@/components/filter-panel";
 import * as React from "react";
 import Link from "next/link";
@@ -216,6 +217,14 @@ function SummaryCard({
 }
 
 export default function DashboardPage() {
+  const { user } = useApp();
+  if (user.roleKey === "SUPPLY_REQUESTER") {
+    return <><PageHeader title="Dashboard" /><HomeAssistant /><Link href="/supplies" className="inline-flex rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Open store supplies</Link></>;
+  }
+  return <AccountingDashboard />;
+}
+
+function AccountingDashboard() {
   const { companyId } = useApp();
   const [period, setPeriod] = usePeriod();
   const [state, setState] = React.useState("");
@@ -291,8 +300,8 @@ export default function DashboardPage() {
         title="Dashboard"
         actions={
           <>
-            <FilterPanel active={Boolean(state || storeId || period.from)}>
-              <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
+            <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
+            <FilterPanel active={Boolean(period.from)}>
               <PeriodPicker
                 year={period.year}
                 month={period.month}
@@ -307,6 +316,7 @@ export default function DashboardPage() {
         }
       />
 
+      <HomeAssistant />
       {error && <Alert tone="error" className="mb-5">{error}</Alert>}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

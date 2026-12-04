@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "crypto";
-import { mkdir, unlink, writeFile } from "fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "fs/promises";
 import path from "path";
 
 const STORAGE_ROOT = path.resolve(process.env.STORAGE_DIR ?? "./storage/uploads");
@@ -23,13 +23,22 @@ export async function saveUpload(
   return { storedPath: relative, hash };
 }
 
-/** Remove a just-uploaded file if its database import did not retain it. */
-export async function deleteUpload(storedPath: string): Promise<void> {
+export async function readUpload(storedPath: string): Promise<Buffer> {
+  return readFile(resolveUpload(storedPath));
+}
+
+function resolveUpload(storedPath: string): string {
   const absolute = path.resolve(process.cwd(), storedPath);
   const relative = path.relative(STORAGE_ROOT, absolute);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     throw new Error("Upload path is outside the configured storage directory");
   }
+  return absolute;
+}
+
+/** Remove a just-uploaded file if its database import did not retain it. */
+export async function deleteUpload(storedPath: string): Promise<void> {
+  const absolute = resolveUpload(storedPath);
   try {
     await unlink(absolute);
   } catch (error) {

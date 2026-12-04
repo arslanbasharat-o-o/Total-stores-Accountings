@@ -2,8 +2,13 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, readJson, searchParams, intParam, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
 import { PAYMENT_METHOD_LABELS } from "@/lib/constants";
-import { resolveDateBounds } from "@/lib/dates";
-import { recordPayment, type RecordPaymentInput } from "@/server/services/payments";
+import { parseDateOnly, resolveDateBounds } from "@/lib/dates";
+import type { RecordPaymentInput } from "@/server/services/payments";
+import { recordManualPayment, type PaymentProof } from "@/server/services/manual-payment";
+import { hasPermission } from "@/lib/auth/access";
+import { fileFromForm, formJson, readForm } from "@/server/upload";
+import { deleteUpload, saveUpload } from "@/server/storage";
+import { prisma } from "@/lib/db";
 import { listPayments } from "@/server/services/paymentsQuery";
 
 export const runtime = "nodejs";
@@ -34,8 +39,24 @@ export const GET = withApi(async (req: NextRequest) => {
 
 export const POST = withApi(async (req: NextRequest) => {
   const user = await requireApiUser(PERMISSIONS.PAYMENT_CREATE);
-  const body = await readJson<Record<string, unknown>>(req);
-  if (!Array.isArray(body.payableIds) || body.payableIds.length === 0 || body.payableIds.length > 100) {
+  const form = req.headers.get("content-type")?.includes("multipart/form-data") ? await readForm(req, 10) : null;
+  const body = form ? formJson<Record<string, unknown>>(form, "payment") : await readJson<Record<string, unknown>>(req);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400, "Enter the payment details", "invalid_payment");
+  let expense: Parameters<typeof recordManualPayment>[2]["expense"];
+  if (body.expense !== undefined) {
+    const row = body.expense as Record<string, unknown> | null;
+    if (!row || ["companyId", "storeId", "categoryId", "description"].some((key) => typeof row[key] !== "string" || !(row[key] as string).trim())) {
+      throw new ApiError(400, "Choose the store and expense category and describe the payment", "invalid_expense");
+    }
+    expense = { companyId: String(row.companyId), storeId: String(row.storeId), categoryId: String(row.categoryId), description: String(row.description).trim() };
+  }
+  let storeDetails: Parameters<typeof recordManualPayment>[2]["storeDetails"];
+  if (body.storeDetails !== undefined) {
+    const row = body.storeDetails as Record<string, unknown> | null;
+    if (!row || typeof row.storeId !== "string" || !row.storeId || !row.values || typeof row.values !== "object" || Array.isArray(row.values)) throw new ApiError(400, "Choose a store for these payment details", "invalid_store_details");
+    storeDetails = { storeId: row.storeId, values: row.values as Record<string, unknown> };
+  }
+  if (!Array.isArray(body.payableIds) || (!expense && body.payableIds.length === 0) || body.payableIds.length > 100) {
     throw new ApiError(400, "Select between 1 and 100 payables", "invalid");
   }
   if (body.payableIds.some((id) => typeof id !== "string" || id.trim() === "")) {
@@ -65,7 +86,11 @@ export const POST = withApi(async (req: NextRequest) => {
   if (typeof method !== "string" || !Object.hasOwn(PAYMENT_METHOD_LABELS, method)) {
     throw new ApiError(400, "Choose a valid payment method", "invalid_method");
   }
-  const paymentDate = body.paymentDate === undefined ? new Date() : new Date(String(body.paymentDate));
+  if (expense && (typeof body.paymentDate !== "string" || !body.paymentDate || body.method === undefined)) {
+    throw new ApiError(400, "Enter the payment date and method", "invalid_payment");
+  }
+  const paymentDate = body.paymentDate === undefined ? new Date() : /^\d{4}-\d{2}-\d{2}$/.test(String(body.paymentDate))
+    ? parseDateOnly(String(body.paymentDate)) : new Date(String(body.paymentDate));
   if (Number.isNaN(paymentDate.getTime())) throw new ApiError(400, "Enter a valid payment date", "invalid_date");
   if (body.amountCents !== undefined && !Number.isSafeInteger(body.amountCents)) {
     throw new ApiError(400, "Payment amount must be a whole-cent number", "invalid_amount");
@@ -89,7 +114,7 @@ export const POST = withApi(async (req: NextRequest) => {
     }
   }
 
-  const payment = await recordPayment(user, {
+  const input: RecordPaymentInput = {
     payableIds,
     allocations,
     amountCents: body.amountCents === undefined ? undefined : body.amountCents as number,
@@ -102,6 +127,26 @@ export const POST = withApi(async (req: NextRequest) => {
     memo: typeof body.memo === "string" ? body.memo.trim() || null : null,
     allowOverpayment: body.allowOverpayment as boolean | undefined,
     overrideDuplicate: body.overrideDuplicate as boolean | undefined,
-  });
-  return NextResponse.json({ data: payment }, { status: 201 });
+  };
+  let proof: PaymentProof | undefined;
+  if (form?.has("proof")) {
+    if (!hasPermission(user, PERMISSIONS.ATTACHMENT_UPLOAD)) throw new ApiError(403, "You do not have permission to attach payment proof", "forbidden");
+    const { fileName, buffer } = await fileFromForm(form, "proof", 10);
+    const extension = fileName.split(".").pop()?.toLowerCase();
+    const mimeType = extension === "pdf" && buffer.subarray(0, 5).toString() === "%PDF-" ? "application/pdf"
+      : extension === "png" && buffer.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ? "image/png"
+      : (extension === "jpg" || extension === "jpeg") && buffer.subarray(0, 3).toString("hex") === "ffd8ff" ? "image/jpeg" : null;
+    if (!mimeType) throw new ApiError(400, "Attach a valid PDF, PNG or JPEG payment proof", "invalid_proof");
+    const saved = await saveUpload(buffer, fileName, "payment-proofs");
+    proof = { fileName, storedPath: saved.storedPath, sha256: saved.hash, sizeBytes: buffer.length, mimeType };
+  }
+  try {
+    const payment = await recordManualPayment(user, input, { expense, storeDetails, proof });
+    return NextResponse.json({ data: payment }, { status: 201 });
+  } catch (err) {
+    if (proof && await prisma.attachment.count({ where: { storedPath: proof.storedPath } }).catch(() => 1) === 0) {
+      await deleteUpload(proof.storedPath).catch(() => undefined);
+    }
+    throw err;
+  }
 });

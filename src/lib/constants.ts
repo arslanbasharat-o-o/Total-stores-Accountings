@@ -1,4 +1,7 @@
 export const PERMISSIONS = {
+  SUPPLY_VIEW: "supply.view",
+  SUPPLY_ORDER: "supply.order",
+  SUPPLY_MANAGE: "supply.manage",
   COMPANY_VIEW: "company.view",
   COMPANY_MANAGE: "company.manage",
   STORE_VIEW: "store.view",
@@ -54,6 +57,7 @@ type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
 export const ALL_PERMISSIONS = Object.values(PERMISSIONS);
 
 export const PERMISSION_GROUPS: Record<string, { label: string; permissions: PermissionKey[] }> = {
+  Supplies: { label: "Store supplies", permissions: [PERMISSIONS.SUPPLY_VIEW, PERMISSIONS.SUPPLY_ORDER, PERMISSIONS.SUPPLY_MANAGE] },
   Organisation: {
     label: "Organization",
     permissions: [
@@ -134,6 +138,7 @@ export const ROLE_KEYS = {
   FINANCE_MANAGER: "FINANCE_MANAGER",
   ACCOUNTANT: "ACCOUNTANT",
   STORE_MANAGER: "STORE_MANAGER",
+  SUPPLY_REQUESTER: "SUPPLY_REQUESTER",
   AUDITOR: "AUDITOR",
 } as const;
 
@@ -163,6 +168,11 @@ export const ROLE_DEFINITIONS: {
     key: ROLE_KEYS.STORE_MANAGER,
     name: "Store Manager",
     description: "Access to assigned stores only. Views balances, uploads bills and requests corrections.",
+  },
+  {
+    key: ROLE_KEYS.SUPPLY_REQUESTER,
+    name: "Store Supplies User",
+    description: "Orders supplies and views supply history for assigned stores.",
   },
   {
     key: ROLE_KEYS.AUDITOR,
@@ -195,6 +205,9 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleKey, string[]> = {
   SUPER_ADMIN: ALL_PERMISSIONS,
   FINANCE_MANAGER: [
     ...VIEW_ALL,
+    PERMISSIONS.SUPPLY_VIEW,
+    PERMISSIONS.SUPPLY_ORDER,
+    PERMISSIONS.SUPPLY_MANAGE,
     PERMISSIONS.STORE_MANAGE,
     PERMISSIONS.STORE_DETAILS_MANAGE,
     PERMISSIONS.EMPLOYEE_MANAGE,
@@ -250,7 +263,10 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleKey, string[]> = {
     PERMISSIONS.ATTACHMENT_UPLOAD,
     PERMISSIONS.ATTACHMENT_DOWNLOAD,
   ],
+  SUPPLY_REQUESTER: [PERMISSIONS.SUPPLY_VIEW, PERMISSIONS.SUPPLY_ORDER],
   STORE_MANAGER: [
+    PERMISSIONS.SUPPLY_VIEW,
+    PERMISSIONS.SUPPLY_ORDER,
     PERMISSIONS.COMPANY_VIEW,
     PERMISSIONS.STORE_VIEW,
     PERMISSIONS.VENDOR_VIEW,

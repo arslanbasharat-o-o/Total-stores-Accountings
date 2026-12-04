@@ -9,6 +9,7 @@ Accounts payable, employee pay tracking, and bank reconciliation for teams with 
 - Record how a bill was paid, then verify it against uploaded bank statements.
 - Review suggested payment matches, exceptions, and financial reports.
 - Manage store-scoped access and operational settings.
+- Order store supplies and estimate demand from order history.
 
 A payment marked **paid** is an internal record. The reconciliation runner can automatically confirm high-confidence matches with strong evidence and no competing candidate; review the remaining suggestions before confirming them. Cash is tracked with separate evidence and is never bank-verified. The app does not connect to bank feeds, initiate transfers, or calculate payroll taxes.
 
@@ -25,6 +26,20 @@ for review. Open the same upload window to download the saved rows, complete the
 missing details, and upload them. Only the user who saved the file can access it.
 Store rent and utility information can be used when setting up recurring bills
 once their billing dates and amounts are known.
+
+## Record payments and order supplies
+
+In **Payments → Record payment**, select existing bills or choose **New expense**.
+When you choose a store, its payment and landlord details are available in the
+form. Staff with the right permissions can update them and attach PDF, PNG, or
+JPEG proof. **Payments → Upload sheet** includes separate templates for store
+payment details and payment records.
+
+In **Settings → Users & access**, assign the **Store Supplies User** role and
+the stores the employee can order for. Finance can add catalog items and fulfill
+or cancel orders in **Store supplies**. Reports estimate daily and monthly usage
+from non-cancelled orders. Each store's 30- and 60-day forecasts appear after 30
+calendar days of order history.
 
 ## Run locally
 

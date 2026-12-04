@@ -74,10 +74,10 @@ async function assertEmptyApplicationDatabase(tx: Prisma.TransactionClient) {
     tx.auditLog.count(),
     tx.financialPeriod.count(),
     tx.monthlyClosing.count(),
-    tx.role.count(),
+    tx.role.count({ where: { key: { not: "SUPPLY_REQUESTER" } } }),
     // Additive migrations can seed these permission definitions before first setup.
-    tx.permission.count({ where: { key: { notIn: [PERMISSIONS.STORE_DETAILS_MANAGE, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE] } } }),
-    tx.rolePermission.count(),
+    tx.permission.count({ where: { key: { notIn: [PERMISSIONS.STORE_DETAILS_MANAGE, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE, PERMISSIONS.SUPPLY_VIEW, PERMISSIONS.SUPPLY_ORDER, PERMISSIONS.SUPPLY_MANAGE] } } }),
+    tx.rolePermission.count({ where: { role: { key: { not: "SUPPLY_REQUESTER" } } } }),
     tx.systemSetting.count(),
   ]);
 

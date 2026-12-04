@@ -277,6 +277,8 @@ model Company {
   settings         SystemSetting[]
   financialPeriods FinancialPeriod[]
   importDrafts      ImportDraft[]
+  supplyItems       SupplyItem[]
+  supplyOrders      SupplyOrder[]
 
   @@index([active])
 }
@@ -316,6 +318,7 @@ model Store {
   salaryImports       SalaryImport[]
   bankAccounts        BankAccount[]
   businessProfile     StoreBusinessProfile?
+  supplyOrders        SupplyOrder[]
   exceptions          ReconciliationException[]
   notifications       Notification[]
 
@@ -405,6 +408,7 @@ model User {
   matchesCreated           ReconciliationMatch[]     @relation("MatchCreatedBy")
   matchesConfirmed         ReconciliationMatch[]     @relation("MatchConfirmedBy")
   importDrafts             ImportDraft[]
+  supplyOrders             SupplyOrder[]
   settingsUpdated          SystemSetting[]           @relation("SettingUpdatedBy")
 
   @@index([roleId, isActive])
@@ -1168,4 +1172,51 @@ model ImportDraft {
 
   @@unique([ownerId, companyId, kind, fileHash])
   @@index([ownerId, companyId, kind, createdAt])
+}
+
+enum SupplyOrderStatus {
+  SUBMITTED
+  FULFILLED
+  CANCELLED
+}
+
+model SupplyItem {
+  id        String @id @default(cuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name      String
+  unit      String
+  active    Boolean @default(true)
+  lines     SupplyOrderLine[]
+
+  @@unique([companyId, name, unit])
+}
+
+model SupplyOrder {
+  id          String @id @default(cuid())
+  companyId   String
+  company     Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  storeId     String
+  store       Store @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  requestedById String
+  requestedBy User @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+  requestId   String
+  status      SupplyOrderStatus @default(SUBMITTED)
+  createdAt   DateTime @default(now())
+  fulfilledAt DateTime?
+  lines       SupplyOrderLine[]
+
+  @@unique([requestedById, requestId])
+  @@index([companyId, storeId, createdAt])
+}
+
+model SupplyOrderLine {
+  orderId  String
+  itemId   String
+  quantity Int
+  order    SupplyOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  item     SupplyItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@id([orderId, itemId])
+  @@index([itemId])
 }

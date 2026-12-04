@@ -1,5 +1,7 @@
 "use client";
 
+import { requiresStoreAssignment } from "@/lib/auth/access";
+
 import * as React from "react";
 import { Pencil, Plus, Search } from "lucide-react";
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, Select, Table, Td, Th, toast } from "@/components/ui";
@@ -141,7 +143,7 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
       setFormError("Set a temporary password with at least 12 characters.");
       return;
     }
-    if (form.roleKey === "STORE_MANAGER" && form.storeIds.length === 0) {
+    if (form.roleKey && requiresStoreAssignment(form.roleKey as import("@/lib/constants").RoleKey) && form.storeIds.length === 0) {
       setFormError("Select at least one store for a store manager.");
       return;
     }
@@ -362,7 +364,7 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium text-foreground">Store access</legend>
             <p className="text-xs text-muted-foreground">
-              {form.roleKey === "STORE_MANAGER" ? "Select at least one store." : "Leave unchecked for all stores."}
+              {form.roleKey && requiresStoreAssignment(form.roleKey as import("@/lib/constants").RoleKey) ? "Select at least one store." : "Leave unchecked for all stores."}
             </p>
             {data.stores.length ? (
               <div className="max-h-48 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border px-3">

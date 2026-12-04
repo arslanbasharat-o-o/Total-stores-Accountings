@@ -30,6 +30,10 @@ export function canAccessCompany(user: AuthUser | null, companyId: string): bool
   return user.companyIds.includes(companyId);
 }
 
+export function requiresStoreAssignment(roleKey: RoleKey): boolean {
+  return roleKey === ROLE_KEYS.STORE_MANAGER || roleKey === ROLE_KEYS.SUPPLY_REQUESTER;
+}
+
 /**
  * Store-level scope.
  * - Store managers are always limited to explicitly assigned stores.
@@ -39,13 +43,13 @@ export function canAccessCompany(user: AuthUser | null, companyId: string): bool
 export function canAccessStore(user: AuthUser | null, storeId: string | null | undefined): boolean {
   if (!user) return false;
   if (!storeId) return true;
-  if (user.roleKey === ROLE_KEYS.STORE_MANAGER) return user.storeIds.includes(storeId);
+  if (requiresStoreAssignment(user.roleKey)) return user.storeIds.includes(storeId);
   if (user.storeIds.length === 0) return true;
   return user.storeIds.includes(storeId);
 }
 
 export function accessibleStoreFilter(user: AuthUser): { id?: { in: string[] } } {
-  if (user.roleKey === ROLE_KEYS.STORE_MANAGER) {
+  if (requiresStoreAssignment(user.roleKey)) {
     return { id: { in: user.storeIds.length ? user.storeIds : ["__none__"] } };
   }
   if (user.storeIds.length > 0) return { id: { in: user.storeIds } };

@@ -177,7 +177,7 @@ export async function recalcPayable(tx: Tx, payableId: string): Promise<Payable>
   return updated;
 }
 
-export async function createPayable(user: AuthUser, input: CreatePayableInput): Promise<Payable> {
+export async function createPayable(user: AuthUser, input: CreatePayableInput, transaction?: Prisma.TransactionClient): Promise<Payable> {
   if (!hasPermission(user, PERMISSIONS.PAYABLE_CREATE)) throw new ApiError(403, "You do not have permission to create payables", "forbidden");
   assertStore(user, input.storeId);
   assertCompanyAccess(user, input.companyId);
@@ -189,18 +189,19 @@ export async function createPayable(user: AuthUser, input: CreatePayableInput): 
   if (!input.description.trim() || input.description.length > 500) throw new ApiError(400, "Description must contain 1 to 500 characters", "invalid");
   if (input.source && !["MANUAL", "ONE_TIME"].includes(input.source)) throw new ApiError(400, "Payable source cannot be set directly", "invalid_source");
   if (input.salaryRecordId || input.recurringTemplateId) throw new ApiError(400, "Source records cannot be linked to manual payables", "invalid_source");
-  const store = await prisma.store.findUnique({ where: { id: input.storeId } });
+  const db = transaction ?? prisma;
+  const store = await db.store.findUnique({ where: { id: input.storeId } });
   if (!store) throw new ApiError(404, "Store not found", "not_found");
   if (store.companyId !== input.companyId) throw new ApiError(400, "Store does not belong to company", "invalid");
-  const category = await prisma.expenseCategory.findUnique({ where: { id: input.categoryId } });
+  const category = await db.expenseCategory.findUnique({ where: { id: input.categoryId } });
   if (!category) throw new ApiError(404, "Expense category not found", "not_found");
   if (!category.active) throw new ApiError(409, "Inactive expense categories cannot be used", "inactive_category");
   if (input.vendorId) {
-    const vendor = await prisma.vendor.findFirst({ where: { id: input.vendorId, companyId: input.companyId, active: true } });
+    const vendor = await db.vendor.findFirst({ where: { id: input.vendorId, companyId: input.companyId, active: true } });
     if (!vendor) throw new ApiError(400, "Vendor is missing, inactive, or belongs to another company", "invalid_vendor");
   }
   if (input.employeeId) {
-    const employee = await prisma.employee.findFirst({
+    const employee = await db.employee.findFirst({
       where: {
         id: input.employeeId,
         OR: [{ storeId: input.storeId }, { storeAssignments: { some: { storeId: input.storeId } } }],
@@ -213,7 +214,7 @@ export async function createPayable(user: AuthUser, input: CreatePayableInput): 
   const amount = hasAmount ? input.amountCents! : 0;
   if (hasAmount && (!Number.isSafeInteger(amount) || amount <= 0 || amount > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Amount must be a supported positive whole-cent amount", "invalid_amount");
 
-  return prisma.$transaction(async (tx) => {
+  const save = async (tx: Prisma.TransactionClient) => {
     const payable = await tx.payable.create({
       data: {
         companyId: input.companyId,
@@ -252,7 +253,8 @@ export async function createPayable(user: AuthUser, input: CreatePayableInput): 
       tx,
     );
     return payable;
-  });
+  };
+  return transaction ? save(transaction) : prisma.$transaction(save);
 }
 
 export async function updatePayable(

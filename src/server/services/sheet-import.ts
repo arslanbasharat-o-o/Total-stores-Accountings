@@ -21,6 +21,7 @@ const PERMISSION_BY_ENTITY: Record<ImportEntity, string> = {
   recurring: PERMISSIONS.RECURRING_MANAGE,
   payables: PERMISSIONS.PAYABLE_CREATE,
   payments: PERMISSIONS.PAYMENT_CREATE,
+  paymentDetails: PERMISSIONS.STORE_DETAILS_MANAGE,
 };
 
 const MAX_IMPORT_ROWS = 1_000;
@@ -142,6 +143,7 @@ function addressKey(value: string) {
 function resolveStoreByAddress(
   stores: { id: string; name: string; addressLine1: string | null; addressLine2: string | null; city: string | null; state: string | null; postalCode: string | null }[],
   address: string,
+  exactOnly = false,
 ) {
   const wanted = addressKey(address);
   if (!wanted) throw new ApiError(400, "Store address is required to match this row", "invalid_store_address");
@@ -149,6 +151,12 @@ function resolveStoreByAddress(
     const parts = [store.addressLine1, store.addressLine2, store.city, store.state, store.postalCode].filter(Boolean) as string[];
     const combined = addressKey(parts.join(" "));
     if (!combined) return false;
+    if (exactOnly) {
+      if (!store.addressLine1) return false;
+      const streetOnly = addressKey(store.addressLine1);
+      const withoutUnit = addressKey([store.addressLine1, store.city, store.state, store.postalCode].filter(Boolean).join(" "));
+      return wanted === combined || wanted === streetOnly || (!store.addressLine2 && wanted === withoutUnit);
+    }
     if (combined === wanted || combined.includes(wanted) || wanted.includes(combined)) return true;
     const street = addressKey(store.addressLine1 ?? "");
     const city = addressKey(store.city ?? "");
@@ -323,15 +331,21 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
           ...privateEmployeeFields,
           employmentStartDate: dateValue(get("employmentStartDate"), "Employment start date"), notes: text(get("notes")),
         });
-      } else if (input.entity === "storeDetails") {
+      } else if (input.entity === "storeDetails" || input.entity === "paymentDetails") {
         const address = text(get("storeAddress"));
         const store = text(get("store"))
           ? findNamed(stores, get("store"), "Store")
-          : resolveStoreByAddress(stores, address);
+          : resolveStoreByAddress(stores, address, input.entity === "paymentDetails");
         if (!address && !text(get("store"))) throw new ApiError(400, "Store address is required to match this row", "invalid_store_address");
         if (importedDetailStores.has(store.id)) throw new ApiError(400, "This store appears more than once in the workbook", "duplicate_store_details");
         importedDetailStores.add(store.id);
-        await mergeStoreBusinessDetails(user, store.id, storeDetailsFromRow(input, get));
+        await mergeStoreBusinessDetails(user, store.id, storeDetailsFromRow(input, get), {
+          registerOperatingAccount: input.entity === "paymentDetails" && Boolean(text(get("operatingBankAccount"))),
+        });
+        if (input.entity === "paymentDetails") {
+          results.push({ rowNumber, status: "updated", message: "Store payment details updated" });
+          continue;
+        }
       } else if (input.entity === "recurring") {
         const store = findNamed(stores, get("store"), "Store");
         const category = findNamed(categories, get("category"), "Category");

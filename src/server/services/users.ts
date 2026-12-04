@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { requiresStoreAssignment } from "@/lib/auth/access";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
@@ -74,8 +75,8 @@ async function validateStores(
   storeIds: string[],
   roleKey: RoleKey,
 ) {
-  if (roleKey === ROLE_KEYS.STORE_MANAGER && storeIds.length === 0) {
-    throw new ApiError(400, "Choose at least one store for a store manager", "store_scope_required");
+  if (requiresStoreAssignment(roleKey) && storeIds.length === 0) {
+    throw new ApiError(400, "Choose at least one store for this role", "store_scope_required");
   }
   if (!storeIds.length) return;
   const stores = await client.store.findMany({ where: { id: { in: storeIds }, companyId }, select: { id: true } });
