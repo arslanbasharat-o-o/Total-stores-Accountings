@@ -1,7 +1,6 @@
 "use client";
 
-import { HomeAssistant } from "@/components/home-assistant";
-import { FilterPanel } from "@/components/filter-panel";
+import { FilterBar, FilterDivider } from "@/components/filter-panel";
 import * as React from "react";
 import Link from "next/link";
 import { Store, Users } from "lucide-react";
@@ -219,13 +218,31 @@ function SummaryCard({
 export default function DashboardPage() {
   const { user } = useApp();
   if (user.roleKey === "SUPPLY_REQUESTER") {
-    return <><PageHeader title="Dashboard" /><HomeAssistant /><Link href="/supplies" className="inline-flex rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Open store supplies</Link></>;
+    return (
+      <div>
+        <PageHeader title="Dashboard" />
+        <Card className="p-5">
+          <p className="text-sm font-medium text-foreground">Store supplies</p>
+          <p className="readable-copy mt-1 text-sm text-muted-foreground">
+            Request supplies for your store and check the status of open orders.
+          </p>
+          <div className="mt-4">
+            <Link
+              href="/supplies"
+              className="inline-flex h-11 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-neu transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Open store supplies
+            </Link>
+          </div>
+        </Card>
+      </div>
+    );
   }
   return <AccountingDashboard />;
 }
 
 function AccountingDashboard() {
-  const { companyId } = useApp();
+  const { companyId, refreshKey } = useApp();
   const [period, setPeriod] = usePeriod();
   const [state, setState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
@@ -265,6 +282,10 @@ function AccountingDashboard() {
     void load();
   }, [load]);
 
+  React.useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
+
   if (loading && !data) return <LoadingBlock label="Loading dashboard…" />;
   if (!companyId) return <Alert tone="warning">This account is not linked to a company.</Alert>;
   if (!data) {
@@ -294,29 +315,39 @@ function AccountingDashboard() {
   const attentionCount =
     metrics.overdueCount + metrics.awaitingAmountCount + metrics.awaitingCount + metrics.unmatchedBankCount;
 
+  const now = new Date();
+  const hasFilters = Boolean(
+    state || storeId || period.from || period.year !== now.getFullYear() || period.month !== now.getMonth() + 1,
+  );
+  const clearFilters = () => {
+    const current = new Date();
+    setState("");
+    setStoreId("");
+    setPeriod({ year: current.getFullYear(), month: current.getMonth() + 1 });
+  };
+
   return (
     <div className="dashboard-page pb-8">
       <PageHeader
         title="Dashboard"
         actions={
-          <>
+          <FilterBar active={hasFilters} onClear={clearFilters}>
             <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
-            <FilterPanel active={Boolean(period.from)}>
-              <PeriodPicker
-                year={period.year}
-                month={period.month}
-                from={period.from}
-                to={period.to}
-                onChange={setPeriod}
-                compact
-                size="compact"
-              />
-            </FilterPanel>
-          </>
+            <FilterDivider />
+            <PeriodPicker
+              variant="pill"
+              year={period.year}
+              month={period.month}
+              from={period.from}
+              to={period.to}
+              onChange={setPeriod}
+              compact
+              size="compact"
+            />
+          </FilterBar>
         }
       />
 
-      <HomeAssistant />
       {error && <Alert tone="error" className="mb-5">{error}</Alert>}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

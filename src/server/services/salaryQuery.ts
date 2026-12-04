@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { accessibleStoreFilter, canAccessStore, type AuthUser } from "@/lib/auth/access";
 import { ApiError } from "@/lib/errors";
 import { assertCompanyAccess } from "@/server/access";
+import { stateNamesForFilter } from "@/lib/us-states";
 
 export async function listSalaryImports(user: AuthUser, companyId: string, limit = 50) {
   assertCompanyAccess(user, companyId);
@@ -41,6 +42,7 @@ export async function listSalaryRecords(
     month?: number;
     from?: Date;
     to?: Date;
+    storeState?: string;
     storeId?: string;
     status?: string;
     search?: string;
@@ -51,10 +53,15 @@ export async function listSalaryRecords(
     throw new ApiError(403, "You do not have access to this store", "store_forbidden");
   }
   const scope = filters.storeId ? { id: filters.storeId } : accessibleStoreFilter(user);
+  const stateClause = filters.storeState === "__unassigned__"
+    ? { OR: [{ state: null }, { state: "" }] }
+    : filters.storeState?.trim()
+      ? { OR: stateNamesForFilter(filters.storeState).map((name) => ({ state: { equals: name, mode: "insensitive" as const } })) }
+      : {};
   const hasDateRange = Boolean(filters.from || filters.to);
   const records = await prisma.salaryRecord.findMany({
     where: {
-      store: { companyId: filters.companyId, ...(scope.id ? { id: scope.id } : {}) },
+      store: { companyId: filters.companyId, ...(scope.id ? { id: scope.id } : {}), ...stateClause },
       ...(hasDateRange
         ? {
             dueDate: {

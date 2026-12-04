@@ -5,9 +5,11 @@ import { periodLabel } from "@/lib/dates";
 import { derivePayableStatus } from "@/lib/status";
 import { awaitingClearanceCents, outstandingCents } from "@/server/services/payables";
 import { assertCompanyAccess } from "@/server/access";
+import { stateNamesForFilter } from "@/lib/us-states";
 
 interface PayableListFilters {
   companyId: string;
+  storeState?: string;
   storeId?: string;
   categoryId?: string;
   year?: number;
@@ -22,12 +24,20 @@ interface PayableListFilters {
   dir?: "asc" | "desc";
 }
 
-function storeScope(user: AuthUser, storeId?: string) {
+function storeScope(user: AuthUser, storeId?: string, storeState?: string) {
+  const accessible = accessibleStoreFilter(user);
+  const clauses: Record<string, unknown>[] = [];
+  if (accessible.id) clauses.push({ id: accessible.id });
   if (storeId) {
     if (!canAccessStore(user, storeId)) throw new ApiError(403, "You do not have access to this store", "store_forbidden");
-    return { id: storeId };
+    clauses.push({ id: storeId });
   }
-  return accessibleStoreFilter(user);
+  if (storeState === "__unassigned__") {
+    clauses.push({ OR: [{ state: null }, { state: "" }] });
+  } else if (storeState?.trim()) {
+    clauses.push({ OR: stateNamesForFilter(storeState).map((name) => ({ state: { equals: name, mode: "insensitive" as const } })) });
+  }
+  return clauses.length ? { AND: clauses } : {};
 }
 
 export async function listPayables(user: AuthUser, filters: PayableListFilters) {
@@ -38,7 +48,7 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
   const where = {
     companyId: filters.companyId,
     cancelledAt: null,
-    store: storeScope(user, filters.storeId),
+    store: storeScope(user, filters.storeId, filters.storeState),
     ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
     ...(hasDateRange
       ? {
@@ -113,6 +123,7 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
   statusFiltered.sort((a, b) => {
     const av = (a as unknown as Record<string, unknown>)[sortKey];
     const bv = (b as unknown as Record<string, unknown>)[sortKey];
+    if (av instanceof Date && bv instanceof Date) return dir === "asc" ? av.getTime() - bv.getTime() : bv.getTime() - av.getTime();
     if (typeof av === "number" && typeof bv === "number") return dir === "asc" ? av - bv : bv - av;
     return dir === "asc" ? String(av ?? "").localeCompare(String(bv ?? "")) : String(bv ?? "").localeCompare(String(av ?? ""));
   });

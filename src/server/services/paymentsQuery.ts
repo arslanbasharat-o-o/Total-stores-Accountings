@@ -4,9 +4,11 @@ import { periodEnd, periodStart } from "@/lib/dates";
 import { PERMISSIONS } from "@/lib/constants";
 import { ApiError } from "@/lib/errors";
 import { assertBankAccountAccess, assertCompanyAccess } from "@/server/access";
+import { stateNamesForFilter } from "@/lib/us-states";
 
 interface PaymentListFilters {
   companyId: string;
+  storeState?: string;
   storeId?: string;
   method?: string;
   state?: string;
@@ -28,7 +30,18 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
   }
   const page = Math.max(1, filters.page ?? 1);
   const pageSize = Math.min(200, Math.max(1, filters.pageSize ?? 50));
-  const scope = filters.storeId ? { id: filters.storeId } : accessibleStoreFilter(user);
+  const accessible = accessibleStoreFilter(user);
+  const scopeClauses: Record<string, unknown>[] = [];
+  if (accessible.id) scopeClauses.push({ id: accessible.id });
+  if (filters.storeId) scopeClauses.push({ id: filters.storeId });
+  if (filters.storeState === "__unassigned__") {
+    scopeClauses.push({ OR: [{ state: null }, { state: "" }] });
+  } else if (filters.storeState?.trim()) {
+    scopeClauses.push({
+      OR: stateNamesForFilter(filters.storeState).map((name) => ({ state: { equals: name, mode: "insensitive" as const } })),
+    });
+  }
+  const scope = scopeClauses.length ? { AND: scopeClauses } : {};
   if (filters.bankAccountId) {
     const account = await prisma.bankAccount.findUnique({ where: { id: filters.bankAccountId } });
     if (!account) throw new ApiError(404, "Bank account not found", "not_found");
@@ -53,7 +66,14 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
       : filters.year && filters.month
         ? { paymentDate: { gte: periodStart(filters.year, filters.month), lte: periodEnd(filters.year, filters.month) } }
         : {}),
-    ...(filters.unreconciledOnly ? { verifiedCents: { lt: prisma.payment.fields.amountCents } } : {}),
+    ...(filters.unreconciledOnly
+      ? {
+          OR: [
+            { method: { not: "CASH" as const }, verifiedCents: { lt: prisma.payment.fields.amountCents } },
+            { method: "CASH" as const, cashVerifiedCents: { lt: prisma.payment.fields.amountCents } },
+          ],
+        }
+      : {}),
     allocations: {
       some: { payable: { store: scope as never } },
       every: { payable: { store: scope as never } },

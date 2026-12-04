@@ -4,6 +4,21 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+### Added
+
+- Move Get help to a floating assistant launcher across the app with expandable actions, quick prompts, `@` mentions, response depth selection, and live page refresh after confirmed changes.
+
+### Changed
+
+- Split Store supplies into a catalog, order-queue, and usage-estimate workspace for administrators and a streamlined order-placement screen for store supply users.
+- Redesign Settings tabs and profile access views into compact sections, standardize active roles (`Accountant`, `Admin`, `Developer`, `Store supply user`), and remove the wide role permissions matrix table.
+- Standardize page toolbars into unified pill filter bars with **All states**, **All stores**, date/period pickers, search, secondary **Filters**, and empty-state **Clear filters** actions across Dashboard, Reports, Store supplies, Bills, Payments, Salaries, Stores, Employees, Regular bills, Bank statements, and Match payments.
+
+### Fixed
+
+- Fix chronological due-date sorting and out-of-range page clamping on Bills and Payments, fix `Unmatched only` filtering for cash payments, handle nullable table column sorting on Stores and Employees, and wire client filters on Match payments and Bank statements.
+- Prevent concurrent confirmation replays in Get help and honor the active `Store supply user` naming in help guidance.
+
 ## [1.4.0] - 2026-12-04
 
 ### Added

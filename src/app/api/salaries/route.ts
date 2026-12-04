@@ -19,6 +19,7 @@ export const GET = withApi(async (req: NextRequest) => {
       month: params.month ? intParam(params.month, 0) : undefined,
       from,
       to,
+      storeState: params.storeState,
       storeId: params.storeId,
       status: params.status,
       search: params.search,

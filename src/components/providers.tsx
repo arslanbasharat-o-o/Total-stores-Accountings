@@ -6,15 +6,21 @@ import type { AuthUser } from "@/lib/auth/access";
 interface AppState {
   user: AuthUser;
   companyId: string | null;
+  refreshKey: number;
+  notifyDataChanged: () => void;
 }
 
 const AppContext = React.createContext<AppState | null>(null);
 
 export function AppProviders({ user, children }: { user: AuthUser; children: React.ReactNode }) {
   const companyId = user.companyIds[0] ?? null;
+  const [refreshKey, setRefreshKey] = React.useState(0);
+  const notifyDataChanged = React.useCallback(() => {
+    setRefreshKey((current) => current + 1);
+  }, []);
 
   return (
-    <AppContext.Provider value={{ user, companyId }}>
+    <AppContext.Provider value={{ user, companyId, refreshKey, notifyDataChanged }}>
       {children}
     </AppContext.Provider>
   );

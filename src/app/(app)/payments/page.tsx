@@ -1,10 +1,11 @@
 "use client";
 
-import { FilterPanel } from "@/components/filter-panel";
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
+import { StateStoreFilter, type StoreFilterOption } from "@/components/state-store-filter";
 import * as React from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus, Search } from "lucide-react";
+import { Plus } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents } from "@/lib/money";
 import { formatDate } from "@/lib/dates";
@@ -16,7 +17,6 @@ import { PaymentForm } from "@/components/payment-form";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
 import {
   Alert,
-  Badge,
   Button,
   Card,
   DataTable,
@@ -29,6 +29,7 @@ import {
   Pagination,
   Select,
   StatCard,
+  StatusBadge,
   Table,
   Td,
   Textarea,
@@ -71,19 +72,19 @@ interface BankAccountOption {
 }
 
 function StateBadge({ state, approvalStatus }: { state: string; approvalStatus: string; }) {
-  const tone = state === "APPROVED" ? "blue" : state === "REVERSED" || state === "FAILED" ? "red" : "blue";
-  const label = state === "RECORDED" && approvalStatus === "PENDING" ? "Pending approval" : state;
-  return <Badge tone={tone}>{label}</Badge>;
+  const label = state === "RECORDED" && approvalStatus === "PENDING" ? "Pending approval" : undefined;
+  return <StatusBadge status={state} label={label} />;
 }
 
 export default function PaymentsPage() {
-  const { companyId, user } = useApp();
+  const { companyId, user, refreshKey } = useApp();
   const [data, setData] = React.useState<ListResponse | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
 
-  const [stores, setStores] = React.useState<{ id: string; name: string; }[]>([]);
+  const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
   const [accounts, setAccounts] = React.useState<BankAccountOption[]>([]);
+  const [storeState, setStoreState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
   const [method, setMethod] = React.useState("");
   const [state, setState] = React.useState("");
@@ -97,7 +98,7 @@ export default function PaymentsPage() {
   const [page, setPage] = React.useState(1);
 
   const [recordOpen, setRecordOpen] = React.useState(false);
-  const [action, setAction] = React.useState<{ type: "approve" | "reject" | "reverse" | "cash" | "detail"; row: PaymentRow; } | null>(null);
+  const [action, setAction] = React.useState<{ type: "approve" | "reverse" | "cash" | "detail"; row: PaymentRow; } | null>(null);
 
   const canEditDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
   const canCreate = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
@@ -105,7 +106,7 @@ export default function PaymentsPage() {
   React.useEffect(() => {
     if (!companyId) return;
     Promise.all([
-      api.get<{ id: string; name: string; }[]>(`/api/stores${queryString({ companyId })}`),
+      api.get<StoreFilterOption[]>(`/api/stores${queryString({ companyId })}`),
       api.get<BankAccountOption[]>(`/api/bank-accounts${queryString({ companyId })}`),
     ])
       .then(([s, a]) => {
@@ -121,6 +122,7 @@ export default function PaymentsPage() {
     try {
       const q = queryString({
         companyId,
+        storeState,
         storeId,
         method,
         state,
@@ -134,22 +136,30 @@ export default function PaymentsPage() {
         from: dateFrom || undefined,
         to: dateTo || undefined,
       });
-      setData(await api.get<ListResponse>(`/api/payments${q}`));
+      const res = await api.get<ListResponse>(`/api/payments${q}`);
+      setData(res);
+      if (page > Math.max(1, res.pageCount)) {
+        setPage(Math.max(1, res.pageCount));
+      }
       setError(null);
     } catch (err) {
       setError(formatApiError(err));
     } finally {
       setLoading(false);
     }
-  }, [companyId, storeId, method, state, bankAccountId, search, page, unreconciled, year, month, dateFrom, dateTo]);
+  }, [companyId, storeState, storeId, method, state, bankAccountId, search, page, unreconciled, year, month, dateFrom, dateTo]);
 
   React.useEffect(() => {
     void load();
   }, [load]);
 
   React.useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
+
+  React.useEffect(() => {
     setPage(1);
-  }, [storeId, method, state, bankAccountId, search, unreconciled, year, month, dateFrom, dateTo]);
+  }, [storeState, storeId, method, state, bankAccountId, search, unreconciled, year, month, dateFrom, dateTo]);
 
   const totalRecorded = data?.rows.reduce((s, r) => s + r.amountCents, 0) ?? 0;
   const totalVerified = data?.rows.reduce((s, r) => s + r.verifiedCents, 0) ?? 0;
@@ -226,6 +236,7 @@ export default function PaymentsPage() {
     {
       id: "proof",
       header: "Proof",
+      enableSorting: false,
       cell: ({ row }) => row.original.proofs.length ? row.original.proofs.map((file) => (
         <a key={file.id} download href={`/api/payments/proof/${encodeURIComponent(file.id)}`} className="block max-w-40 truncate text-xs text-primary underline" title={file.fileName}>{file.fileName}</a>
       )) : "—",
@@ -321,6 +332,21 @@ export default function PaymentsPage() {
     },
   ];
 
+  const hasFilters = Boolean(search || storeState || storeId || method || state || bankAccountId || month || dateFrom || unreconciled);
+  const clearFilters = () => {
+    setSearch("");
+    setStoreState("");
+    setStoreId("");
+    setMethod("");
+    setState("");
+    setBankAccountId("");
+    setUnreconciled(false);
+    setYear("");
+    setMonth("");
+    setDateFrom("");
+    setDateTo("");
+  };
+
   return (
     <div>
       <PageHeader
@@ -367,22 +393,54 @@ export default function PaymentsPage() {
               data={data?.rows ?? []}
               columns={columns}
               stickyHeader
-              emptyTitle="No payments found"
+              emptyTitle={hasFilters ? "No payments match these filters" : "No payments found"}
+              emptyAction={
+                hasFilters ? (
+                  <Button variant="secondary" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                ) : undefined
+              }
               toolbar={
-                <>
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
-                    <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search payments" aria-label="Search payments" className="h-10 w-52 pl-9 text-sm" />
-                  </div>
-                  <FilterPanel active={Boolean(storeId || method || state || bankAccountId || month || dateFrom || unreconciled)}>
-                    <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
-                      <option value="">All stores</option>
-                      {stores.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </Select>
+                <FilterBar active={hasFilters} onClear={clearFilters}>
+                  <FilterSearch
+                    value={search}
+                    onChange={setSearch}
+                    placeholder="Search payments"
+                    ariaLabel="Search payments"
+                  />
+                  <FilterDivider />
+                  <StateStoreFilter
+                    stores={stores}
+                    state={storeState}
+                    storeId={storeId}
+                    onStateChange={setStoreState}
+                    onStoreChange={setStoreId}
+                  />
+                  <FilterDivider />
+                  <OptionalPeriodPicker
+                    variant="pill"
+                    month={month}
+                    year={year}
+                    from={dateFrom || undefined}
+                    to={dateTo || undefined}
+                    onChange={({ year: y, month: m, from, to }) => {
+                      setYear(y);
+                      setMonth(m);
+                      setDateFrom(from ?? "");
+                      setDateTo(to ?? "");
+                    }}
+                  />
+                  <FilterDivider />
+                  <FilterPanel
+                    active={Boolean(method || state || bankAccountId || unreconciled)}
+                    onClear={() => {
+                      setMethod("");
+                      setState("");
+                      setBankAccountId("");
+                      setUnreconciled(false);
+                    }}
+                  >
                     <Select value={method} onChange={(e) => setMethod(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payment method">
                       <option value="">All methods</option>
                       {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
@@ -392,7 +450,7 @@ export default function PaymentsPage() {
                       ))}
                     </Select>
                     <Select value={state} onChange={(e) => setState(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payment state">
-                      <option value="">All states</option>
+                      <option value="">All payment statuses</option>
                       <option value="RECORDED">Recorded</option>
                       <option value="APPROVED">Approved</option>
                       <option value="REVERSED">Reversed</option>
@@ -406,24 +464,12 @@ export default function PaymentsPage() {
                         </option>
                       ))}
                     </Select>
-                    <OptionalPeriodPicker
-                      month={month}
-                      year={year}
-                      from={dateFrom || undefined}
-                      to={dateTo || undefined}
-                      onChange={({ year: y, month: m, from, to }) => {
-                        setYear(y);
-                        setMonth(m);
-                        setDateFrom(from ?? "");
-                        setDateTo(to ?? "");
-                      }}
-                    />
                     <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-muted-foreground">
                       <input type="checkbox" checked={unreconciled} onChange={(e) => setUnreconciled(e.target.checked)} className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
                       Unmatched only
                     </label>
                   </FilterPanel>
-                </>
+                </FilterBar>
               }
             />
             {data && <Pagination page={data.page} pageCount={data.pageCount} total={data.total} onPage={setPage} />}
@@ -443,7 +489,7 @@ function PaymentActionModal({
   onClose,
   onDone,
 }: {
-  action: { type: "approve" | "reject" | "reverse" | "cash" | "detail"; row: PaymentRow; };
+  action: { type: "approve" | "reverse" | "cash" | "detail"; row: PaymentRow; };
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -457,10 +503,6 @@ function PaymentActionModal({
     setError(null);
     try {
       if (type === "approve") await api.post(`/api/payments/${row.id}/approve`, { note: note || undefined });
-      if (type === "reject") {
-        if (note.trim().length < 3) throw new Error("A rejection reason is required");
-        await api.post(`/api/payments/${row.id}/reject`, { reason: note });
-      }
       if (type === "reverse") {
         if (note.trim().length < 3) throw new Error("A reversal reason is required");
         await api.post(`/api/payments/${row.id}/reverse`, { reason: note });
@@ -473,11 +515,9 @@ function PaymentActionModal({
       toast.success(
         type === "approve"
           ? "Payment approved"
-          : type === "reject"
-            ? "Payment rejected"
-            : type === "reverse"
-              ? "Payment reversed"
-              : "Cash evidence verified",
+          : type === "reverse"
+            ? "Payment reversed"
+            : "Cash evidence verified",
       );
       onClose();
     } catch (err) {
@@ -575,12 +615,10 @@ function PaymentActionModal({
 
   const titles: Record<string, string> = {
     approve: "Approve payment",
-    reject: "Reject payment",
     reverse: "Reverse payment",
     cash: "Confirm cash payment",
   };
   const warningHints: Record<string, string> = {
-    reject: "This payment will be rejected and the bill reopened.",
     reverse: "Reversing a payment reopens its bill and removes its bank match.",
   };
 
@@ -594,7 +632,7 @@ function PaymentActionModal({
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button variant={type === "reverse" || type === "reject" ? "danger" : "primary"} onClick={submit} loading={busy}>
+          <Button variant={type === "reverse" ? "danger" : "primary"} onClick={submit} loading={busy}>
             Confirm
           </Button>
         </>

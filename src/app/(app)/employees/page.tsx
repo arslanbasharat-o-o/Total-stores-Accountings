@@ -1,9 +1,11 @@
 "use client";
 
-import { FilterPanel } from "@/components/filter-panel";
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
+import { StateStoreFilter } from "@/components/state-store-filter";
+import { stateCode } from "@/lib/us-states";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus, Search } from "lucide-react";
+import { Plus } from "lucide-react";
 import { api, formatApiError } from "@/lib/client";
 import { centsToMajorString, formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
@@ -32,6 +34,7 @@ import {
 interface StoreOption {
   id: string;
   name: string;
+  state?: string | null;
 }
 
 interface EmployeeRow {
@@ -55,7 +58,7 @@ interface EmployeeRow {
   privateDataPresent?: { ssn: boolean; dateOfBirth: boolean; bankAccount: boolean; bankRouting: boolean };
   employmentStartDate: string | null;
   notes: string | null;
-  store: { id: string; name: string } | null;
+  store: { id: string; name: string; state?: string | null } | null;
 }
 
 interface EmployeeFormState {
@@ -80,8 +83,15 @@ interface EmployeeFormState {
   notes: string;
 }
 
-const EMPLOYEE_STATUSES = ["ACTIVE", "ON_LEAVE", "TERMINATED"];
-const SALARY_TYPES = ["FIXED", "HOURLY"];
+const EMPLOYEE_STATUS_OPTIONS = [
+  { value: "ACTIVE", label: "Active" },
+  { value: "ON_LEAVE", label: "On leave" },
+  { value: "TERMINATED", label: "Terminated" },
+];
+const SALARY_TYPE_OPTIONS = [
+  { value: "FIXED", label: "Fixed" },
+  { value: "HOURLY", label: "Hourly" },
+];
 
 function emptyForm(): EmployeeFormState {
   return {
@@ -137,7 +147,7 @@ function toCents(value: string): number | null {
 }
 
 export default function EmployeesPage() {
-  const { companyId, user } = useApp();
+  const { companyId, user, refreshKey } = useApp();
   const canManage = hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE);
   const canManageSensitive = hasPermission(user, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);
 
@@ -147,6 +157,7 @@ export default function EmployeesPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [success, setSuccess] = React.useState<string | null>(null);
 
+  const [stateFilter, setStateFilter] = React.useState("");
   const [storeFilter, setStoreFilter] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("");
   const [query, setQuery] = React.useState("");
@@ -187,6 +198,10 @@ export default function EmployeesPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
 
   const openCreate = () => {
     setEditing(null);
@@ -267,15 +282,23 @@ export default function EmployeesPage() {
 
   const q = query.trim().toLowerCase();
   const filtered = rows.filter((row) => {
+    if (stateFilter && !storeFilter && stateCode(row.store?.state) !== stateFilter) return false;
     if (!q) return true;
     return (
       row.name.toLowerCase().includes(q) ||
       (row.email ?? "").toLowerCase().includes(q) ||
       (row.phone ?? "").toLowerCase().includes(q) ||
-      (row.address ?? "").toLowerCase().includes(q)
+      (row.address ?? "").toLowerCase().includes(q) ||
+      (row.store?.name ?? "").toLowerCase().includes(q)
     );
   });
-  const hasEmployeeFilters = Boolean(query || storeFilter || statusFilter);
+  const hasEmployeeFilters = Boolean(query || stateFilter || storeFilter || statusFilter);
+  const clearEmployeeFilters = () => {
+    setQuery("");
+    setStateFilter("");
+    setStoreFilter("");
+    setStatusFilter("");
+  };
 
   const columns: ColumnDef<EmployeeRow, unknown>[] = [
     {
@@ -284,12 +307,14 @@ export default function EmployeesPage() {
       cell: ({ row }) => <span className="whitespace-nowrap font-medium text-foreground">{row.original.name}</span>,
     },
     {
-      accessorKey: "phone",
+      id: "phone",
+      accessorFn: (r) => r.phone ?? "",
       header: "Phone",
       cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{row.original.phone || "-"}</span>,
     },
     {
-      accessorKey: "email",
+      id: "email",
+      accessorFn: (r) => r.email ?? "",
       header: "Email",
       cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.email || "-"}</span>,
     },
@@ -322,7 +347,8 @@ export default function EmployeesPage() {
       ),
     },
     {
-      accessorKey: "paymentMethod",
+      id: "paymentMethod",
+      accessorFn: (r) => r.paymentMethod ?? "",
       header: "Payment method",
       cell: ({ row }) => (
         <span className="whitespace-nowrap">
@@ -331,12 +357,14 @@ export default function EmployeesPage() {
       ),
     },
     {
-      accessorKey: "bankName",
+      id: "bankName",
+      accessorFn: (r) => r.bankName ?? "",
       header: "Bank",
       cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.bankName || "-"}</span>,
     },
     {
-      accessorKey: "bankAccountLast4",
+      id: "bankAccountLast4",
+      accessorFn: (r) => r.bankAccountLast4 ?? "",
       header: "Account",
       cell: ({ row }) => (
         <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
@@ -345,7 +373,8 @@ export default function EmployeesPage() {
       ),
     },
     {
-      accessorKey: "employmentStartDate",
+      id: "employmentStartDate",
+      accessorFn: (r) => toDateInput(r.employmentStartDate),
       header: "Start date",
       cell: ({ row }) => <span className="text-xs tabular-nums">{toDateInput(row.original.employmentStartDate) || "-"}</span>,
     },
@@ -399,38 +428,39 @@ export default function EmployeesPage() {
             data={filtered}
             columns={columns}
             emptyTitle={hasEmployeeFilters ? "No employees match those filters" : "No employees yet"}
-            emptyAction={hasEmployeeFilters ? <Button variant="secondary" onClick={() => { setQuery(""); setStoreFilter(""); setStatusFilter(""); }}>Clear filters</Button> : canManage ? <Button onClick={openCreate}>New employee</Button> : undefined}
+            emptyAction={hasEmployeeFilters ? <Button variant="secondary" onClick={clearEmployeeFilters}>Clear filters</Button> : canManage ? <Button onClick={openCreate}>New employee</Button> : undefined}
             toolbar={
               <>
-                <div className="relative w-56">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
-                  <Input
+                <FilterBar active={hasEmployeeFilters} onClear={clearEmployeeFilters}>
+                  <FilterSearch
                     value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+                    onChange={setQuery}
                     placeholder="Search employees"
-                    aria-label="Search employees"
-                    className="h-10 pl-9 text-sm"
+                    ariaLabel="Search employees"
                   />
-                </div>
-                <FilterPanel active={Boolean(storeFilter || statusFilter)}>
-                  <Select value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
-                    <option value="">All stores</option>
-                    {stores.map((store) => (
-                      <option key={store.id} value={store.id}>
-                        {store.name}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by employee status">
-                    <option value="">All statuses</option>
-                    {EMPLOYEE_STATUSES.map((status) => (
-                      <option key={status} value={status}>
-                        {status.replace("_", " ")}
-                      </option>
-                    ))}
-                  </Select>
-                </FilterPanel>
-                <span className="text-xs text-muted-foreground tabular-nums">{filtered.length} employees</span>
+                  <FilterDivider />
+                  <StateStoreFilter
+                    stores={stores}
+                    state={stateFilter}
+                    storeId={storeFilter}
+                    onStateChange={setStateFilter}
+                    onStoreChange={setStoreFilter}
+                  />
+                  <FilterDivider />
+                  <FilterPanel active={Boolean(statusFilter)} onClear={() => setStatusFilter("")}>
+                    <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by employee status">
+                      <option value="">All statuses</option>
+                      {EMPLOYEE_STATUS_OPTIONS.map((status) => (
+                        <option key={status.value} value={status.value}>
+                          {status.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </FilterPanel>
+                </FilterBar>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {filtered.length} {filtered.length === 1 ? "employee" : "employees"}
+                </span>
               </>
             }
           />
@@ -478,9 +508,9 @@ export default function EmployeesPage() {
             </Field>
             <Field label="Status">
               <Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-                {EMPLOYEE_STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {status.replace("_", " ")}
+                {EMPLOYEE_STATUS_OPTIONS.map((status) => (
+                  <option key={status.value} value={status.value}>
+                    {status.label}
                   </option>
                 ))}
               </Select>
@@ -522,9 +552,9 @@ export default function EmployeesPage() {
             </Field>
             <Field label="Salary type">
               <Select value={form.salaryType} onChange={(event) => setForm({ ...form, salaryType: event.target.value })}>
-                {SALARY_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {type}
+                {SALARY_TYPE_OPTIONS.map((type) => (
+                  <option key={type.value} value={type.value}>
+                    {type.label}
                   </option>
                 ))}
               </Select>

@@ -1,161 +1,830 @@
 "use client";
 
 import * as React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import { Package, Plus } from "lucide-react";
 import { useApp } from "@/components/providers";
 import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
-import { api, formatApiError, queryString } from "@/lib/client";
+import { api, formatApiError } from "@/lib/client";
 import { formatDate, toDateInput } from "@/lib/dates";
-import { FilterPanel } from "@/components/filter-panel";
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import { StateStoreFilter, type StoreFilterOption } from "@/components/state-store-filter";
 import { stateCode } from "@/lib/us-states";
-import { Alert, Button, Card, CardHeader, Field, Input, Modal, PageHeader, Select, Table, Td, Th, toast } from "@/components/ui";
+import {
+  Alert,
+  Button,
+  Card,
+  CardHeader,
+  DataTable,
+  EmptyState,
+  Field,
+  Input,
+  LoadingBlock,
+  Modal,
+  PageHeader,
+  Select,
+  StatCard,
+  StatusBadge,
+  Table,
+  Td,
+  Th,
+  toast,
+} from "@/components/ui";
 
-interface SupplyItem { id: string; name: string; unit: string }
-interface Order {
-  id: string; storeId: string; store: { name: string }; status: "SUBMITTED" | "FULFILLED" | "CANCELLED";
-  createdAt: string; lines: { itemId: string; item: SupplyItem; quantity: number }[];
+interface SupplyItem {
+  id: string;
+  name: string;
+  unit: string;
 }
+
+interface Order {
+  id: string;
+  storeId: string;
+  store: { name: string };
+  status: "SUBMITTED" | "FULFILLED" | "CANCELLED";
+  createdAt: string;
+  fulfilledAt: string | null;
+  lines: { itemId: string; item: SupplyItem; quantity: number }[];
+}
+
 interface SupplyPageData {
   stores: (StoreFilterOption & { status: string })[];
   items: SupplyItem[];
   orders: Order[];
   report: {
-    storeId: string; storeName: string; itemId: string; itemName: string; unit: string;
-    dayRequested: number; monthRequested: number; monthFulfilled: number;
-    historyDays: number; next30: number | null; next60: number | null;
+    storeId: string;
+    storeName: string;
+    itemId: string;
+    itemName: string;
+    unit: string;
+    dayRequested: number;
+    monthRequested: number;
+    monthFulfilled: number;
+    historyDays: number;
+    next30: number | null;
+    next60: number | null;
   }[];
 }
-const statusLabel = { SUBMITTED: "Requested", FULFILLED: "Fulfilled", CANCELLED: "Cancelled" };
 
 export default function SuppliesPage() {
-  const { companyId, user } = useApp();
-  const manage = hasPermission(user, PERMISSIONS.SUPPLY_MANAGE);
-  const canOrder = hasPermission(user, PERMISSIONS.SUPPLY_ORDER);
+  const { companyId, user, refreshKey } = useApp();
   const canView = hasPermission(user, PERMISSIONS.SUPPLY_VIEW);
+  const canOrder = hasPermission(user, PERMISSIONS.SUPPLY_ORDER);
+  const manage = hasPermission(user, PERMISSIONS.SUPPLY_MANAGE);
+
   const [data, setData] = React.useState<SupplyPageData | null>(null);
   const [state, setState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
+  const [search, setSearch] = React.useState("");
   const [day, setDay] = React.useState(() => toDateInput(new Date()));
   const [dialog, setDialog] = React.useState<"order" | "item" | null>(null);
   const [review, setReview] = React.useState<{ id: string; status: "FULFILLED" | "CANCELLED" } | null>(null);
   const [error, setError] = React.useState("");
+  const [dialogError, setDialogError] = React.useState("");
+  const [inlineError, setInlineError] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [orderStore, setOrderStore] = React.useState("");
   const [amounts, setAmounts] = React.useState<Record<string, string>>({});
   const [item, setItem] = React.useState({ name: "", unit: "" });
-  const requestId = React.useRef("");
-  const loadGeneration = React.useRef(0);
+  const requestId = React.useRef(crypto.randomUUID());
+
   const load = React.useCallback(async () => {
-    if (!companyId || !canView) return;
-    const generation = ++loadGeneration.current;
+    if (!companyId || !canView) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      const result = await api.get<SupplyPageData>(`/api/supplies${queryString({ companyId, day })}`);
-      if (generation === loadGeneration.current) { setData(result); setError(""); }
+      const next = await api.get<SupplyPageData>(`/api/supplies?companyId=${companyId}&day=${day}`);
+      setData(next);
+      setError("");
     } catch (err) {
-      if (generation === loadGeneration.current) setError(formatApiError(err));
+      setError(formatApiError(err));
     } finally {
-      if (generation === loadGeneration.current) setLoading(false);
+      setLoading(false);
     }
-  }, [companyId, day, canView]);
+  }, [companyId, canView, day]);
 
-  React.useEffect(() => { void load(); }, [load]);
+  React.useEffect(() => {
+    void load();
+  }, [load, refreshKey]);
+
+  const activeStores = React.useMemo(
+    () => data?.stores.filter((store) => store.status === "ACTIVE") ?? [],
+    [data?.stores],
+  );
+
+  React.useEffect(() => {
+    if (!manage && canOrder && !orderStore && activeStores.length === 1) {
+      setOrderStore(activeStores[0].id);
+    }
+  }, [manage, canOrder, orderStore, activeStores]);
 
   if (!canView) return <Alert tone="warning">You do not have access to store supplies.</Alert>;
+
+  const today = toDateInput(new Date());
+  const thisMonth = today.slice(0, 7);
   const states = new Map((data?.stores ?? []).map((store) => [store.id, stateCode(store.state)]));
   const visible = (id: string) => (!storeId || id === storeId) && (!state || states.get(id) === state);
-  const orders = data?.orders.filter((order) => visible(order.storeId)) ?? [];
-  const report = data?.report.filter((row) => visible(row.storeId)) ?? [];
-  const activeStores = data?.stores.filter((store) => store.status === "ACTIVE") ?? [];
-  const lines = Object.entries(amounts).filter(([, quantity]) => Number(quantity) > 0).map(([itemId, quantity]) => ({ itemId, quantity: Number(quantity) }));
-  const post = async (input: Record<string, unknown>, message: string) => {
+  const searchValue = search.trim().toLowerCase();
+  const matchesSearch = (text: string) => !searchValue || text.toLowerCase().includes(searchValue);
+  const orders =
+    data?.orders.filter(
+      (order) =>
+        visible(order.storeId) &&
+        matchesSearch(`${order.store.name} ${order.lines.map((line) => line.item.name).join(" ")}`),
+    ) ?? [];
+  const report =
+    data?.report.filter(
+      (row) => visible(row.storeId) && matchesSearch(`${row.storeName} ${row.itemName}`),
+    ) ?? [];
+  const catalogItems =
+    data?.items.filter((entry) => matchesSearch(`${entry.name} ${entry.unit}`)) ?? [];
+
+  const openOrders = orders.filter((order) => order.status === "SUBMITTED");
+  const fulfilledThisMonth = orders.filter(
+    (order) => order.status === "FULFILLED" && order.fulfilledAt?.slice(0, 7) === thisMonth,
+  );
+  const hasFilters = Boolean(state || storeId || search || day !== today);
+  const lines = Object.entries(amounts)
+    .filter(([, quantity]) => Number(quantity) > 0)
+    .map(([itemId, quantity]) => ({ itemId, quantity: Math.floor(Number(quantity)) }))
+    .filter((line) => line.quantity > 0);
+  const totalSelectedUnits = lines.reduce((sum, line) => sum + line.quantity, 0);
+
+  // Aggregate per-item demand across visible orders so admins see catalog usage at a glance.
+  const itemMetrics = new Map<string, { openQty: number; monthFulfilledQty: number; totalQty: number }>();
+  for (const order of orders) {
+    if (order.status === "CANCELLED") continue;
+    const isFulfilledThisMonth = order.status === "FULFILLED" && order.fulfilledAt?.slice(0, 7) === thisMonth;
+    for (const line of order.lines) {
+      const prev = itemMetrics.get(line.itemId) ?? { openQty: 0, monthFulfilledQty: 0, totalQty: 0 };
+      itemMetrics.set(line.itemId, {
+        openQty: prev.openQty + (order.status === "SUBMITTED" ? line.quantity : 0),
+        monthFulfilledQty: prev.monthFulfilledQty + (isFulfilledThisMonth ? line.quantity : 0),
+        totalQty: prev.totalQty + line.quantity,
+      });
+    }
+  }
+
+  const clearFilters = () => {
+    setState("");
+    setStoreId("");
+    setSearch("");
+    setDay(today);
+  };
+
+  const openDialog = (next: "order" | "item") => {
+    setDialogError("");
+    if (next === "item") setItem({ name: "", unit: "" });
+    if (next === "order") {
+      setOrderStore(
+        activeStores.find((store) => store.id === storeId)?.id ??
+          (activeStores.length === 1 ? activeStores[0].id : ""),
+      );
+      requestId.current = crypto.randomUUID();
+      setAmounts({});
+    }
+    setDialog(next);
+  };
+
+  const closeDialog = () => {
+    if (saving) return;
+    setDialogError("");
+    setDialog(null);
+    setReview(null);
+  };
+
+  const post = async (
+    input: Record<string, unknown>,
+    message: string,
+    mode: "dialog" | "inline" = "dialog",
+  ) => {
     if (!companyId || saving) return;
     setSaving(true);
+    setDialogError("");
+    setInlineError("");
     try {
       await api.post("/api/supplies", { companyId, ...input });
       toast.success(message);
       setDialog(null);
       setReview(null);
-      void load();
+      if (input.action === "order") {
+        requestId.current = crypto.randomUUID();
+        setAmounts({});
+      }
+      await load();
     } catch (err) {
-      toast.error(formatApiError(err));
+      const msg = formatApiError(err);
+      if (mode === "inline") setInlineError(msg);
+      else setDialogError(msg);
     } finally {
       setSaving(false);
     }
   };
-  return (
-    <div className="space-y-4">
-      <PageHeader title="Store supplies" actions={<>
-        {manage && <Button variant="secondary" onClick={() => { setItem({ name: "", unit: "" }); setDialog("item"); }}><Plus className="size-4" /> Add supply</Button>}
-        {canOrder && <Button disabled={!activeStores.length || !data?.items.length} onClick={() => {
-          setOrderStore(activeStores.find((store) => store.id === storeId)?.id ?? (activeStores.length === 1 ? activeStores[0].id : ""));
-          requestId.current = crypto.randomUUID();
-          setAmounts({});
-          setDialog("order");
-        }}><Package className="size-4" /> Place order</Button>}
-      </>} />
-      {error && <Alert tone="error">{error}</Alert>}
-      <div className="flex flex-wrap items-center gap-2">
-        <StateStoreFilter stores={data?.stores ?? []} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
-        <FilterPanel active={day !== toDateInput(new Date())}>
-          <Field label="Report date"><Input type="date" value={day} onChange={(event) => { if (event.target.value) setDay(event.target.value); }} /></Field>
-        </FilterPanel>
+
+  const emptyState = !data?.items.length
+    ? {
+        title: "No supplies in the catalog",
+        description: manage
+          ? "Add supplies before stores can place orders."
+          : "Your workspace has no supplies to order yet.",
+        action: manage ? <Button onClick={() => openDialog("item")}>Add supply</Button> : undefined,
+      }
+    : hasFilters
+      ? {
+          title: "No orders match these filters",
+          description: "Clear the filters to see every store order.",
+          action: (
+            <Button variant="secondary" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          ),
+        }
+      : {
+          title: "No orders yet",
+          description: "Orders from stores will appear here.",
+          action:
+            manage && canOrder ? (
+              <Button onClick={() => openDialog("order")}>Place order</Button>
+            ) : undefined,
+        };
+
+  const columns: ColumnDef<Order, unknown>[] = [
+    {
+      id: "store",
+      accessorFn: (order) => order.store.name,
+      header: "Store",
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.original.store.name}</span>
+      ),
+    },
+    {
+      accessorKey: "createdAt",
+      header: "Requested on",
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap text-xs text-muted-foreground">
+          {formatDate(row.original.createdAt)}
+        </span>
+      ),
+    },
+    {
+      id: "items",
+      header: "Items",
+      enableSorting: false,
+      cell: ({ row }) => (
+        <span className="block max-w-[320px] whitespace-normal break-words hyphens-auto text-pretty text-xs">
+          {row.original.lines
+            .map(({ item: lineItem, quantity }) => `${lineItem.name} × ${quantity} ${lineItem.unit}`)
+            .join(", ")}
+        </span>
+      ),
+    },
+    {
+      accessorKey: "status",
+      header: "Status",
+      cell: ({ row }) => <StatusBadge status={row.original.status} />,
+    },
+    ...(manage
+      ? [
+          {
+            id: "actions",
+            header: "Actions",
+            enableSorting: false,
+            enableHiding: false,
+            meta: { align: "right" as const },
+            cell: ({ row }: { row: { original: Order } }) =>
+              row.original.status === "SUBMITTED" ? (
+                <div className="flex min-w-[150px] flex-wrap justify-end gap-1">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setDialogError("");
+                      setReview({ id: row.original.id, status: "FULFILLED" });
+                    }}
+                  >
+                    Fulfill
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setDialogError("");
+                      setReview({ id: row.original.id, status: "CANCELLED" });
+                    }}
+                  >
+                    Cancel order
+                  </Button>
+                </div>
+              ) : (
+                <span className="text-xs text-muted-foreground">-</span>
+              ),
+          },
+        ]
+      : []),
+  ];
+
+  // Store-user view: direct ordering form + their store order history.
+  if (!manage && canOrder) {
+    return (
+      <div>
+        <PageHeader title="Store supplies" />
+        {error && <Alert tone="error" className="mb-4">{error}</Alert>}
+        {loading && !data ? (
+          <LoadingBlock label="Loading store supplies…" />
+        ) : data ? (
+          <div className="space-y-6">
+            <Card className="overflow-hidden">
+              <CardHeader
+                title="Place an order"
+                action={
+                  totalSelectedUnits > 0 ? (
+                    <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                      {lines.length} {lines.length === 1 ? "item" : "items"} · {totalSelectedUnits} total
+                    </span>
+                  ) : undefined
+                }
+              />
+              {data.items.length === 0 ? (
+                <EmptyState
+                  title="No supplies available to order"
+                  description="Ask your administrator to add supply items to the catalog."
+                />
+              ) : activeStores.length === 0 ? (
+                <EmptyState
+                  title="No active store assigned"
+                  description="Ask your administrator to assign an active store to your account."
+                />
+              ) : (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void post(
+                      { action: "order", storeId: orderStore, requestId: requestId.current, lines },
+                      "Supply order sent",
+                      "inline",
+                    );
+                  }}
+                >
+                  <div className="space-y-4 p-5">
+                    {inlineError && <Alert tone="error">{inlineError}</Alert>}
+                    <div className="max-w-sm">
+                      <Field label="Store">
+                        <Select
+                          value={orderStore}
+                          onChange={(event) => setOrderStore(event.target.value)}
+                          required
+                        >
+                          <option value="">Choose a store</option>
+                          {activeStores.map((store) => (
+                            <option key={store.id} value={store.id}>
+                              {store.name}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    </div>
+
+                    <div className="overflow-hidden rounded-lg border border-border">
+                      <Table>
+                        <thead>
+                          <tr>
+                            <Th>Supply</Th>
+                            <Th>Unit</Th>
+                            <Th align="right" className="w-36">
+                              Quantity
+                            </Th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.items.map((entry) => (
+                            <tr key={entry.id} className="hover:bg-muted/30">
+                              <Td className="font-medium text-foreground">{entry.name}</Td>
+                              <Td className="text-xs text-muted-foreground">{entry.unit}</Td>
+                              <Td align="right">
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  max={10000}
+                                  step={1}
+                                  placeholder="0"
+                                  aria-label={`Quantity for ${entry.name} (${entry.unit})`}
+                                  value={amounts[entry.id] ?? ""}
+                                  onChange={(event) =>
+                                    setAmounts({ ...amounts, [entry.id]: event.target.value })
+                                  }
+                                  className="ml-auto h-9 w-28 text-right tabular-nums"
+                                />
+                              </Td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </Table>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <span className="text-xs text-muted-foreground">
+                        Enter quantities for the items you need, then send the order.
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {totalSelectedUnits > 0 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={saving}
+                            onClick={() => setAmounts({})}
+                          >
+                            Clear quantities
+                          </Button>
+                        )}
+                        <Button
+                          type="submit"
+                          loading={saving}
+                          loadingLabel="Sending…"
+                          disabled={!orderStore || !lines.length}
+                        >
+                          <Package className="size-4" /> Send order
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </form>
+              )}
+            </Card>
+
+            <Card className="overflow-hidden">
+              <DataTable
+                ariaLabel="Store orders"
+                data={orders}
+                columns={columns}
+                emptyTitle={emptyState.title}
+                emptyDescription={emptyState.description}
+                toolbar={
+                  <FilterBar active={hasFilters} onClear={clearFilters}>
+                    <FilterSearch
+                      value={search}
+                      onChange={setSearch}
+                      placeholder="Search store or supply"
+                      ariaLabel="Search store orders"
+                    />
+                    {data.stores.length > 1 && (
+                      <>
+                        <FilterDivider />
+                        <StateStoreFilter
+                          stores={data.stores}
+                          state={state}
+                          storeId={storeId}
+                          onStateChange={setState}
+                          onStoreChange={setStoreId}
+                        />
+                      </>
+                    )}
+                  </FilterBar>
+                }
+              />
+            </Card>
+          </div>
+        ) : null}
       </div>
-      {loading && !data && <p role="status" className="text-sm text-muted-foreground">Loading supplies…</p>}
-      <Card>
-        <CardHeader title="Orders" />
-        {!data?.items.length && !loading && <p className="p-4 text-sm text-muted-foreground">{manage ? "Add catalog items before stores can place orders." : "Your supply catalog is empty."}</p>}
-        {orders.length > 0 ? <Table>
-          <thead><tr><Th>Store</Th><Th>Requested</Th><Th>Items</Th><Th>Status</Th>{manage && <Th>Actions</Th>}</tr></thead>
-          <tbody>{orders.map((order) => <tr key={order.id}>
-            <Td>{order.store.name}</Td><Td>{formatDate(order.createdAt)}</Td>
-            <Td className="whitespace-normal">{order.lines.map(({ item: lineItem, quantity }) => `${lineItem.name} · ${quantity} ${lineItem.unit}`).join(", ")}</Td>
-            <Td>{statusLabel[order.status]}</Td>
-            {manage && <Td>{order.status === "SUBMITTED" && <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setReview({ id: order.id, status: "FULFILLED" })}>Fulfill</Button>
-              <Button variant="ghost" size="sm" onClick={() => setReview({ id: order.id, status: "CANCELLED" })}>Cancel order</Button>
-            </div>}</Td>}
-          </tr>)}</tbody>
-        </Table> : !loading && <p className="p-4 text-sm text-muted-foreground">No orders in this view.</p>}
-      </Card>
-      <Card>
-        <CardHeader title="Estimated usage and forecast" />
-        <p className="px-4 pb-3 text-sm text-muted-foreground">Usage is estimated from orders. Cancelled orders are excluded. Forecasts use up to 60 days of order history and appear after 30 calendar days of history.</p>
-        {report.length ? <Table>
-          <thead><tr><Th>Store</Th><Th>Supply</Th><Th>Requested on {day}</Th><Th>Requested this month</Th><Th>Fulfilled from this month</Th><Th>Next 30 days</Th><Th>Next 60 days</Th></tr></thead>
-          <tbody>{report.map((row) => <tr key={`${row.storeId}:${row.itemId}`}>
-            <Td>{row.storeName}</Td><Td>{row.itemName} · {row.unit}</Td><Td>{row.dayRequested}</Td><Td>{row.monthRequested}</Td><Td>{row.monthFulfilled}</Td>
-            <Td>{row.next30 ?? `${row.historyDays}/30 history days`}</Td><Td>{row.next60 ?? "—"}</Td>
-          </tr>)}</tbody>
-        </Table> : !loading && <p className="p-4 text-sm text-muted-foreground">Supply history will appear after orders are placed.</p>}
-      </Card>
-      <Modal open={dialog === "item"} onClose={() => !saving && setDialog(null)} title="Add a supply" footer={
-        <Button loading={saving} loadingLabel="Saving…" disabled={!item.name.trim() || !item.unit.trim()} onClick={() => post({ action: "item", ...item }, "Supply added")}>Add supply</Button>
-      }>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Supply name"><Input value={item.name} onChange={(event) => setItem({ ...item, name: event.target.value })} maxLength={120} /></Field>
-          <Field label="Unit" hint="For example, bottle, case, or roll"><Input value={item.unit} onChange={(event) => setItem({ ...item, unit: event.target.value })} maxLength={40} /></Field>
-        </div>
-      </Modal>
-      <Modal open={dialog === "order"} onClose={() => !saving && setDialog(null)} title="Place a supply order" footer={
-        <Button loading={saving} loadingLabel="Sending…" disabled={!orderStore || !lines.length} onClick={() => post({ action: "order", storeId: orderStore, requestId: requestId.current, lines }, "Supply order sent")}>Send order</Button>
-      }>
+    );
+  }
+
+  // Admin / Manager view: full catalog, store orders, and usage estimates.
+  return (
+    <div>
+      <PageHeader
+        title="Store supplies"
+        actions={
+          <>
+            {manage && (
+              <Button variant="secondary" onClick={() => openDialog("item")}>
+                <Plus className="size-4" /> Add supply
+              </Button>
+            )}
+            {canOrder && (
+              <Button
+                disabled={!activeStores.length || !data?.items.length}
+                onClick={() => openDialog("order")}
+              >
+                <Package className="size-4" /> Place order
+              </Button>
+            )}
+          </>
+        }
+      />
+      {error && <Alert tone="error" className="mb-4">{error}</Alert>}
+      {loading && !data ? (
+        <LoadingBlock label="Loading store supplies…" />
+      ) : data ? (
+        <>
+          <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <StatCard
+              label="Open orders"
+              value={openOrders.length}
+              hint={openOrders.length ? "Waiting for fulfillment" : "Nothing waiting"}
+            />
+            <StatCard
+              label="Fulfilled this month"
+              value={fulfilledThisMonth.length}
+              tone={fulfilledThisMonth.length ? "success" : "default"}
+            />
+            <StatCard label="Catalog items" value={data.items.length} hint="Available to order" />
+          </div>
+
+          <Card className="mb-6 overflow-hidden">
+            <CardHeader
+              title="Supply catalog"
+              action={
+                manage ? (
+                  <Button variant="secondary" size="sm" onClick={() => openDialog("item")}>
+                    <Plus className="size-4" /> Add supply
+                  </Button>
+                ) : undefined
+              }
+            />
+            {catalogItems.length === 0 ? (
+              <EmptyState
+                title={data.items.length ? "No supplies match your search" : "No supplies in the catalog"}
+                description={
+                  data.items.length
+                    ? "Clear the search filter to see every supply item."
+                    : manage
+                      ? "Add items so stores can request supplies."
+                      : "No supply items have been added yet."
+                }
+                action={
+                  data.items.length ? (
+                    <Button variant="secondary" onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  ) : manage ? (
+                    <Button onClick={() => openDialog("item")}>Add supply</Button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>Supply</Th>
+                    <Th>Unit</Th>
+                    <Th align="right">Open requested</Th>
+                    <Th align="right">Fulfilled this month</Th>
+                    <Th align="right">Total ordered</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {catalogItems.map((entry) => {
+                    const metrics = itemMetrics.get(entry.id) ?? {
+                      openQty: 0,
+                      monthFulfilledQty: 0,
+                      totalQty: 0,
+                    };
+                    return (
+                      <tr key={entry.id} className="hover:bg-muted/30">
+                        <Td className="font-medium text-foreground">{entry.name}</Td>
+                        <Td className="text-xs text-muted-foreground">{entry.unit}</Td>
+                        <Td align="right" className="tabular-nums">
+                          {metrics.openQty}
+                        </Td>
+                        <Td align="right" className="tabular-nums">
+                          {metrics.monthFulfilledQty}
+                        </Td>
+                        <Td align="right" className="tabular-nums">
+                          {metrics.totalQty}
+                        </Td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </Table>
+            )}
+          </Card>
+
+          <Card className="mb-6 overflow-hidden">
+            <DataTable
+              ariaLabel="Store orders"
+              data={orders}
+              columns={columns}
+              emptyTitle={emptyState.title}
+              emptyDescription={emptyState.description}
+              emptyAction={emptyState.action}
+              toolbar={
+                <FilterBar active={hasFilters} onClear={clearFilters}>
+                  <FilterSearch
+                    value={search}
+                    onChange={setSearch}
+                    placeholder="Search store or supply"
+                    ariaLabel="Search store orders and forecast"
+                  />
+                  <FilterDivider />
+                  <StateStoreFilter
+                    stores={data.stores}
+                    state={state}
+                    storeId={storeId}
+                    onStateChange={setState}
+                    onStoreChange={setStoreId}
+                  />
+                  <FilterDivider />
+                  <FilterPanel active={day !== today} onClear={() => setDay(today)}>
+                    <Field label="Report date">
+                      <Input
+                        type="date"
+                        value={day}
+                        onChange={(event) => {
+                          if (event.target.value) setDay(event.target.value);
+                        }}
+                      />
+                    </Field>
+                  </FilterPanel>
+                </FilterBar>
+              }
+            />
+          </Card>
+
+          <Card className="overflow-hidden">
+            <CardHeader title="Estimated usage and forecast" />
+            {report.length ? (
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>Store</Th>
+                    <Th>Supply</Th>
+                    <Th align="right" className="whitespace-normal">
+                      Requested on {formatDate(day)}
+                    </Th>
+                    <Th align="right" className="whitespace-normal">
+                      Requested this month
+                    </Th>
+                    <Th align="right" className="whitespace-normal">
+                      Fulfilled this month
+                    </Th>
+                    <Th align="right" className="whitespace-normal">
+                      Next 30 days
+                    </Th>
+                    <Th align="right" className="whitespace-normal">
+                      Next 60 days
+                    </Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.map((row) => (
+                    <tr key={`${row.storeId}:${row.itemId}`}>
+                      <Td className="whitespace-nowrap text-xs font-medium">{row.storeName}</Td>
+                      <Td className="whitespace-nowrap text-xs">
+                        {row.itemName} · {row.unit}
+                      </Td>
+                      <Td align="right">{row.dayRequested}</Td>
+                      <Td align="right">{row.monthRequested}</Td>
+                      <Td align="right">{row.monthFulfilled}</Td>
+                      <Td align="right">
+                        {row.next30 ?? (
+                          <span className="text-xs text-muted-foreground">
+                            {row.historyDays} of 30 days
+                          </span>
+                        )}
+                      </Td>
+                      <Td align="right">{row.next60 ?? "—"}</Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            ) : (
+              <EmptyState
+                title={hasFilters ? "No usage matches these filters" : "No usage yet"}
+                description={
+                  hasFilters
+                    ? "Clear the filters to see every store."
+                    : "Usage appears after stores place orders."
+                }
+                action={
+                  hasFilters ? (
+                    <Button variant="secondary" onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  ) : undefined
+                }
+              />
+            )}
+          </Card>
+        </>
+      ) : null}
+
+      <Modal
+        open={dialog === "item"}
+        onClose={closeDialog}
+        title="Add a supply"
+        footer={
+          <Button
+            loading={saving}
+            loadingLabel="Adding…"
+            disabled={!item.name.trim() || !item.unit.trim()}
+            onClick={() => post({ action: "item", ...item }, "Supply added")}
+          >
+            Add supply
+          </Button>
+        }
+      >
         <div className="space-y-3">
-          <Field label="Store"><Select value={orderStore} onChange={(event) => setOrderStore(event.target.value)}>
-            <option value="">Choose a store</option>{activeStores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
-          </Select></Field>
-          {(data?.items ?? []).map((entry) => <Field key={entry.id} label={`${entry.name} (${entry.unit})`}>
-            <Input min={0} max={10000} step={1} type="number" value={amounts[entry.id] ?? ""} onChange={(event) => setAmounts({ ...amounts, [entry.id]: event.target.value })} />
-          </Field>)}
+          {dialogError && <Alert tone="error">{dialogError}</Alert>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Supply name">
+              <Input
+                value={item.name}
+                onChange={(event) => setItem({ ...item, name: event.target.value })}
+                maxLength={120}
+              />
+            </Field>
+            <Field label="Unit" hint="For example, bottle, case, or roll">
+              <Input
+                value={item.unit}
+                onChange={(event) => setItem({ ...item, unit: event.target.value })}
+                maxLength={40}
+              />
+            </Field>
+          </div>
         </div>
       </Modal>
-      <Modal open={Boolean(review)} onClose={() => !saving && setReview(null)} title={review?.status === "FULFILLED" ? "Mark order fulfilled" : "Cancel this order"} footer={
-        <Button loading={saving} loadingLabel="Saving…" onClick={() => review && post({ action: "status", ...review }, "Order updated")}>Confirm</Button>
-      }>
-        <p className="text-sm text-muted-foreground">{review?.status === "FULFILLED" ? "Confirm the store received all items in this order." : "This request will be removed from the usage estimate."}</p>
+
+      <Modal
+        open={dialog === "order"}
+        onClose={closeDialog}
+        title="Place a supply order"
+        footer={
+          <Button
+            loading={saving}
+            loadingLabel="Sending…"
+            disabled={!orderStore || !lines.length}
+            onClick={() =>
+              post(
+                { action: "order", storeId: orderStore, requestId: requestId.current, lines },
+                "Supply order sent",
+              )
+            }
+          >
+            Send order
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          {dialogError && <Alert tone="error">{dialogError}</Alert>}
+          <Field label="Store">
+            <Select value={orderStore} onChange={(event) => setOrderStore(event.target.value)}>
+              <option value="">Choose a store</option>
+              {activeStores.map((store) => (
+                <option key={store.id} value={store.id}>
+                  {store.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {(data?.items ?? []).map((entry) => (
+            <Field key={entry.id} label={`${entry.name} (${entry.unit})`}>
+              <Input
+                min={0}
+                max={10000}
+                step={1}
+                type="number"
+                value={amounts[entry.id] ?? ""}
+                onChange={(event) => setAmounts({ ...amounts, [entry.id]: event.target.value })}
+              />
+            </Field>
+          ))}
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(review)}
+        onClose={closeDialog}
+        title={review?.status === "FULFILLED" ? "Mark order fulfilled" : "Cancel this order"}
+        footer={
+          <Button
+            loading={saving}
+            loadingLabel={review?.status === "FULFILLED" ? "Fulfilling…" : "Cancelling…"}
+            onClick={() =>
+              review &&
+              post(
+                { action: "status", ...review },
+                review.status === "FULFILLED" ? "Order fulfilled" : "Order cancelled",
+              )
+            }
+          >
+            Confirm
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          {dialogError && <Alert tone="error">{dialogError}</Alert>}
+          <p className="text-sm text-muted-foreground">
+            {review?.status === "FULFILLED"
+              ? "Confirm the store received all items in this order."
+              : "This request will be removed from the usage estimate."}
+          </p>
+        </div>
       </Modal>
     </div>
   );

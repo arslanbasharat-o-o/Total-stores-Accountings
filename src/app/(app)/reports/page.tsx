@@ -1,6 +1,6 @@
 "use client";
 
-import { FilterPanel } from "@/components/filter-panel";
+import { FilterBar, FilterDivider, FilterPanel } from "@/components/filter-panel";
 import * as React from "react";
 import { FileSpreadsheet, FileText, RefreshCw } from "lucide-react";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
@@ -13,7 +13,6 @@ import { StateStoreFilter } from "@/components/state-store-filter";
 import { PeriodPicker, usePeriod } from "@/components/period-picker";
 import {
   Alert,
-  Badge,
   Button,
   Card,
   CardHeader,
@@ -254,6 +253,18 @@ export default function ReportsPage() {
     );
   };
 
+  const now = new Date();
+  const hasFilters = Boolean(
+    state || storeId || categoryId || period.from || period.year !== now.getFullYear() || period.month !== now.getMonth() + 1,
+  );
+  const clearFilters = () => {
+    const current = new Date();
+    setState("");
+    setStoreId("");
+    setCategoryId("");
+    setPeriod({ year: current.getFullYear(), month: current.getMonth() + 1 });
+  };
+
   return (
     <div>
       <PageHeader
@@ -293,42 +304,53 @@ export default function ReportsPage() {
       </div>
 
       <div className="mb-6 flex flex-wrap items-center gap-2">
-        <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
-        <FilterPanel active={Boolean(categoryId || period.from)}>
+        <FilterBar active={hasFilters} onClear={clearFilters}>
+          <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
           {tab !== "store" && tab !== "comparison" && (
-            <PeriodPicker
-              year={period.year}
-              month={period.month}
-              from={period.from}
-              to={period.to}
-              onChange={setPeriod}
-              compact
-              size="compact"
-            />
-          )}
-          {tab !== "store" && tab !== "comparison" && (
-            tab !== "matrix" && (
-              <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter reports by category">
-                <option value="">All categories</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
-            )
+            <>
+              <FilterDivider />
+              <PeriodPicker
+                variant="pill"
+                year={period.year}
+                month={period.month}
+                from={period.from}
+                to={period.to}
+                onChange={setPeriod}
+                compact
+                size="compact"
+              />
+            </>
           )}
           {tab === "comparison" && (
-            <PeriodPicker
-              year={period.year}
-              month={period.month}
-              allowRange={false}
-              onChange={setPeriod}
-              compact
-              size="compact"
-            />
+            <>
+              <FilterDivider />
+              <PeriodPicker
+                variant="pill"
+                year={period.year}
+                month={period.month}
+                allowRange={false}
+                onChange={setPeriod}
+                compact
+                size="compact"
+              />
+            </>
           )}
-        </FilterPanel>
+          {tab !== "store" && tab !== "comparison" && tab !== "matrix" && (
+            <>
+              <FilterDivider />
+              <FilterPanel active={Boolean(categoryId)} onClear={() => setCategoryId("")}>
+                <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter reports by category">
+                  <option value="">All categories</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Select>
+              </FilterPanel>
+            </>
+          )}
+        </FilterBar>
         <Button variant="secondary" size="sm" onClick={load} loading={loading}>
           <RefreshCw className="size-4" strokeWidth={1.75} />
           Refresh
@@ -397,8 +419,8 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
                 <Th align="right">Days late</Th>
                 <Th align="right">Total</Th>
                 <Th align="right">Paid</Th>
-                <Th align="right">Verified</Th>
-                <Th align="right">Outstanding</Th>
+                <Th align="right">Confirmed</Th>
+                <Th align="right">Remaining</Th>
                 <Th>Status</Th>
               </tr>
             </thead>
@@ -617,7 +639,7 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
             </div>
             <div>
               <p className="text-xs font-medium text-muted-foreground">Status</p>
-              <p className="text-foreground">{data.store.status}</p>
+              <p className="text-foreground"><StatusBadge status={data.store.status} /></p>
             </div>
             <div>
               <p className="text-xs font-medium text-muted-foreground">Manager</p>
@@ -664,8 +686,8 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
               {data.store.recurring.map((r) => (
                 <tr key={r.id}>
                   <Td className="text-xs">{r.name}</Td>
-                  <Td>
-                    <Badge tone="blue">{r.category.name}</Badge>
+                  <Td className="text-xs text-muted-foreground">
+                    {r.category.name}
                   </Td>
                   <Td className="text-xs">{r.vendor?.name ?? "-"}</Td>
                 </tr>

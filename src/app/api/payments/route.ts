@@ -21,6 +21,7 @@ export const GET = withApi(async (req: NextRequest) => {
   return NextResponse.json({
     data: await listPayments(user, {
       companyId: params.companyId,
+      storeState: params.storeState,
       storeId: params.storeId,
       method: params.method,
       state: params.state,
