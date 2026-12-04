@@ -25,12 +25,20 @@ interface SettingsResponse {
 }
 
 const EDITABLE_KEYS = [
-  "payable.defaultDueDays", "approvals.paymentsRequired",
-  "reconciliation.paymentToPostingToleranceDays", "reconciliation.highConfidence",
-  "reconciliation.mediumConfidence", "reconciliation.requireUniqueEvidence",
-  "reconciliation.autoConfirmHigh", "statements.maxUploadMb", "security.separationOfDuties",
-  "security.maxLoginAttempts", "security.lockoutMinutes", "security.sessionTtlHours",
+  "payable.defaultDueDays",
+  "approvals.paymentsRequired",
+  "reconciliation.paymentToPostingToleranceDays",
+  "reconciliation.highConfidence",
+  "reconciliation.mediumConfidence",
+  "reconciliation.requireUniqueEvidence",
+  "reconciliation.autoConfirmHigh",
+  "statements.maxUploadMb",
+  "security.separationOfDuties",
+  "security.maxLoginAttempts",
+  "security.lockoutMinutes",
+  "security.sessionTtlHours",
 ];
+
 const COUNT_LABELS: Record<string, string> = {
   stores: "Stores",
   employees: "Employees",
@@ -40,13 +48,20 @@ const COUNT_LABELS: Record<string, string> = {
   payments: "Payments",
   bankAccounts: "Bank accounts",
   statements: "Statements",
-  transactions: "Statement transactions",
+  transactions: "Statement entries",
   salaryImports: "Salary imports",
   importDrafts: "Saved import files",
 };
 
-function ToggleSetting({ label, checked, onChange, disabled }: {
+function ToggleSetting({
+  label,
+  hint,
+  checked,
+  onChange,
+  disabled,
+}: {
   label: string;
+  hint?: string;
   checked: boolean;
   onChange: (value: boolean) => void;
   disabled?: boolean;
@@ -54,11 +69,14 @@ function ToggleSetting({ label, checked, onChange, disabled }: {
   return (
     <label
       className={cn(
-        "flex h-11 items-center justify-between gap-4 rounded-lg border border-border bg-input px-3.5 shadow-neu-inset transition-colors",
+        "flex min-h-11 items-center justify-between gap-4 rounded-lg border border-border bg-input px-3.5 py-2 shadow-neu-inset transition-colors",
         disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:border-ring/50",
       )}
     >
-      <span className="min-w-0 truncate text-sm font-medium text-foreground">{label}</span>
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-foreground">{label}</span>
+        {hint && <span className="mt-0.5 block text-xs text-muted-foreground">{hint}</span>}
+      </span>
       <span className="relative inline-flex h-5 w-9 shrink-0 items-center">
         <input
           type="checkbox"
@@ -69,15 +87,21 @@ function ToggleSetting({ label, checked, onChange, disabled }: {
           className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 focus-visible:outline-none"
           aria-label={label}
         />
-        <span className="absolute inset-0 rounded-full border border-border/70 bg-muted transition-colors peer-checked:border-primary peer-checked:bg-primary" aria-hidden="true" />
-        <span className="pointer-events-none absolute left-0.5 top-0.5 size-4 rounded-full bg-card transition-transform duration-150 peer-checked:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-ring" aria-hidden="true" />
+        <span
+          className="absolute inset-0 rounded-full border border-border/70 bg-muted transition-colors peer-checked:border-primary peer-checked:bg-primary"
+          aria-hidden="true"
+        />
+        <span
+          className="pointer-events-none absolute left-0.5 top-0.5 size-4 rounded-full bg-card transition-transform duration-150 peer-checked:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
+          aria-hidden="true"
+        />
       </span>
     </label>
   );
 }
 
 export default function SettingsPage() {
-  const { companyId, user } = useApp();
+  const { companyId, user, refreshKey } = useApp();
   const canManage = hasPermission(user, PERMISSIONS.SETTINGS_MANAGE);
   const canViewUsers = hasPermission(user, PERMISSIONS.USER_VIEW);
   const canManageUsers = hasPermission(user, PERMISSIONS.USER_MANAGE);
@@ -109,16 +133,22 @@ export default function SettingsPage() {
     }
   }, [companyId]);
 
-  React.useEffect(() => { void load(); }, [load]);
+  React.useEffect(() => {
+    void load();
+  }, [load, refreshKey]);
+
   React.useEffect(() => {
     if (activeArea === "users" && !canViewUsers) setActiveArea("general");
-    if ((activeArea === "security" || activeArea === "integrations" || activeArea === "data") && !canManage) setActiveArea("general");
+    if ((activeArea === "security" || activeArea === "integrations" || activeArea === "data") && !canManage) {
+      setActiveArea("general");
+    }
   }, [activeArea, canManage, canViewUsers]);
 
   const setValue = (key: string, value: SettingValue) => {
     setSaveSuccess(false);
     setSettings((current) => ({ ...current, [key]: value }));
   };
+
   const save = async () => {
     if (!companyId) return;
     setSaving(true);
@@ -130,6 +160,7 @@ export default function SettingsPage() {
       });
       setError(null);
       setSaveSuccess(true);
+      toast.success("Settings saved");
     } catch (err) {
       const message = formatApiError(err);
       setError(message);
@@ -143,8 +174,13 @@ export default function SettingsPage() {
     if (!companyId || !summary) return;
     setCleaning(true);
     try {
-      const result = await api.post<{ counts: Record<string, number>; deletedFiles: number }>("/api/settings/cleanup", { companyId, confirmation });
-      toast.success(`Cleared ${result.counts.stores} stores, ${result.counts.employees} employees, and ${result.counts.payables} bills`);
+      const result = await api.post<{ counts: Record<string, number>; deletedFiles: number }>(
+        "/api/settings/cleanup",
+        { companyId, confirmation },
+      );
+      toast.success(
+        `Cleared ${result.counts.stores} stores, ${result.counts.employees} employees, and ${result.counts.payables} bills`,
+      );
       setCleanOpen(false);
       setConfirmation("");
       await load();
@@ -159,16 +195,33 @@ export default function SettingsPage() {
   };
 
   if (!companyId) return <Alert tone="warning">This account is not linked to a store workspace.</Alert>;
-  if (loading) return <LoadingBlock />;
+  if (loading && !build) return <LoadingBlock />;
 
   const numberField = (key: string, label: string, min: number, max: number) => (
     <Field key={key} label={label} hint={`${min}–${max}`}>
-      <Input type="number" min={min} max={max} value={Number(settings[key] ?? 0)} onChange={(event) => setValue(key, Number(event.target.value))} disabled={!canManage} />
+      <Input
+        type="number"
+        min={min}
+        max={max}
+        value={Number(settings[key] ?? 0)}
+        onChange={(event) => setValue(key, Number(event.target.value))}
+        disabled={!canManage}
+        className="h-10 tabular-nums"
+      />
     </Field>
   );
-  const toggle = (key: string, label: string) => (
-    <ToggleSetting key={key} label={label} checked={settings[key] === true} onChange={(value) => setValue(key, value)} disabled={!canManage} />
+
+  const toggle = (key: string, label: string, hint?: string) => (
+    <ToggleSetting
+      key={key}
+      label={label}
+      hint={hint}
+      checked={settings[key] === true}
+      onChange={(value) => setValue(key, value)}
+      disabled={!canManage}
+    />
   );
+
   const showSave = canManage && (activeArea === "general" || activeArea === "security");
   const tabs: { key: SettingsArea; label: string }[] = [
     { key: "general", label: "General" },
@@ -182,118 +235,147 @@ export default function SettingsPage() {
     <div>
       <PageHeader
         title="Settings"
-        actions={showSave ? <Button size="sm" onClick={save} loading={saving} success={saveSuccess} successLabel="Settings saved"><Save className="size-4" strokeWidth={1.75} /> Save changes</Button> : undefined}
+        actions={
+          showSave ? (
+            <Button
+              size="sm"
+              onClick={save}
+              loading={saving}
+              success={saveSuccess}
+              successLabel="Settings saved"
+            >
+              <Save className="size-4" strokeWidth={1.75} /> Save changes
+            </Button>
+          ) : undefined
+        }
       />
 
       {error && <Alert tone="error" className="mb-4">{error}</Alert>}
       {!canManage && <Alert tone="info" className="mb-4">View-only access</Alert>}
 
-      <div className="mb-6">
+      <div className="mb-5">
         <TabNav tabs={tabs} active={activeArea} onChange={(key) => setActiveArea(key as SettingsArea)} />
       </div>
 
       {activeArea === "general" && (
-        <div className="space-y-4">
-          <Card>
-            <CardHeader title="Regional defaults" />
-            <dl className="grid gap-4 p-5 sm:grid-cols-2">
-              <div>
-                <dt className="text-xs font-medium text-muted-foreground">Currency</dt>
-                <dd className="mt-1 text-sm font-medium text-foreground">USD · US dollar</dd>
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+          <Card className="overflow-hidden">
+            <CardHeader title="Workspace rules" />
+            <div className="divide-y divide-border">
+              <div className="space-y-3 p-4">
+                <p className="text-xs font-medium text-muted-foreground">Bills & approvals</p>
+                <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
+                  {numberField("payable.defaultDueDays", "Default bill due days", 0, 365)}
+                  {toggle("approvals.paymentsRequired", "Require approval for payments")}
+                </div>
               </div>
-              <div>
-                <dt className="text-xs font-medium text-muted-foreground">Time zone</dt>
-                <dd className="mt-1 text-sm font-medium text-foreground">America/Chicago</dd>
+
+              <div className="space-y-3 p-4">
+                <p className="text-xs font-medium text-muted-foreground">Bank matching</p>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {numberField("reconciliation.paymentToPostingToleranceDays", "Date window (days)", 0, 180)}
+                  {numberField("reconciliation.highConfidence", "High match score", 1, 100)}
+                  {numberField("reconciliation.mediumConfidence", "Medium match score", 1, 100)}
+                  {numberField("statements.maxUploadMb", "Max statement (MB)", 1, 100)}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {toggle("reconciliation.requireUniqueEvidence", "Require a unique match")}
+                  {toggle("reconciliation.autoConfirmHigh", "Confirm strong matches automatically")}
+                </div>
               </div>
-            </dl>
+            </div>
           </Card>
 
-          {build && (
-            <Card>
-              <CardHeader title="App version" />
-              <dl className="grid gap-4 p-5 sm:grid-cols-2">
-                <div><dt className="text-xs text-muted-foreground">Version</dt><dd className="mt-1 text-sm font-medium">v{build.version}</dd></div>
-                <div><dt className="text-xs text-muted-foreground">Build</dt><dd className="mt-1 font-mono text-sm" title={build.revision ?? undefined}>{build.revision?.slice(0, 12) ?? "Local development"}</dd></div>
+          <div className="space-y-4">
+            <Card className="overflow-hidden">
+              <CardHeader title="Workspace details" />
+              <dl className="divide-y divide-border text-sm">
+                <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                  <dt className="text-xs text-muted-foreground">Currency</dt>
+                  <dd className="text-xs font-medium text-foreground">USD · US dollar</dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                  <dt className="text-xs text-muted-foreground">Time zone</dt>
+                  <dd className="text-xs font-medium text-foreground">America/Chicago</dd>
+                </div>
+                {build && (
+                  <>
+                    <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                      <dt className="text-xs text-muted-foreground">Version</dt>
+                      <dd className="text-xs font-medium text-foreground tabular-nums">v{build.version}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                      <dt className="text-xs text-muted-foreground">Build</dt>
+                      <dd className="font-mono text-xs text-foreground" title={build.revision ?? undefined}>
+                        {build.revision?.slice(0, 12) ?? "Local development"}
+                      </dd>
+                    </div>
+                  </>
+                )}
               </dl>
             </Card>
-          )}
-          {!canViewUsers && <AccessSummary permissions={user.permissions} />}
 
-          <Card>
-            <CardHeader title="Bill defaults" />
-            <div className="grid gap-4 p-5 sm:grid-cols-2 sm:items-start">
-              {numberField("payable.defaultDueDays", "Default bill due days", 0, 365)}
-              <div className="sm:pt-7">
-                {toggle("approvals.paymentsRequired", "Require approval for payments")}
-              </div>
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader title="Bank matching" />
-            <div className="space-y-4 p-5">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {numberField("reconciliation.paymentToPostingToleranceDays", "Payment date window (days)", 0, 180)}
-                {numberField("reconciliation.highConfidence", "High match score", 1, 100)}
-                {numberField("reconciliation.mediumConfidence", "Medium match score", 1, 100)}
-                {numberField("statements.maxUploadMb", "Maximum statement size (MB)", 1, 100)}
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                {toggle("reconciliation.requireUniqueEvidence", "Require a unique match")}
-                {toggle("reconciliation.autoConfirmHigh", "Confirm strong matches automatically")}
-              </div>
-            </div>
-          </Card>
+            {!canViewUsers && <AccessSummary permissions={user.permissions} />}
+          </div>
         </div>
       )}
 
       {activeArea === "security" && canManage && (
-        <div className="space-y-4">
-          <Card>
-            <CardHeader title="Payment controls" />
-            <div className="p-5">
-              <div className="max-w-md">
-                {toggle("security.separationOfDuties", "Separate payment entry and approval")}
+        <Card className="overflow-hidden">
+          <CardHeader title="Security controls" />
+          <div className="divide-y divide-border">
+            <div className="space-y-3 p-4">
+              <p className="text-xs font-medium text-muted-foreground">Payment controls</p>
+              <div className="max-w-lg">
+                {toggle(
+                  "security.separationOfDuties",
+                  "Separate payment entry and approval",
+                  "Require a different user to approve recorded payments",
+                )}
               </div>
             </div>
-          </Card>
 
-          <Card>
-            <CardHeader title="Sign-in protection" />
-            <div className="grid gap-4 p-5 sm:grid-cols-3">
-              {numberField("security.maxLoginAttempts", "Allowed sign-in attempts", 1, 20)}
-              {numberField("security.lockoutMinutes", "Lockout time (minutes)", 1, 1440)}
-              {numberField("security.sessionTtlHours", "Session length (hours)", 1, 168)}
+            <div className="space-y-3 p-4">
+              <p className="text-xs font-medium text-muted-foreground">Sign-in protection</p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {numberField("security.maxLoginAttempts", "Allowed sign-in attempts", 1, 20)}
+                {numberField("security.lockoutMinutes", "Lockout time (minutes)", 1, 1440)}
+                {numberField("security.sessionTtlHours", "Session length (hours)", 1, 168)}
+              </div>
             </div>
-          </Card>
-        </div>
+          </div>
+        </Card>
       )}
 
       {activeArea === "integrations" && canManage && <OpenAISettingsPanel />}
 
       {activeArea === "users" && canViewUsers && (
-        <div className="space-y-4">
-          <UserAccessPanel canManage={canManageUsers} />
-          <AccessSummary permissions={user.permissions} />
-        </div>
+        <UserAccessPanel canManage={canManageUsers} />
       )}
 
       {activeArea === "data" && canManage && summary && (
-        <Card>
-          <CardHeader title="Clear business data" />
-          <div className="space-y-4 p-5">
-            <div className="flex items-center gap-3 rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3">
-              <AlertTriangle className="size-4 shrink-0 text-danger" strokeWidth={1.75} />
-              <p className="text-sm font-medium text-foreground">This action cannot be undone.</p>
-            </div>
-            <div className="flex flex-wrap gap-x-6 gap-y-2 rounded-lg border border-border bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
+        <Card className="overflow-hidden">
+          <CardHeader title="Workspace data" />
+          <div className="divide-y divide-border">
+            <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-6">
               {Object.entries(summary.counts).map(([key, count]) => (
-                <span key={key}>
-                  <span className="font-medium text-foreground tabular-nums">{count}</span> {COUNT_LABELS[key] ?? key}
-                </span>
+                <div key={key} className="rounded-lg border border-border bg-muted/25 px-3 py-2.5">
+                  <p className="text-xs text-muted-foreground">{COUNT_LABELS[key] ?? key}</p>
+                  <p className="mt-1 text-base font-medium text-foreground tabular-nums">{count}</p>
+                </div>
               ))}
             </div>
-            <div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 p-4">
+              <div className="flex items-center gap-3">
+                <AlertTriangle className="size-4 shrink-0 text-danger" strokeWidth={1.75} />
+                <div>
+                  <p className="text-sm font-medium text-foreground">Clear business data</p>
+                  <p className="text-xs text-muted-foreground">
+                    Removes stores, bills, payments, statements, and imports. This cannot be undone.
+                  </p>
+                </div>
+              </div>
               <Button size="sm" variant="danger" onClick={() => { setConfirmation(""); setCleanOpen(true); }}>
                 <Trash2 className="size-4" strokeWidth={1.75} /> Clear business data
               </Button>
@@ -302,15 +384,35 @@ export default function SettingsPage() {
         </Card>
       )}
 
-      <Modal open={cleanOpen} onClose={() => !cleaning && setCleanOpen(false)} title="Clear all business data" footer={(
-        <>
-          <Button size="sm" variant="ghost" onClick={() => setCleanOpen(false)} disabled={cleaning}>Cancel</Button>
-          <Button size="sm" variant="danger" onClick={clean} loading={cleaning} disabled={confirmation !== "CLEAR" || cleaning}>Clear data</Button>
-        </>
-      )}>
+      <Modal
+        open={cleanOpen}
+        onClose={() => !cleaning && setCleanOpen(false)}
+        title="Clear all business data"
+        footer={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setCleanOpen(false)} disabled={cleaning}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={clean}
+              loading={cleaning}
+              disabled={confirmation !== "CLEAR" || cleaning}
+            >
+              Clear data
+            </Button>
+          </>
+        }
+      >
         <Alert tone="warning" className="mb-4">This action cannot be undone.</Alert>
         <Field label="Type CLEAR to confirm">
-          <Input value={confirmation} placeholder="CLEAR" onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" />
+          <Input
+            value={confirmation}
+            placeholder="CLEAR"
+            onChange={(event) => setConfirmation(event.target.value)}
+            autoComplete="off"
+          />
         </Field>
       </Modal>
     </div>

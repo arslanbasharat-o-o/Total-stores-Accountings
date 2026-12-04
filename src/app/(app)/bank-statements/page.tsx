@@ -2,6 +2,7 @@
 
 import { SavedImportFiles } from "@/components/imports/saved-import-files";
 
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import * as React from "react";
 import { api, formatApiError } from "@/lib/client";
 import { useApp } from "@/components/providers";
@@ -12,7 +13,6 @@ import { centsToMajorString, parseAmountToCents } from "@/lib/money";
 import { formatDate, toDateInput } from "@/lib/dates";
 import {
   Alert,
-  Badge,
   Button,
   Card,
   CardHeader,
@@ -45,6 +45,7 @@ interface BankAccountOption {
 
 interface StatementRow {
   id: string;
+  bankAccountId?: string;
   fileName: string;
   periodStart: string;
   periodEnd: string;
@@ -189,7 +190,7 @@ function statementCell(value: unknown) {
 }
 
 export default function BankStatementsPage() {
-  const { companyId, user } = useApp();
+  const { companyId, user, refreshKey } = useApp();
   const canUpload = hasPermission(user, PERMISSIONS.STATEMENT_UPLOAD);
   const canAddSource = hasPermission(user, PERMISSIONS.BANKACCOUNT_MANAGE);
   const [period, setPeriod] = usePeriod();
@@ -198,6 +199,9 @@ export default function BankStatementsPage() {
   const [data, setData] = React.useState<StatementsResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [search, setSearch] = React.useState("");
+  const [filterBankAccountId, setFilterBankAccountId] = React.useState("");
+  const [filterStatus, setFilterStatus] = React.useState("");
 
   // Upload flow state.
   const [uploadOpen, setUploadOpen] = React.useState(false);
@@ -277,6 +281,10 @@ export default function BankStatementsPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
 
   const openUpload = () => {
     setStep("form");
@@ -461,27 +469,56 @@ export default function BankStatementsPage() {
   const mappingDirty = Boolean(previewData && !mappingsMatch(mapping, previewData.mapping));
   const missingMapping = mapping.date === undefined || mapping.description === undefined || (mapping.debit === undefined && mapping.credit === undefined && mapping.amount === undefined);
 
+  const selectedFilterAccount = bankAccounts.find((a) => a.id === filterBankAccountId);
+  const statusOptions = Array.from(new Set((data?.statements ?? []).map((s) => s.status)));
+  const q = search.trim().toLowerCase();
+  const filteredStatements = (data?.statements ?? []).filter((statement) => {
+    if (filterBankAccountId) {
+      const matchesAccount =
+        statement.bankAccountId === filterBankAccountId ||
+        (selectedFilterAccount
+          ? statement.bankAccount.nickname === selectedFilterAccount.nickname &&
+            statement.bankAccount.last4 === selectedFilterAccount.last4
+          : false);
+      if (!matchesAccount) return false;
+    }
+    if (filterStatus && statement.status !== filterStatus) return false;
+    if (!q) return true;
+    return (
+      statement.fileName.toLowerCase().includes(q) ||
+      statement.bankAccount.nickname.toLowerCase().includes(q) ||
+      statement.bankAccount.institution.toLowerCase().includes(q) ||
+      statement.bankAccount.last4.toLowerCase().includes(q) ||
+      (statement.uploadedBy?.name ?? "").toLowerCase().includes(q)
+    );
+  });
+  const now = new Date();
+  const hasFilters = Boolean(
+    search ||
+      filterBankAccountId ||
+      filterStatus ||
+      period.from ||
+      period.year !== now.getFullYear() ||
+      period.month !== now.getMonth() + 1,
+  );
+  const clearFilters = () => {
+    const current = new Date();
+    setSearch("");
+    setFilterBankAccountId("");
+    setFilterStatus("");
+    setPeriod({ year: current.getFullYear(), month: current.getMonth() + 1 });
+  };
+
   return (
     <div>
       <PageHeader
         title="Statements"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <PeriodPicker
-              year={period.year}
-              month={period.month}
-              from={period.from}
-              to={period.to}
-              onChange={setPeriod}
-              compact
-              size="compact"
-            />
-            {canUpload && (
-              <Button onClick={openUpload}>
-                Upload statement
-              </Button>
-            )}
-          </div>
+          canUpload ? (
+            <Button onClick={openUpload}>
+              Upload statement
+            </Button>
+          ) : undefined
         }
       />
 
@@ -490,6 +527,63 @@ export default function BankStatementsPage() {
           {error}
         </Alert>
       )}
+
+      <div className="mb-6 flex flex-wrap items-center gap-2">
+        <FilterBar active={hasFilters} onClear={clearFilters}>
+          <FilterSearch
+            value={search}
+            onChange={setSearch}
+            placeholder="Search statements"
+            ariaLabel="Search bank statements"
+          />
+          <FilterDivider />
+          <PeriodPicker
+            variant="pill"
+            year={period.year}
+            month={period.month}
+            from={period.from}
+            to={period.to}
+            onChange={setPeriod}
+            compact
+            size="compact"
+          />
+          <FilterDivider />
+          <FilterPanel
+            active={Boolean(filterBankAccountId || filterStatus)}
+            onClear={() => {
+              setFilterBankAccountId("");
+              setFilterStatus("");
+            }}
+          >
+            <Select
+              value={filterBankAccountId}
+              onChange={(e) => setFilterBankAccountId(e.target.value)}
+              className="h-10 w-auto text-sm"
+              aria-label="Filter statements by bank account"
+            >
+              <option value="">All bank accounts</option>
+              {bankAccounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.nickname} ••••{a.last4}
+                </option>
+              ))}
+            </Select>
+            <Select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="h-10 w-auto text-sm"
+              aria-label="Filter statements by status"
+            >
+              <option value="">All statuses</option>
+              {(statusOptions.length > 0 ? statusOptions : ["PROCESSING", "IMPORTED", "PARTIALLY_RECONCILED", "RECONCILED", "FAILED"]).map((st) => (
+                <option key={st} value={st}>
+                  {st.replaceAll("_", " ")}
+                </option>
+              ))}
+            </Select>
+          </FilterPanel>
+        </FilterBar>
+      </div>
 
       {summary && (
         <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-5">
@@ -506,11 +600,15 @@ export default function BankStatementsPage() {
           <CardHeader title="Uploaded statements" />
           {loading && !data ? (
             <LoadingBlock />
-          ) : !data || data.statements.length === 0 ? (
+          ) : filteredStatements.length === 0 ? (
             <EmptyState
-              title="No statements uploaded"
+              title={hasFilters && (data?.statements.length ?? 0) > 0 ? "No statements match these filters" : "No statements uploaded"}
               action={
-                canUpload ? (
+                hasFilters && (data?.statements.length ?? 0) > 0 ? (
+                  <Button variant="secondary" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                ) : canUpload ? (
                   <Button onClick={openUpload}>
                     Upload statement
                   </Button>
@@ -536,7 +634,7 @@ export default function BankStatementsPage() {
                 </tr>
               </thead>
               <tbody>
-                {data.statements.map((statement) => (
+                {filteredStatements.map((statement) => (
                   <tr
                     key={statement.id}
                     className="cursor-pointer hover:bg-muted/40"
@@ -634,9 +732,9 @@ export default function BankStatementsPage() {
                       {account.statements.length > 0 ? ` · ${account.statements.length} ${account.statements.length === 1 ? "statement" : "statements"}` : ""}
                     </p>
                   </div>
-                  <Badge className="shrink-0" tone={account.covered ? "blue" : "red"}>
-                    {account.covered ? "Covered" : "Missing"}
-                  </Badge>
+                  <span className="shrink-0 text-xs font-medium">
+                    <StatusBadge status={account.covered ? "COVERED" : "MISSING"} />
+                  </span>
                 </li>
               ))}
             </ul>
@@ -708,7 +806,7 @@ export default function BankStatementsPage() {
               </div>
               <div>
                 <p className="text-xs font-medium text-muted-foreground">Status</p>
-                <p className="mt-1 text-sm font-medium text-foreground">{importResult.status}</p>
+                <p className="mt-1 text-sm font-medium text-foreground"><StatusBadge status={importResult.status} /></p>
               </div>
             </div>
           </div>
@@ -875,8 +973,7 @@ export default function BankStatementsPage() {
             </div>
 
             <p className="text-xs leading-5 text-muted-foreground">
-              If a file can’t be read directly, an external document processing service may extract its details.
-              Check every date, amount, and debit or credit direction against the original before importing.
+              Check every date, amount, and debit or credit direction against the original file before importing.
             </p>
 
             {addSource && canAddSource && (

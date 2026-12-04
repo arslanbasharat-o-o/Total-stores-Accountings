@@ -289,7 +289,7 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
           }
         : {}),
     },
-    include: { store: { select: { id: true, name: true } } },
+    include: { store: { select: { id: true, name: true, state: true } } },
     orderBy: [{ status: "asc" }, { name: "asc" }],
   });
   const canViewSensitive = hasPermission(user, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);

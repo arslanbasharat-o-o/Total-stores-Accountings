@@ -1,5 +1,6 @@
 "use client";
 
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import * as React from "react";
 import { Play } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
@@ -11,7 +12,6 @@ import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
 import {
   Alert,
-  Badge,
   Button,
   Card,
   CardHeader,
@@ -24,6 +24,7 @@ import {
   PageHeader,
   Select,
   StatCard,
+  StatusBadge,
   TabNav,
   Table,
   Td,
@@ -74,6 +75,13 @@ interface ExceptionRow {
   amountCents: number | null;
 }
 
+const SEVERITY_LABELS: Record<string, string> = {
+  CRITICAL: "Critical",
+  HIGH: "High",
+  MEDIUM: "Medium",
+  LOW: "Low",
+};
+
 interface Overview {
   matches: MatchRow[];
   exceptions: ExceptionRow[];
@@ -82,13 +90,15 @@ interface Overview {
 }
 
 export default function ReconciliationPage() {
-  const { companyId, user } = useApp();
+  const { companyId, user, refreshKey } = useApp();
   const [data, setData] = React.useState<Overview | null>(null);
   const [accounts, setAccounts] = React.useState<BankAccount[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [tab, setTab] = React.useState("matches");
   const [bankAccountId, setBankAccountId] = React.useState("");
+  const [search, setSearch] = React.useState("");
+  const [matchStatus, setMatchStatus] = React.useState("");
   const [running, setRunning] = React.useState(false);
   const [runResult, setRunResult] = React.useState<string | null>(null);
   const [action, setAction] = React.useState<{ type: "reverse"; match: MatchRow; } | { type: "missing" | "manual"; tx: UnmatchedTx; } | null>(null);
@@ -111,6 +121,10 @@ export default function ReconciliationPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
 
   React.useEffect(() => {
     if (!companyId) return;
@@ -137,15 +151,11 @@ export default function ReconciliationPage() {
         aiReviewed: number;
         aiReviewStatus: "reviewed" | "no_recommendation" | "not_needed" | "not_configured" | "unavailable";
       }>("/api/reconciliation/run", { companyId, bankAccountId: bankAccountId || undefined });
-      const aiNote = result.aiReviewStatus === "reviewed"
-        ? ` The system reviewed ${result.aiReviewed} close candidate groups; all suggestions still need your approval.`
-        : result.aiReviewStatus === "not_configured"
-          ? " Standard matching was used."
-          : result.aiReviewStatus === "unavailable"
-            ? " Standard matching was used for close matches."
-            : "";
+      const extraNote = result.aiReviewStatus === "reviewed"
+        ? ` Reviewed ${result.aiReviewed} close candidate groups; all suggestions still need your approval.`
+        : "";
       setRunResult(
-        `Checked ${result.paymentsScanned} payments and ${result.transactionsScanned} statement transactions. ${result.autoConfirmed} matched; ${result.suggested} need review.${aiNote}`,
+        `Checked ${result.paymentsScanned} payments and ${result.transactionsScanned} statement transactions. ${result.autoConfirmed} matched; ${result.suggested} need review.${extraNote}`,
       );
       toast.success(`Matching complete: ${result.autoConfirmed} matched, ${result.suggested} to review`);
       void load();
@@ -172,30 +182,55 @@ export default function ReconciliationPage() {
 
   if (!companyId) return <LoadingBlock />;
 
-  const suggested = data?.matches.filter((m) => m.status === "SUGGESTED") ?? [];
-  const confirmed = data?.matches.filter((m) => m.status === "CONFIRMED") ?? [];
-  const unmatchedValue = data?.unmatched.reduce((s, t) => s + (t.debitCents - t.reconciledCents), 0) ?? 0;
+  const q = search.trim().toLowerCase();
+  const filteredMatches = (data?.matches ?? []).filter((m) => {
+    if (bankAccountId && m.bankTransaction.bankAccount.id !== bankAccountId) return false;
+    if (matchStatus && m.status !== matchStatus) return false;
+    if (!q) return true;
+    return (
+      (m.payment?.reference ?? "").toLowerCase().includes(q) ||
+      m.bankTransaction.description.toLowerCase().includes(q) ||
+      m.bankTransaction.bankAccount.nickname.toLowerCase().includes(q)
+    );
+  });
+  const filteredUnmatched = (data?.unmatched ?? []).filter((t) => {
+    if (bankAccountId && t.bankAccount.id !== bankAccountId) return false;
+    if (!q) return true;
+    return (
+      t.description.toLowerCase().includes(q) ||
+      (t.checkNumber ?? "").toLowerCase().includes(q) ||
+      (t.reference ?? "").toLowerCase().includes(q) ||
+      t.bankAccount.nickname.toLowerCase().includes(q)
+    );
+  });
+  const filteredExceptions = (data?.exceptions ?? []).filter((e) => {
+    if (!q) return true;
+    return (
+      e.title.toLowerCase().includes(q) ||
+      (EXCEPTION_TYPE_LABELS[e.type] ?? e.type).toLowerCase().includes(q)
+    );
+  });
+  const hasFilters = Boolean(search || bankAccountId || matchStatus);
+  const clearFilters = () => {
+    setSearch("");
+    setBankAccountId("");
+    setMatchStatus("");
+  };
+
+  const suggested = filteredMatches.filter((m) => m.status === "SUGGESTED");
+  const confirmed = filteredMatches.filter((m) => m.status === "CONFIRMED");
+  const unmatchedValue = filteredUnmatched.reduce((s, t) => s + (t.debitCents - t.reconciledCents), 0);
 
   return (
     <div>
       <PageHeader
         title="Match payments"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter matches by bank account">
-              <option value="">All bank accounts</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.nickname} ••••{a.last4}
-                </option>
-              ))}
-            </Select>
-            {canRun && (
-              <Button onClick={run} loading={running} loadingLabel="Finding matches…">
-                <Play className="h-4 w-4" strokeWidth={1.5} /> Find matches
-              </Button>
-            )}
-          </div>
+          canRun ? (
+            <Button onClick={run} loading={running} loadingLabel="Finding matches…">
+              <Play className="h-4 w-4" strokeWidth={1.5} /> Find matches
+            </Button>
+          ) : undefined
         }
       />
 
@@ -206,21 +241,61 @@ export default function ReconciliationPage() {
         <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
           <StatCard label="Suggested matches" value={suggested.length} tone="warning" />
           <StatCard label="Confirmed matches" value={confirmed.length} tone="success" />
-          <StatCard label="Unmatched bank entries" value={data.unmatched.length} />
+          <StatCard label="Unmatched bank entries" value={filteredUnmatched.length} />
           <StatCard label="Unmatched amount" value={<Money cents={unmatchedValue} />} />
         </div>
       )}
 
-      <div className="mb-4">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <TabNav
           tabs={[
-            { key: "matches", label: "Matches", count: data?.matches.length },
-            { key: "unmatched", label: "Unmatched entries", count: data?.unmatched.length },
-            { key: "exceptions", label: "Needs review", count: data?.exceptions.length },
+            { key: "matches", label: "Matches", count: filteredMatches.length },
+            { key: "unmatched", label: "Unmatched entries", count: filteredUnmatched.length },
+            { key: "exceptions", label: "Needs review", count: filteredExceptions.length },
           ]}
           active={tab}
           onChange={setTab}
         />
+        <FilterBar active={hasFilters} onClear={clearFilters}>
+          <FilterSearch
+            value={search}
+            onChange={setSearch}
+            placeholder="Search matches"
+            ariaLabel="Search reconciliation entries"
+          />
+          <FilterDivider />
+          <Select
+            value={bankAccountId}
+            onChange={(e) => setBankAccountId(e.target.value)}
+            className="h-8 rounded-full border-0 bg-transparent px-2.5 text-xs font-medium shadow-none hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/20 sm:text-sm w-auto max-w-52"
+            aria-label="Filter matches by bank account"
+          >
+            <option value="">All bank accounts</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.nickname} ••••{a.last4}
+              </option>
+            ))}
+          </Select>
+          {tab === "matches" && (
+            <>
+              <FilterDivider />
+              <FilterPanel active={Boolean(matchStatus)} onClear={() => setMatchStatus("")}>
+                <Select
+                  value={matchStatus}
+                  onChange={(e) => setMatchStatus(e.target.value)}
+                  className="h-10 w-auto text-sm"
+                  aria-label="Filter by match status"
+                >
+                  <option value="">All match statuses</option>
+                  <option value="SUGGESTED">Suggested</option>
+                  <option value="CONFIRMED">Confirmed</option>
+                  <option value="REVERSED">Reversed</option>
+                </Select>
+              </FilterPanel>
+            </>
+          )}
+        </FilterBar>
       </div>
 
       {loading && !data ? (
@@ -228,8 +303,17 @@ export default function ReconciliationPage() {
       ) : !data ? null : tab === "matches" ? (
         <Card className="overflow-hidden">
           <CardHeader title="Payment matches" />
-          {data.matches.length === 0 ? (
-            <EmptyState title="No matches yet" />
+          {filteredMatches.length === 0 ? (
+            <EmptyState
+              title={hasFilters ? "No matches match these filters" : "No matches yet"}
+              action={
+                hasFilters ? (
+                  <Button variant="secondary" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                ) : undefined
+              }
+            />
           ) : (
             <Table>
               <thead>
@@ -248,10 +332,10 @@ export default function ReconciliationPage() {
                 </tr>
               </thead>
               <tbody>
-                {data.matches.map((m) => (
+                {filteredMatches.map((m) => (
                   <tr key={m.id} className="hover:bg-muted/40">
                     <Td className="whitespace-nowrap text-xs">
-                      {m.payment ? <span className="font-medium text-foreground">{m.payment.reference}</span> : <Badge tone="amber">No payment</Badge>}
+                      {m.payment ? <span className="font-medium text-foreground">{m.payment.reference}</span> : <StatusBadge status="PENDING" label="No payment" />}
                     </Td>
                     <Td className="whitespace-nowrap text-xs text-muted-foreground">
                       {m.matchType === "AUTO" ? "Automatic" : "Manual"}
@@ -269,18 +353,17 @@ export default function ReconciliationPage() {
                     </Td>
                     <Td align="right">{formatCents(m.amountCents)}</Td>
                     <Td>
-                      <Badge tone={m.confidenceBand === "HIGH" ? "blue" : m.confidenceBand === "MEDIUM" ? "amber" : "neutral"}>
-                        {m.confidenceBand === "HIGH" ? "Strong" : m.confidenceBand === "MEDIUM" ? "Possible" : "Low"}
-                      </Badge>
+                      <StatusBadge
+                        status={m.confidenceBand}
+                        label={m.confidenceBand === "HIGH" ? "Strong" : m.confidenceBand === "MEDIUM" ? "Possible" : "Low"}
+                      />
                     </Td>
                     <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{m.confidence}%</Td>
                     <Td className="max-w-[220px] text-xs text-muted-foreground">
                       {m.scoreReasons && m.scoreReasons.length > 0 ? m.scoreReasons.slice(0, 2).join(", ") : "-"}
                     </Td>
                     <Td>
-                      <Badge className="small-caps" tone={m.status === "CONFIRMED" ? "blue" : m.status === "SUGGESTED" ? "amber" : m.status === "REVERSED" ? "red" : "neutral"}>
-                        {m.status}
-                      </Badge>
+                      <StatusBadge status={m.status} />
                     </Td>
                     <Td align="right">
                       <div className="flex justify-end gap-1">
@@ -305,8 +388,17 @@ export default function ReconciliationPage() {
       ) : tab === "unmatched" ? (
         <Card className="overflow-hidden">
           <CardHeader title="Unmatched bank entries" />
-          {data.unmatched.length === 0 ? (
-            <EmptyState title="Everything is matched" />
+          {filteredUnmatched.length === 0 ? (
+            <EmptyState
+              title={hasFilters ? "No unmatched entries match these filters" : "Everything is matched"}
+              action={
+                hasFilters ? (
+                  <Button variant="secondary" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                ) : undefined
+              }
+            />
           ) : (
             <Table>
               <thead>
@@ -321,7 +413,7 @@ export default function ReconciliationPage() {
                 </tr>
               </thead>
               <tbody>
-                {data.unmatched.map((t) => (
+                {filteredUnmatched.map((t) => (
                   <tr key={t.id} className="hover:bg-muted/40">
                     <Td className="whitespace-nowrap text-xs">{formatDate(t.transactionDate)}</Td>
                     <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
@@ -354,8 +446,17 @@ export default function ReconciliationPage() {
       ) : (
         <Card className="overflow-hidden">
           <CardHeader title="Items to review" />
-          {data.exceptions.length === 0 ? (
-            <EmptyState title="Nothing to review" />
+          {filteredExceptions.length === 0 ? (
+            <EmptyState
+              title={hasFilters ? "No review items match these filters" : "Nothing to review"}
+              action={
+                hasFilters ? (
+                  <Button variant="secondary" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                ) : undefined
+              }
+            />
           ) : (
             <Table>
               <thead>
@@ -368,15 +469,18 @@ export default function ReconciliationPage() {
                 </tr>
               </thead>
               <tbody>
-                {data.exceptions.map((e) => (
+                {filteredExceptions.map((e) => (
                   <tr key={e.id}>
                     <Td>
-                      <Badge className="small-caps" tone={e.severity === "CRITICAL" || e.severity === "HIGH" ? "red" : e.severity === "MEDIUM" ? "amber" : "blue"}>{e.severity}</Badge>
+                      <StatusBadge
+                        status={e.severity === "CRITICAL" || e.severity === "HIGH" ? "FAILED" : e.severity === "MEDIUM" ? "PENDING" : "LOW"}
+                        label={SEVERITY_LABELS[e.severity] ?? e.severity}
+                      />
                     </Td>
                     <Td className="text-xs font-medium text-foreground">{e.title}</Td>
                     <Td className="text-xs text-muted-foreground">{EXCEPTION_TYPE_LABELS[e.type] ?? e.type}</Td>
                     <Td align="right">{e.amountCents ? formatCents(e.amountCents) : "-"}</Td>
-                    <Td><Badge className="small-caps" tone="amber">{e.status}</Badge></Td>
+                    <Td><StatusBadge status={e.status} /></Td>
                   </tr>
                 ))}
               </tbody>

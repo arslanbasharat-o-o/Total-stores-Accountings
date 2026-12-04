@@ -144,6 +144,13 @@ export const ROLE_KEYS = {
 
 export type RoleKey = (typeof ROLE_KEYS)[keyof typeof ROLE_KEYS];
 
+export const ACTIVE_ROLE_KEYS: readonly RoleKey[] = [
+  ROLE_KEYS.ACCOUNTANT,
+  ROLE_KEYS.FINANCE_MANAGER,
+  ROLE_KEYS.SUPER_ADMIN,
+  ROLE_KEYS.SUPPLY_REQUESTER,
+];
+
 export const ROLE_DEFINITIONS: {
   key: RoleKey;
   name: string;
@@ -151,18 +158,18 @@ export const ROLE_DEFINITIONS: {
 }[] = [
   {
     key: ROLE_KEYS.SUPER_ADMIN,
-    name: "Super Administrator",
-    description: "Full control of companies, stores, users, settings and all financial records.",
+    name: "Developer",
+    description: "Super administrator with full access to workspaces, users, settings, and all financial records.",
   },
   {
     key: ROLE_KEYS.FINANCE_MANAGER,
-    name: "Finance Manager",
-    description: "Reviews payables, approves payments, uploads statements and resolves reconciliation.",
+    name: "Admin",
+    description: "Full operational control: reviews bills, approves payments, manages stores, staff, supplies, and bank matching.",
   },
   {
     key: ROLE_KEYS.ACCOUNTANT,
-    name: "Accountant / Payment Operator",
-    description: "Enters bills, imports salaries and records payments. Cannot independently verify bank matches.",
+    name: "Accountant",
+    description: "Enters bills, imports salaries, uploads statements, and records payments. Cannot independently verify bank matches.",
   },
   {
     key: ROLE_KEYS.STORE_MANAGER,
@@ -171,8 +178,8 @@ export const ROLE_DEFINITIONS: {
   },
   {
     key: ROLE_KEYS.SUPPLY_REQUESTER,
-    name: "Store Supplies User",
-    description: "Orders supplies and views supply history for assigned stores.",
+    name: "Store supply user",
+    description: "Orders supplies and views supply order history for assigned stores only.",
   },
   {
     key: ROLE_KEYS.AUDITOR,

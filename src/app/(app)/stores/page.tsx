@@ -1,9 +1,10 @@
 "use client";
 
-import { FilterPanel } from "@/components/filter-panel";
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
+import { StateStoreFilter } from "@/components/state-store-filter";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus, Search } from "lucide-react";
+import { Plus } from "lucide-react";
 import { api, formatApiError } from "@/lib/client";
 import { toDateInput } from "@/lib/dates";
 import { hasPermission } from "@/lib/auth/access";
@@ -11,7 +12,7 @@ import { PERMISSIONS } from "@/lib/constants";
 import { EMAIL_ERROR, OPTIONAL_EMAIL_HINT, isValidEmail } from "@/lib/validation";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
-import { normalizeUSState, US_STATES } from "@/lib/us-states";
+import { normalizeUSState, stateCode, US_STATES } from "@/lib/us-states";
 import {
   Alert,
   Button,
@@ -91,7 +92,11 @@ interface StoreBusinessDetailsForm {
   notes: string;
 }
 
-const STORE_STATUSES = ["ACTIVE", "INACTIVE", "CLOSED"];
+const STORE_STATUS_OPTIONS = [
+  { value: "ACTIVE", label: "Active" },
+  { value: "INACTIVE", label: "Inactive" },
+  { value: "CLOSED", label: "Closed" },
+];
 const EMPTY_BUSINESS_DETAILS: StoreBusinessDetailsForm = {
   taxId: "",
   paymentProvider: "",
@@ -157,7 +162,7 @@ function formFromRow(row: StoreRow): StoreFormState {
 }
 
 export default function StoresPage() {
-  const { companyId, user } = useApp();
+  const { companyId, user, refreshKey } = useApp();
   const canManage = hasPermission(user, PERMISSIONS.STORE_MANAGE);
   const canManageDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
 
@@ -165,6 +170,8 @@ export default function StoresPage() {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [success, setSuccess] = React.useState<string | null>(null);
+  const [stateFilter, setStateFilter] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState("");
   const [missingIdOnly, setMissingIdOnly] = React.useState(false);
   const [query, setQuery] = React.useState("");
 
@@ -196,6 +203,10 @@ export default function StoresPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
 
   React.useEffect(() => {
     if (!companyId) return;
@@ -305,6 +316,8 @@ export default function StoresPage() {
   if (!companyId) return <LoadingBlock />;
 
   const filtered = rows.filter((row) => {
+    if (stateFilter && stateCode(row.state) !== stateFilter) return false;
+    if (statusFilter && row.status !== statusFilter) return false;
     if (missingIdOnly && row.storeNumber) return false;
     const q = query.trim().toLowerCase();
     if (!q) return true;
@@ -316,10 +329,18 @@ export default function StoresPage() {
       (row.state ?? "").toLowerCase().includes(q)
     );
   });
+  const hasFilters = Boolean(query || stateFilter || statusFilter || missingIdOnly);
+  const clearFilters = () => {
+    setQuery("");
+    setStateFilter("");
+    setStatusFilter("");
+    setMissingIdOnly(false);
+  };
 
   const columns: ColumnDef<StoreRow, unknown>[] = [
     {
-      accessorKey: "storeNumber",
+      id: "storeNumber",
+      accessorFn: (r) => r.storeNumber ?? "",
       header: "Store ID",
       cell: ({ row }) => (
         <span className="text-xs text-muted-foreground tabular-nums">
@@ -333,17 +354,20 @@ export default function StoresPage() {
       cell: ({ row }) => <span className="font-medium text-foreground">{row.original.name}</span>,
     },
     {
-      accessorKey: "city",
+      id: "city",
+      accessorFn: (r) => r.city ?? "",
       header: "City",
       cell: ({ row }) => row.original.city || "-",
     },
     {
-      accessorKey: "state",
+      id: "state",
+      accessorFn: (r) => r.state ?? "",
       header: "State",
       cell: ({ row }) => row.original.state || "-",
     },
     {
-      accessorKey: "addressLine1",
+      id: "addressLine1",
+      accessorFn: (r) => r.addressLine1 ?? "",
       header: "Address",
       cell: ({ row }) => row.original.addressLine1 || "—",
     },
@@ -417,27 +441,62 @@ export default function StoresPage() {
             ariaLabel="Stores"
             data={filtered}
             columns={columns}
-            emptyTitle={rows.length === 0 ? "No stores yet" : "No matches"}
-            emptyAction={rows.length === 0 && canManage ? <Button onClick={openCreate}>New store</Button> : rows.length > 0 && (query || missingIdOnly) ? <Button variant="secondary" onClick={() => { setQuery(""); setMissingIdOnly(false); }}>Clear filters</Button> : undefined}
+            emptyTitle={rows.length === 0 ? "No stores yet" : "No stores match these filters"}
+            emptyAction={
+              rows.length === 0 && canManage ? (
+                <Button onClick={openCreate}>New store</Button>
+              ) : hasFilters ? (
+                <Button variant="secondary" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
             toolbar={
               <>
-                <div className="relative w-64">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
-                  <Input
+                <FilterBar active={hasFilters} onClear={clearFilters}>
+                  <FilterSearch
                     value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+                    onChange={setQuery}
                     placeholder="Search stores"
-                    aria-label="Search stores"
-                    className="h-10 pl-9 text-sm"
+                    ariaLabel="Search stores"
                   />
-                </div>
-                <FilterPanel active={missingIdOnly}>
-                  <label className="flex min-h-10 items-center gap-2 px-1 text-sm">
-                    <input type="checkbox" checked={missingIdOnly} onChange={(event) => setMissingIdOnly(event.target.checked)} className="size-4 accent-primary" />
-                    Missing Store ID
-                  </label>
-                </FilterPanel>
-                <span className="text-xs text-muted-foreground tabular-nums">{filtered.length} stores</span>
+                  <FilterDivider />
+                  <StateStoreFilter
+                    stores={rows}
+                    state={stateFilter}
+                    storeId=""
+                    onStateChange={setStateFilter}
+                    onStoreChange={() => undefined}
+                    showStore={false}
+                  />
+                  <FilterDivider />
+                  <FilterPanel
+                    active={Boolean(statusFilter || missingIdOnly)}
+                    onClear={() => {
+                      setStatusFilter("");
+                      setMissingIdOnly(false);
+                    }}
+                  >
+                    <Select
+                      value={statusFilter}
+                      onChange={(event) => setStatusFilter(event.target.value)}
+                      className="h-10 w-auto text-sm"
+                      aria-label="Filter by store status"
+                    >
+                      <option value="">All statuses</option>
+                      <option value="ACTIVE">Active</option>
+                      <option value="INACTIVE">Inactive</option>
+                      <option value="CLOSED">Closed</option>
+                    </Select>
+                    <label className="flex min-h-10 cursor-pointer items-center gap-2 px-1 text-sm">
+                      <input type="checkbox" checked={missingIdOnly} onChange={(event) => setMissingIdOnly(event.target.checked)} className="size-4 accent-primary" />
+                      Missing Store ID
+                    </label>
+                  </FilterPanel>
+                </FilterBar>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {filtered.length} {filtered.length === 1 ? "store" : "stores"}
+                </span>
               </>
             }
           />
@@ -479,9 +538,9 @@ export default function StoresPage() {
               </Field>
               <Field label="Status">
                 <Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-                  {STORE_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                      {status}
+                  {STORE_STATUS_OPTIONS.map((status) => (
+                    <option key={status.value} value={status.value}>
+                      {status.label}
                     </option>
                   ))}
                 </Select>

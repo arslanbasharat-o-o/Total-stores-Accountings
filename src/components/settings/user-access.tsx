@@ -4,7 +4,8 @@ import { requiresStoreAssignment } from "@/lib/auth/access";
 
 import * as React from "react";
 import { Pencil, Plus, Search } from "lucide-react";
-import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, Select, Table, Td, Th, toast } from "@/components/ui";
+import { Alert, Button, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, Select, StatusBadge, Table, Td, Th, toast } from "@/components/ui";
+import { RoleAccessPreview } from "@/components/settings/access-summary";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { useApp } from "@/components/providers";
 
@@ -70,7 +71,7 @@ function AccountState({ active }: { active: boolean }) {
 }
 
 export function UserAccessPanel({ canManage }: { canManage: boolean }) {
-  const { companyId, user: currentUser } = useApp();
+  const { companyId, user: currentUser, refreshKey } = useApp();
   const [data, setData] = React.useState<UserListResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -96,7 +97,7 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
     }
   }, [companyId]);
 
-  React.useEffect(() => { void load(); }, [load]);
+  React.useEffect(() => { void load(); }, [load, refreshKey]);
 
   const openCreate = () => {
     const firstRole = data?.roles.find((role) => role.key === "ACCOUNTANT")?.key ?? data?.roles[0]?.key ?? "";
@@ -182,7 +183,12 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
     }
   };
 
-  const users = (data?.users ?? []).filter((item) => {
+  const allUsers = data?.users ?? [];
+  const activeCount = allUsers.filter((item) => item.isActive).length;
+  const twoFactorCount = allUsers.filter((item) => item.twoFactorEnabled).length;
+  const resetRequiredCount = allUsers.filter((item) => item.mustChangePassword).length;
+
+  const users = allUsers.filter((item) => {
     if (!showInactive && !item.isActive) return false;
     const query = search.trim().toLowerCase();
     return !query || [item.name, item.email, item.username ?? "", item.role.name].some((value) => value.toLowerCase().includes(query));
@@ -206,6 +212,25 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
             ) : undefined
           }
         />
+
+        <div className="grid grid-cols-2 gap-3 border-b border-border bg-muted/20 px-5 py-3 sm:grid-cols-4">
+          <div>
+            <p className="text-xs text-muted-foreground">Total users</p>
+            <p className="mt-0.5 text-sm font-medium text-foreground tabular-nums">{allUsers.length}</p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Active</p>
+            <p className="mt-0.5 text-sm font-medium text-foreground tabular-nums">{activeCount}</p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">2FA enabled</p>
+            <p className="mt-0.5 text-sm font-medium text-foreground tabular-nums">{twoFactorCount}</p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Reset required</p>
+            <p className="mt-0.5 text-sm font-medium text-foreground tabular-nums">{resetRequiredCount}</p>
+          </div>
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
           <div className="relative w-full max-w-sm">
@@ -264,14 +289,14 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
                     <Td className="whitespace-nowrap text-sm">{item.role.name}</Td>
                     <Td>
                       {item.twoFactorEnabled ? (
-                        <Badge tone="blue">On</Badge>
+                        <StatusBadge status="ACTIVE" label="On" />
                       ) : (
                         <span className="text-xs text-muted-foreground">Off</span>
                       )}
                     </Td>
                     <Td>
                       {item.mustChangePassword ? (
-                        <Badge tone="amber">Reset required</Badge>
+                        <StatusBadge status="PENDING" label="Reset required" />
                       ) : (
                         <span className="text-xs text-muted-foreground">Current</span>
                       )}
@@ -360,6 +385,8 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
               </Field>
             )}
           </div>
+
+          {form.roleKey && <RoleAccessPreview roleKey={form.roleKey} />}
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium text-foreground">Store access</legend>

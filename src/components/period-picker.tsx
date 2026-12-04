@@ -219,7 +219,7 @@ function PeriodCalendarBody({
             focusMode === "from" ? "border-primary bg-primary/10" : "border-border bg-input/60 hover:bg-muted",
           )}
         >
-          <span className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          <span className="block text-xs font-medium text-muted-foreground">
             From
           </span>
           <span className="block truncate text-xs font-medium text-foreground tabular-nums">
@@ -245,7 +245,7 @@ function PeriodCalendarBody({
             focusMode === "to" ? "border-primary bg-primary/10" : "border-border bg-input/60 hover:bg-muted",
           )}
         >
-          <span className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          <span className="block text-xs font-medium text-muted-foreground">
             To
           </span>
           <span className="block truncate text-xs font-medium text-foreground tabular-nums">
@@ -369,6 +369,7 @@ export function PeriodPicker({
   className,
   compact,
   size = "default",
+  variant = "default",
 }: {
   year: number;
   month: number;
@@ -379,6 +380,7 @@ export function PeriodPicker({
   className?: string;
   compact?: boolean;
   size?: "compact" | "default";
+  variant?: "default" | "pill";
 }) {
   const { open, setOpen, draftRange, setDraftRange, handleOpenChange } = usePeriodPopoverState(
     allowRange ? from : undefined,
@@ -403,8 +405,12 @@ export function PeriodPicker({
           id={field?.id}
           aria-describedby={field?.describedBy}
           className={cn(
-            "inline-flex items-center gap-2 rounded-lg border border-border bg-input px-3 font-medium text-foreground tabular-nums shadow-neu-inset outline-none transition-[transform,box-shadow,background-color,color] duration-150 hover:bg-muted active:shadow-neu focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20",
-            field ? "h-11 w-full justify-between text-base sm:text-sm" : compactSize ? "h-10 text-sm" : "h-11 text-sm",
+            variant === "pill"
+              ? "inline-flex h-8 items-center gap-2 rounded-full border-0 bg-transparent px-2.5 text-xs font-medium text-foreground tabular-nums shadow-none outline-none transition-colors duration-150 hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/20 sm:text-sm"
+              : cn(
+                  "inline-flex items-center gap-2 rounded-lg border border-border bg-input px-3 font-medium text-foreground tabular-nums shadow-neu-inset outline-none transition-[transform,box-shadow,background-color,color] duration-150 hover:bg-muted active:shadow-neu focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20",
+                  field ? "h-11 w-full justify-between text-base sm:text-sm" : compactSize ? "h-10 text-sm" : "h-11 text-sm",
+                ),
             className,
           )}
           aria-label={allowRange ? "Choose dates, month, and year" : "Choose month and year"}
@@ -445,6 +451,7 @@ export function OptionalPeriodPicker({
   allowRange = true,
   onChange,
   className,
+  variant = "default",
 }: {
   year: number | "";
   month: number | "";
@@ -453,6 +460,7 @@ export function OptionalPeriodPicker({
   allowRange?: boolean;
   onChange: (period: OptionalPeriodValue) => void;
   className?: string;
+  variant?: "default" | "pill";
 }) {
   const { open, setOpen, draftRange, setDraftRange, handleOpenChange } = usePeriodPopoverState(
     allowRange ? from : undefined,
@@ -468,7 +476,9 @@ export function OptionalPeriodPicker({
         <button
           type="button"
           className={cn(
-            "inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-input px-3 text-sm font-medium text-foreground tabular-nums shadow-neu-inset outline-none transition-[transform,box-shadow,background-color,color] duration-150 hover:bg-muted active:shadow-neu focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20",
+            variant === "pill"
+              ? "inline-flex h-8 items-center gap-1.5 rounded-full border-0 bg-transparent px-2.5 text-xs font-medium text-foreground tabular-nums shadow-none outline-none transition-colors duration-150 hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/20 sm:text-sm"
+              : "inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-input px-3 text-sm font-medium text-foreground tabular-nums shadow-neu-inset outline-none transition-[transform,box-shadow,background-color,color] duration-150 hover:bg-muted active:shadow-neu focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20",
             !hasFilter && "text-muted-foreground",
             className,
           )}

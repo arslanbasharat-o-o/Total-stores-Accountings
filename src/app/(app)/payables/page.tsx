@@ -1,14 +1,15 @@
 "use client";
 
-import { FilterPanel } from "@/components/filter-panel";
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
+import { StateStoreFilter, type StoreFilterOption } from "@/components/state-store-filter";
 import * as React from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus, Search } from "lucide-react";
+import { Plus } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAdjustmentToCents, parseAmountToCents } from "@/lib/money";
 import { formatDate, toDateInput } from "@/lib/dates";
-import { PERMISSIONS } from "@/lib/constants";
+import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
@@ -16,7 +17,6 @@ import { OptionalPeriodPicker, PeriodPicker } from "@/components/period-picker";
 import { PaymentForm } from "@/components/payment-form";
 import {
   Alert,
-  Badge,
   Button,
   Card,
   DataTable,
@@ -68,6 +68,7 @@ interface Option {
   id: string;
   code?: string;
   name: string;
+  state?: string | null;
 }
 
 const STATUS_OPTIONS = [
@@ -84,16 +85,17 @@ const STATUS_OPTIONS = [
 ];
 
 export default function PayablesPage() {
-  const { companyId, user } = useApp();
+  const { companyId, user, refreshKey } = useApp();
   const [data, setData] = React.useState<ListResponse | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
 
-  const [stores, setStores] = React.useState<Option[]>([]);
+  const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
   const [categories, setCategories] = React.useState<Option[]>([]);
   const [vendors, setVendors] = React.useState<Option[]>([]);
   const [employees, setEmployees] = React.useState<Option[]>([]);
 
+  const [storeState, setStoreState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
   const [categoryId, setCategoryId] = React.useState("");
   const [status, setStatus] = React.useState("");
@@ -113,7 +115,7 @@ export default function PayablesPage() {
   React.useEffect(() => {
     if (!companyId) return;
     Promise.all([
-      api.get<Option[]>(`/api/stores${queryString({ companyId })}`),
+      api.get<StoreFilterOption[]>(`/api/stores${queryString({ companyId })}`),
       api.get<Option[]>("/api/categories"),
       api.get<Option[]>(`/api/vendors${queryString({ companyId })}`),
       api.get<{ id: string; name: string; }[]>(`/api/employees${queryString({ companyId })}`),
@@ -133,6 +135,7 @@ export default function PayablesPage() {
     try {
       const q = queryString({
         companyId,
+        storeState,
         storeId,
         categoryId,
         status,
@@ -144,24 +147,45 @@ export default function PayablesPage() {
         page,
         pageSize: 50,
       });
-      setData(await api.get<ListResponse>(`/api/payables${q}`));
+      const res = await api.get<ListResponse>(`/api/payables${q}`);
+      setData(res);
+      if (page > Math.max(1, res.pageCount)) {
+        setPage(Math.max(1, res.pageCount));
+      }
       setError(null);
     } catch (err) {
       setError(formatApiError(err));
     } finally {
       setLoading(false);
     }
-  }, [companyId, storeId, categoryId, status, search, year, month, dateFrom, dateTo, page]);
+  }, [companyId, storeState, storeId, categoryId, status, search, year, month, dateFrom, dateTo, page]);
 
   React.useEffect(() => {
     void load();
   }, [load]);
 
   React.useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
+
+  React.useEffect(() => {
     setPage(1);
-  }, [storeId, categoryId, status, search, year, month, dateFrom, dateTo]);
+  }, [storeState, storeId, categoryId, status, search, year, month, dateFrom, dateTo]);
 
   if (!companyId) return <LoadingBlock />;
+
+  const hasFilters = Boolean(search || storeState || storeId || categoryId || status || month || dateFrom);
+  const clearFilters = () => {
+    setSearch("");
+    setStoreState("");
+    setStoreId("");
+    setCategoryId("");
+    setStatus("");
+    setYear("");
+    setMonth("");
+    setDateFrom("");
+    setDateTo("");
+  };
 
   const columns: ColumnDef<PayableRow, unknown>[] = [
     {
@@ -218,7 +242,7 @@ export default function PayablesPage() {
       accessorKey: "totalAmountCents",
       header: "Total",
       meta: { align: "right" },
-      cell: ({ row }) => (row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <Badge tone="amber">No amount</Badge>),
+      cell: ({ row }) => (row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <span className="text-xs text-muted-foreground">No amount</span>),
     },
     {
       accessorKey: "paidCents",
@@ -288,29 +312,54 @@ export default function PayablesPage() {
               data={data?.rows ?? []}
               columns={columns}
               stickyHeader
-              emptyTitle="No bills match these filters"
-              emptyAction={canCreate ? <Button onClick={() => setCreateOpen(true)}>New bill</Button> : undefined}
+              emptyTitle={hasFilters ? "No bills match these filters" : "No bills yet"}
+              emptyAction={
+                hasFilters ? (
+                  <Button variant="secondary" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                ) : canCreate ? (
+                  <Button onClick={() => setCreateOpen(true)}>New bill</Button>
+                ) : undefined
+              }
               toolbar={
-                <>
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
-                    <Input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Search bills"
-                      aria-label="Search bills"
-                      className="h-10 w-56 pl-9 text-sm"
-                    />
-                  </div>
-                  <FilterPanel active={Boolean(storeId || categoryId || status || month || dateFrom)}>
-                    <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
-                      <option value="">All stores</option>
-                      {stores.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </Select>
+                <FilterBar active={hasFilters} onClear={clearFilters}>
+                  <FilterSearch
+                    value={search}
+                    onChange={setSearch}
+                    placeholder="Search bills"
+                    ariaLabel="Search bills"
+                  />
+                  <FilterDivider />
+                  <StateStoreFilter
+                    stores={stores}
+                    state={storeState}
+                    storeId={storeId}
+                    onStateChange={setStoreState}
+                    onStoreChange={setStoreId}
+                  />
+                  <FilterDivider />
+                  <OptionalPeriodPicker
+                    variant="pill"
+                    month={month}
+                    year={year}
+                    from={dateFrom || undefined}
+                    to={dateTo || undefined}
+                    onChange={({ year: y, month: m, from, to }) => {
+                      setYear(y);
+                      setMonth(m);
+                      setDateFrom(from ?? "");
+                      setDateTo(to ?? "");
+                    }}
+                  />
+                  <FilterDivider />
+                  <FilterPanel
+                    active={Boolean(categoryId || status)}
+                    onClear={() => {
+                      setCategoryId("");
+                      setStatus("");
+                    }}
+                  >
                     <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by category">
                       <option value="">All categories</option>
                       {categories.map((c) => (
@@ -326,20 +375,8 @@ export default function PayablesPage() {
                         </option>
                       ))}
                     </Select>
-                    <OptionalPeriodPicker
-                      month={month}
-                      year={year}
-                      from={dateFrom || undefined}
-                      to={dateTo || undefined}
-                      onChange={({ year: y, month: m, from, to }) => {
-                        setYear(y);
-                        setMonth(m);
-                        setDateFrom(from ?? "");
-                        setDateTo(to ?? "");
-                      }}
-                    />
                   </FilterPanel>
-                </>
+                </FilterBar>
               }
             />
             {data && <Pagination page={data.page} pageCount={data.pageCount} total={data.total} onPage={setPage} />}
@@ -575,7 +612,7 @@ function PayableDetailModal({
   onChanged: () => void;
   onRecordPayment: (id: string) => void;
 }) {
-  const { user } = useApp();
+  const { user, refreshKey } = useApp();
   const [detail, setDetail] = React.useState<Record<string, unknown> | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -605,6 +642,10 @@ function PayableDetailModal({
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
 
   const after = async () => {
     await load();
@@ -910,7 +951,7 @@ function PayableDetailModal({
                           </Link>
                         </Td>
                         <Td className="text-xs">{formatDate(a.payment.paymentDate)}</Td>
-                        <Td className="text-xs">{a.payment.method}</Td>
+                        <Td className="text-xs">{PAYMENT_METHOD_LABELS[a.payment.method] ?? a.payment.method}</Td>
                         <Td align="right">{formatCents(a.amountCents)}</Td>
                         <Td align="right">{formatCents(a.payment.verifiedCents)}</Td>
                       </tr>

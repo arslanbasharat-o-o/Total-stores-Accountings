@@ -253,7 +253,7 @@ export function PaymentForm({
     <Modal
       open={open}
       onClose={onClose}
-      title="Record a payment"
+      title="Record payment"
       width="xl"
       footer={
         <>

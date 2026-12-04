@@ -1,5 +1,8 @@
 "use client";
 
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
+import { StateStoreFilter } from "@/components/state-store-filter";
+import { stateCode } from "@/lib/us-states";
 import * as React from "react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { useApp } from "@/components/providers";
@@ -11,7 +14,6 @@ import { centsToMajorString, parseAmountToCents } from "@/lib/money";
 import { formatDate, toDateInput } from "@/lib/dates";
 import {
   Alert,
-  Badge,
   Button,
   Card,
   CardHeader,
@@ -24,6 +26,7 @@ import {
   Money,
   PageHeader,
   Select,
+  StatusBadge,
   Table,
   Td,
   Textarea,
@@ -34,6 +37,7 @@ import {
 interface StoreOption {
   id: string;
   name: string;
+  state?: string | null;
 }
 
 interface CategoryOption {
@@ -69,7 +73,7 @@ interface RecurringTemplate {
   expectedDescription: string | null;
   notes: string | null;
   active: boolean;
-  store: { id: string; name: string; };
+  store: { id: string; name: string; state?: string | null; };
   category: { id: string; name: string; code: string; };
   vendor: { id: string; name: string; } | null;
   bankAccount: { id: string; nickname: string; last4: string; } | null;
@@ -165,7 +169,7 @@ function formFromTemplate(t: RecurringTemplate): FormState {
 }
 
 export default function RecurringPage() {
-  const { companyId, user } = useApp();
+  const { companyId, user, refreshKey } = useApp();
   const canManage = hasPermission(user, PERMISSIONS.RECURRING_MANAGE);
 
   const [stores, setStores] = React.useState<StoreOption[]>([]);
@@ -173,7 +177,10 @@ export default function RecurringPage() {
   const [vendors, setVendors] = React.useState<VendorOption[]>([]);
   const [bankAccounts, setBankAccounts] = React.useState<BankAccountOption[]>([]);
 
+  const [storeState, setStoreState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
+  const [search, setSearch] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState("");
   const [rows, setRows] = React.useState<RecurringTemplate[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -224,6 +231,10 @@ export default function RecurringPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
 
   const openCreate = () => {
     setEditing(null);
@@ -348,6 +359,28 @@ export default function RecurringPage() {
   }
   if (!companyId) return <Alert tone="warning">This account is not linked to a company.</Alert>;
 
+  const q = search.trim().toLowerCase();
+  const filteredRows = rows.filter((row) => {
+    if (storeState && !storeId && stateCode(row.store.state) !== storeState) return false;
+    if (statusFilter === "ACTIVE" && !row.active) return false;
+    if (statusFilter === "PAUSED" && row.active) return false;
+    if (!q) return true;
+    return (
+      row.name.toLowerCase().includes(q) ||
+      row.store.name.toLowerCase().includes(q) ||
+      row.category.name.toLowerCase().includes(q) ||
+      (row.vendor?.name ?? "").toLowerCase().includes(q) ||
+      (row.expectedDescription ?? "").toLowerCase().includes(q)
+    );
+  });
+  const hasFilters = Boolean(search || storeState || storeId || statusFilter);
+  const clearFilters = () => {
+    setSearch("");
+    setStoreState("");
+    setStoreId("");
+    setStatusFilter("");
+  };
+
   return (
     <div>
       <PageHeader
@@ -404,17 +437,47 @@ export default function RecurringPage() {
       )}
 
       <Card className="overflow-hidden">
-        <CardHeader title="All regular bills" action={
-          <Select value={storeId} onChange={(event) => setStoreId(event.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
-            <option value="">All stores</option>
-            {stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
-          </Select>
-        } />
-        {rows.length === 0 ? (
+        <CardHeader title="All regular bills" />
+        <div className="border-b border-border px-5 py-3">
+          <FilterBar active={hasFilters} onClear={clearFilters}>
+            <FilterSearch
+              value={search}
+              onChange={setSearch}
+              placeholder="Search regular bills"
+              ariaLabel="Search regular bills"
+            />
+            <FilterDivider />
+            <StateStoreFilter
+              stores={stores}
+              state={storeState}
+              storeId={storeId}
+              onStateChange={setStoreState}
+              onStoreChange={setStoreId}
+            />
+            <FilterDivider />
+            <FilterPanel active={Boolean(statusFilter)} onClear={() => setStatusFilter("")}>
+              <Select
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+                className="h-10 w-auto text-sm"
+                aria-label="Filter by bill status"
+              >
+                <option value="">All statuses</option>
+                <option value="ACTIVE">Active</option>
+                <option value="PAUSED">Paused</option>
+              </Select>
+            </FilterPanel>
+          </FilterBar>
+        </div>
+        {filteredRows.length === 0 ? (
           <EmptyState
-            title="No regular bills"
+            title={hasFilters ? "No regular bills match these filters" : "No regular bills"}
             action={
-              canManage ? (
+              hasFilters ? (
+                <Button variant="secondary" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : canManage ? (
                 <Button onClick={openCreate}>
                   New regular bill
                 </Button>
@@ -439,7 +502,7 @@ export default function RecurringPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {filteredRows.map((row) => (
                 <tr key={row.id} className="hover:bg-muted/40">
                   <Td>
                     <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.store.name}</span>
@@ -465,7 +528,7 @@ export default function RecurringPage() {
                   </Td>
                   <Td align="right">{row.dueDay}</Td>
                   <Td>
-                    <Badge tone={row.active ? "blue" : "neutral"}>{row.active ? "Active" : "Paused"}</Badge>
+                    <StatusBadge status={row.active ? "ACTIVE" : "PAUSED"} />
                   </Td>
                   <Td>
                     {canManage ? (

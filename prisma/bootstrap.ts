@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import {
+  ACTIVE_ROLE_KEYS,
   ALL_PERMISSIONS,
   DEFAULT_EXPENSE_CATEGORIES,
   PERMISSION_GROUPS,
@@ -118,7 +119,7 @@ async function main() {
     }
 
     const roles = new Map<RoleKey, { id: string }>();
-    for (const definition of ROLE_DEFINITIONS) {
+    for (const definition of ROLE_DEFINITIONS.filter((entry) => ACTIVE_ROLE_KEYS.includes(entry.key))) {
       const role = await tx.role.upsert({
         where: { key: definition.key },
         create: { ...definition, isSystem: true },

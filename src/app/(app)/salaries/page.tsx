@@ -2,9 +2,10 @@
 
 import { SavedImportFiles } from "@/components/imports/saved-import-files";
 
-import { FilterPanel } from "@/components/filter-panel";
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
+import { StateStoreFilter, type StoreFilterOption } from "@/components/state-store-filter";
 import * as React from "react";
-import { Download, Search, Upload } from "lucide-react";
+import { Upload } from "lucide-react";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
 import { formatCents } from "@/lib/money";
 import { formatDate, MONTH_NAMES } from "@/lib/dates";
@@ -14,7 +15,6 @@ import { useApp } from "@/components/providers";
 import { OptionalPeriodPicker, PeriodPicker } from "@/components/period-picker";
 import {
   Alert,
-  Badge,
   Button,
   Card,
   CardHeader,
@@ -96,10 +96,19 @@ interface SalaryPreview {
   warnings: string[];
 }
 
+const PREVIEW_ACTION_LABELS: Record<string, string> = {
+  CREATE: "New record",
+  UPDATE_BREAKDOWN: "Update breakdown",
+  UPDATE_UNPAID: "Update unpaid record",
+  ADJUST_PAID: "Adjust paid record",
+  SKIP_DUPLICATE: "Skip duplicate",
+  ERROR: "Error",
+};
+
 const now = new Date();
 
 export default function SalariesPage() {
-  const { companyId, user } = useApp();
+  const { companyId, user, refreshKey } = useApp();
   const [data, setData] = React.useState<SalaryData | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -108,10 +117,11 @@ export default function SalariesPage() {
   const [month, setMonth] = React.useState<number | "">(now.getMonth() + 1);
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
+  const [storeState, setStoreState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
   const [status, setStatus] = React.useState("");
   const [search, setSearch] = React.useState("");
-  const [stores, setStores] = React.useState<{ id: string; name: string; }[]>([]);
+  const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
   const [uploadOpen, setUploadOpen] = React.useState(false);
 
   const canImport = hasPermission(user, PERMISSIONS.SALARY_IMPORT);
@@ -119,7 +129,7 @@ export default function SalariesPage() {
   React.useEffect(() => {
     if (!companyId) return;
     api
-      .get<{ id: string; name: string; }[]>(`/api/stores${queryString({ companyId })}`)
+      .get<StoreFilterOption[]>(`/api/stores${queryString({ companyId })}`)
       .then(setStores)
       .catch(() => undefined);
   }, [companyId]);
@@ -134,6 +144,7 @@ export default function SalariesPage() {
         month: month || undefined,
         from: dateFrom || undefined,
         to: dateTo || undefined,
+        storeState,
         storeId,
         status,
         search,
@@ -145,29 +156,48 @@ export default function SalariesPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, year, month, dateFrom, dateTo, storeId, status, search]);
+  }, [companyId, year, month, dateFrom, dateTo, storeState, storeId, status, search]);
 
   React.useEffect(() => {
     void load();
   }, [load]);
 
+  React.useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
+
   if (!companyId) return <LoadingBlock />;
+
+  const hasFilters = Boolean(
+    search ||
+      storeState ||
+      storeId ||
+      status ||
+      dateFrom ||
+      year !== now.getFullYear() ||
+      month !== now.getMonth() + 1,
+  );
+  const clearFilters = () => {
+    setSearch("");
+    setStoreState("");
+    setStoreId("");
+    setStatus("");
+    setYear(now.getFullYear());
+    setMonth(now.getMonth() + 1);
+    setDateFrom("");
+    setDateTo("");
+  };
 
   return (
     <div>
       <PageHeader
         title="Salaries"
         actions={
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => downloadFile("/api/salaries/template")}>
-              <Download className="h-4 w-4" strokeWidth={1.5} /> Sample sheet
+          canImport ? (
+            <Button onClick={() => setUploadOpen(true)}>
+              <Upload className="h-4 w-4" strokeWidth={1.5} /> Upload sheet
             </Button>
-            {canImport && (
-              <Button onClick={() => setUploadOpen(true)}>
-                <Upload className="h-4 w-4" strokeWidth={1.5} /> Upload salary sheet
-              </Button>
-            )}
-          </div>
+          ) : undefined
         }
       />
 
@@ -183,27 +213,25 @@ export default function SalariesPage() {
 
       <Card className="mb-6 overflow-hidden">
         <CardHeader title="Salary records" />
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-4">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
-            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search employees" aria-label="Search salary records by employee" className="h-10 w-56 pl-9 text-sm" />
-          </div>
-          <FilterPanel active={Boolean(storeId || status || month || dateFrom)}>
-            <Select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by store">
-              <option value="">All stores</option>
-              {stores.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </Select>
-            <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by salary status">
-              <option value="">All statuses</option>
-              <option value="ACTIVE">Active</option>
-              <option value="ADJUSTED">Adjusted</option>
-              <option value="CANCELLED">Cancelled</option>
-            </Select>
+        <div className="border-b border-border px-5 py-3">
+          <FilterBar active={hasFilters} onClear={clearFilters}>
+            <FilterSearch
+              value={search}
+              onChange={setSearch}
+              placeholder="Search employees"
+              ariaLabel="Search salary records by employee"
+            />
+            <FilterDivider />
+            <StateStoreFilter
+              stores={stores}
+              state={storeState}
+              storeId={storeId}
+              onStateChange={setStoreState}
+              onStoreChange={setStoreId}
+            />
+            <FilterDivider />
             <OptionalPeriodPicker
+              variant="pill"
               month={month}
               year={year}
               from={dateFrom || undefined}
@@ -215,12 +243,30 @@ export default function SalariesPage() {
                 setDateTo(to ?? "");
               }}
             />
-          </FilterPanel>
+            <FilterDivider />
+            <FilterPanel active={Boolean(status)} onClear={() => setStatus("")}>
+              <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by salary status">
+                <option value="">All statuses</option>
+                <option value="PENDING">Pending</option>
+                <option value="PAID">Paid</option>
+                <option value="CANCELLED">Cancelled</option>
+              </Select>
+            </FilterPanel>
+          </FilterBar>
         </div>
         {loading && !data ? (
           <LoadingBlock />
         ) : !data || data.records.length === 0 ? (
-          <EmptyState title="No salary records" />
+          <EmptyState
+            title={hasFilters ? "No salary records match these filters" : "No salary records"}
+            action={
+              hasFilters ? (
+                <Button variant="secondary" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <Table>
             <thead>
@@ -246,7 +292,7 @@ export default function SalariesPage() {
                   </Td>
                   <Td align="right">{formatCents(row.netSalaryCents)}</Td>
                   <Td>
-                    <Badge className="small-caps" tone={row.status === "ACTIVE" ? "blue" : row.status === "ADJUSTED" ? "amber" : "neutral"}>{row.status}</Badge>
+                    <StatusBadge status={row.status} />
                   </Td>
                   <Td align="right">{row.payable ? formatCents(row.payable.paidCents) : "-"}</Td>
                   <Td align="right">{row.payable ? formatCents(row.payable.totalAmountCents) : "-"}</Td>
@@ -296,7 +342,7 @@ export default function SalariesPage() {
                     {MONTH_NAMES[row.periodMonth - 1]} {row.periodYear}
                   </Td>
                   <Td>
-                    <Badge className="small-caps" tone={row.status === "CONFIRMED" ? "blue" : row.status === "FAILED" ? "red" : "amber"}>{row.status}</Badge>
+                    <StatusBadge status={row.status} />
                   </Td>
                   <Td align="right">{row._count.rows}</Td>
                   <Td align="right">{row._count.salaryRecords}</Td>
@@ -437,7 +483,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
         reset();
         onClose();
       }}
-      title="Upload salary sheet"
+      title="Upload sheet"
       width="xl"
       footer={
         <>
@@ -537,6 +583,16 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
         </div>
 
         {files.length > 1 && <p className="text-xs text-muted-foreground">File {fileIndex + 1} of {files.length}: {file?.name}</p>}
+        <p className="text-xs text-muted-foreground">
+          Need the column layout?{" "}
+          <button
+            type="button"
+            onClick={() => downloadFile("/api/salaries/template")}
+            className="font-medium text-primary hover:underline"
+          >
+            Download sample sheet
+          </button>
+        </p>
 
         {sheetNames.length > 1 && (
           <Field label="Worksheet" hint="The sheet with payroll columns was selected automatically. Change it if needed, then read it again.">
@@ -619,7 +675,10 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
                         {row.netSalaryCents === null ? "-" : formatCents(row.netSalaryCents)}
                       </Td>
                       <Td>
-                        <Badge className="small-caps" tone={row.action === "ERROR" ? "red" : row.action === "CREATE" ? "blue" : "blue"}>{row.action}</Badge>
+                        <StatusBadge
+                          status={row.action === "ERROR" ? "FAILED" : row.action === "SKIP_DUPLICATE" ? "CANCELLED" : row.action === "ADJUST_PAID" ? "ADJUSTED" : "UPCOMING"}
+                          label={PREVIEW_ACTION_LABELS[row.action] ?? row.action}
+                        />
                       </Td>
                       <Td className="text-xs text-danger">
                         {[...row.errors, ...row.warnings].join("; ")}
@@ -629,16 +688,6 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
                 </tbody>
               </Table>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Need the column layout?{" "}
-              <button
-                type="button"
-                onClick={() => downloadFile("/api/salaries/template")}
-                className="font-medium text-primary hover:underline"
-              >
-                Download sample sheet
-              </button>
-            </p>
           </div>
         )}
       </div>

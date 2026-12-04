@@ -3,6 +3,7 @@
 import * as React from "react";
 import { api, formatApiError } from "@/lib/client";
 import { useApp } from "@/components/providers";
+import { AccessSummary } from "@/components/settings/access-summary";
 import {
   Alert,
   Badge,
@@ -12,6 +13,7 @@ import {
   Field,
   Input,
   PageHeader,
+  StatusBadge,
   toast,
 } from "@/components/ui";
 
@@ -102,7 +104,7 @@ export default function ProfilePage() {
               <div className="flex items-center justify-between gap-3 border-t border-border pt-2">
                 <dt className="text-muted-foreground">Status</dt>
                 <dd className="flex gap-2">
-                  <Badge tone="blue">Active</Badge>
+                  <StatusBadge status="ACTIVE" />
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-3 border-t border-border pt-2">
@@ -164,7 +166,9 @@ export default function ProfilePage() {
         </Card>
       </div>
 
-
+      <div className="mt-4">
+        <AccessSummary permissions={user.permissions} />
+      </div>
     </div>
   );
 }

@@ -42,7 +42,7 @@ export function OpenAISettingsPanel() {
       const result = await api.post<ModelCheckResult>("/api/settings/openai", { companyId });
       setModels(result.models);
       setSelectedModel(result.models.includes(currentModel) ? currentModel : result.recommendedModel);
-      setConnectionMessage("The API key is working. Choose a model for statement reading and matching.");
+      setConnectionMessage("The API key is working.");
     } catch (err) {
       setConnectionMessage(null);
       setConnectionError(formatApiError(err));
@@ -70,7 +70,9 @@ export function OpenAISettingsPanel() {
     }
   }, [companyId, testSavedKey]);
 
-  React.useEffect(() => { void load(); }, [load]);
+  React.useEffect(() => {
+    void load();
+  }, [load]);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -148,7 +150,7 @@ export function OpenAISettingsPanel() {
   };
 
   if (loading && !status) return <LoadingBlock />;
-  if (!status) return <Alert tone="error">{error ?? "Processing settings could not be loaded."}</Alert>;
+  if (!status) return <Alert tone="error">{error ?? "Integration settings could not be loaded."}</Alert>;
 
   const environmentManaged = status.source === "environment";
 
@@ -157,91 +159,105 @@ export function OpenAISettingsPanel() {
       {error && <Alert tone="error">{error}</Alert>}
       {connectionError && <Alert tone="error" title="Connection check failed">{connectionError}</Alert>}
 
-      <Card>
-        <CardHeader title="Document processing" />
-        <form onSubmit={save} className="space-y-4 p-5">
-          <div className="flex items-center gap-2 text-sm" role="status" aria-live="polite">
-            <span className={`size-2 rounded-full ${connectionError ? "bg-destructive" : status.configured ? "bg-success" : "bg-muted-foreground/50"}`} aria-hidden="true" />
-            <span className={connectionError ? "text-destructive" : status.configured ? "text-foreground" : "text-muted-foreground"}>
-              {testing ? "Checking connection…" : environmentManaged ? "Key managed by the server" : status.configured ? "API key saved" : "No API key saved"}
-            </span>
-          </div>
-
-          {environmentManaged && <Alert tone="info">The key is managed in the server environment.</Alert>}
-          {status.needsReplacement && <Alert tone="warning">The saved key can’t be read. Enter it again to replace it.</Alert>}
-          {!status.encryptionAvailable && !environmentManaged && <Alert tone="warning">Secure key storage is not configured on this server.</Alert>}
-
-          {!environmentManaged && (
-            <Field
-              label="Processing API key"
-              hint={status.configured ? "Saved keys are encrypted and never shown again." : "The key is checked before it is saved and is never returned to the browser."}
-            >
-              <Input
-                type="password"
-                autoComplete="new-password"
-                autoCapitalize="none"
-                spellCheck={false}
-                placeholder="sk-…"
-                value={apiKey}
-                onChange={(event) => setApiKey(event.target.value)}
-                disabled={!status.encryptionAvailable || saving || removing}
-                aria-label="Processing API key"
+      <Card className="overflow-hidden">
+        <CardHeader
+          title="Document processing"
+          action={
+            <div className="flex items-center gap-2 text-xs" role="status" aria-live="polite">
+              <span
+                className={`size-2 rounded-full ${connectionError ? "bg-destructive" : status.configured ? "bg-success" : "bg-muted-foreground/50"}`}
+                aria-hidden="true"
               />
-            </Field>
-          )}
+              <span className={connectionError ? "text-destructive" : status.configured ? "text-foreground" : "text-muted-foreground"}>
+                {testing ? "Checking connection…" : environmentManaged ? "Key managed by server" : status.configured ? "API key saved" : "No API key saved"}
+              </span>
+            </div>
+          }
+        />
 
-          <div className="flex flex-wrap gap-2">
-            {!environmentManaged && (
-              <Button type="submit" size="sm" loading={saving} disabled={!apiKey.trim() || !status.encryptionAvailable || removing || testing}>
-                <Save className="size-4" strokeWidth={1.75} /> Test and save key
-              </Button>
+        <div className="divide-y divide-border">
+          <form onSubmit={save} className="space-y-3 p-4">
+            {environmentManaged && <Alert tone="info">The key is managed in the server environment.</Alert>}
+            {status.needsReplacement && <Alert tone="warning">The saved key can’t be read. Enter it again to replace it.</Alert>}
+            {!status.encryptionAvailable && !environmentManaged && (
+              <Alert tone="warning">Secure key storage is not configured on this server.</Alert>
             )}
-            {status.configured && (
-              <Button type="button" size="sm" variant="secondary" loading={testing} disabled={saving || savingModel || removing} onClick={testConnection}>
-                Test connection
-              </Button>
-            )}
-            {status.source === "settings" && (
-              <Button type="button" size="sm" variant="ghost" loading={removing} disabled={saving || savingModel} onClick={remove}>
-                <Trash2 className="size-4" strokeWidth={1.75} /> Remove key
-              </Button>
-            )}
-          </div>
-        </form>
-      </Card>
 
-      {status.configured && (
-        <Card>
-          <CardHeader title="Model" />
-          <div className="space-y-4 p-5">
-            {connectionMessage && <Alert tone="success">{connectionMessage}</Alert>}
-            {models.length > 0 ? (
-              <>
-                <Field label="Statement and matching model" hint="We test your choice with a generated sample PDF. No store data is sent for this check.">
-                  <Select
-                    value={selectedModel}
-                    onChange={(event) => setSelectedModel(event.target.value)}
-                    aria-label="Choose the processing model"
-                    disabled={testing || savingModel || removing}
+            <div className="flex flex-wrap items-end gap-3">
+              {!environmentManaged && (
+                <div className="min-w-[240px] flex-1">
+                  <Field
+                    label="API key"
+                    hint={status.configured ? "Saved keys are encrypted and never shown again." : "Checked before saving and never returned to the browser."}
                   >
-                    {models.map((model) => <option key={model} value={model}>{model}</option>)}
-                  </Select>
-                </Field>
-                <Button size="sm" onClick={saveModel} loading={savingModel} disabled={!selectedModel || testing || saving || removing}>
-                  <Save className="size-4" strokeWidth={1.75} /> Test and save model
-                </Button>
-              </>
-            ) : (
-              <div className="space-y-3">
-                <p className="text-sm text-muted-foreground">Test the connection to load models available to this key.</p>
-                <Button size="sm" variant="secondary" onClick={testConnection} loading={testing} disabled={saving || savingModel || removing}>
-                  <KeyRound className="size-4" strokeWidth={1.75} /> Load models
-                </Button>
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="sk-…"
+                      value={apiKey}
+                      onChange={(event) => setApiKey(event.target.value)}
+                      disabled={!status.encryptionAvailable || saving || removing}
+                      aria-label="Processing API key"
+                    />
+                  </Field>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                {!environmentManaged && (
+                  <Button type="submit" size="sm" loading={saving} disabled={!apiKey.trim() || !status.encryptionAvailable || removing || testing}>
+                    <Save className="size-4" strokeWidth={1.75} /> Test and save key
+                  </Button>
+                )}
+                {status.configured && (
+                  <Button type="button" size="sm" variant="secondary" loading={testing} disabled={saving || savingModel || removing} onClick={testConnection}>
+                    Test connection
+                  </Button>
+                )}
+                {status.source === "settings" && (
+                  <Button type="button" size="sm" variant="ghost" loading={removing} disabled={saving || savingModel} onClick={remove}>
+                    <Trash2 className="size-4" strokeWidth={1.75} /> Remove key
+                  </Button>
+                )}
               </div>
-            )}
-          </div>
-        </Card>
-      )}
+            </div>
+          </form>
+
+          {status.configured && (
+            <div className="space-y-3 p-4">
+              {connectionMessage && <Alert tone="success">{connectionMessage}</Alert>}
+              {models.length > 0 ? (
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="min-w-[240px] flex-1">
+                    <Field label="Model" hint="Tested with a generated sample PDF before saving.">
+                      <Select
+                        value={selectedModel}
+                        onChange={(event) => setSelectedModel(event.target.value)}
+                        aria-label="Choose the processing model"
+                        disabled={testing || savingModel || removing}
+                      >
+                        {models.map((model) => <option key={model} value={model}>{model}</option>)}
+                      </Select>
+                    </Field>
+                  </div>
+                  <Button size="sm" onClick={saveModel} loading={savingModel} disabled={!selectedModel || testing || saving || removing}>
+                    <Save className="size-4" strokeWidth={1.75} /> Test and save model
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-muted-foreground">Load available models for this key.</p>
+                  <Button size="sm" variant="secondary" onClick={testConnection} loading={testing} disabled={saving || savingModel || removing}>
+                    <KeyRound className="size-4" strokeWidth={1.75} /> Load models
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </Card>
     </div>
   );
 }

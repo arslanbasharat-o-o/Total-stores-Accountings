@@ -16,6 +16,42 @@ export type DisplayStatus =
   | "UNRECONCILED";
 
 export const STATUS_STYLES: Record<string, { label: string; dot: string }> = {
+  ACTIVE: {
+    label: "Active",
+    dot: "bg-success",
+  },
+  INACTIVE: {
+    label: "Inactive",
+    dot: "bg-muted-foreground",
+  },
+  PAUSED: {
+    label: "Paused",
+    dot: "bg-muted-foreground",
+  },
+  ON_LEAVE: {
+    label: "On leave",
+    dot: "bg-warning",
+  },
+  TERMINATED: {
+    label: "Terminated",
+    dot: "bg-muted-foreground",
+  },
+  CLOSED: {
+    label: "Closed",
+    dot: "bg-muted-foreground",
+  },
+  COVERED: {
+    label: "Covered",
+    dot: "bg-success",
+  },
+  MISSING: {
+    label: "Missing",
+    dot: "bg-destructive",
+  },
+  ADJUSTED: {
+    label: "Adjusted",
+    dot: "bg-warning",
+  },
   AWAITING_AMOUNT: {
     label: "Awaiting amount",
     dot: "bg-muted-foreground",
@@ -72,16 +108,68 @@ export const STATUS_STYLES: Record<string, { label: string; dot: string }> = {
     label: "Cancelled",
     dot: "bg-muted-foreground",
   },
+  SUBMITTED: {
+    label: "Requested",
+    dot: "bg-warning",
+  },
+  FULFILLED: {
+    label: "Fulfilled",
+    dot: "bg-success",
+  },
+  SUGGESTED: {
+    label: "Suggested",
+    dot: "bg-warning",
+  },
+  CONFIRMED: {
+    label: "Confirmed",
+    dot: "bg-success",
+  },
+  FAILED: {
+    label: "Failed",
+    dot: "bg-destructive",
+  },
+  UPLOADED: {
+    label: "Uploaded",
+    dot: "bg-info",
+  },
+  PREVIEWED: {
+    label: "Previewed",
+    dot: "bg-info",
+  },
+  PROCESSING: {
+    label: "Processing",
+    dot: "bg-info",
+  },
+  IMPORTED: {
+    label: "Imported",
+    dot: "bg-success",
+  },
+  NEEDS_REVIEW: {
+    label: "Needs review",
+    dot: "bg-warning",
+  },
   UNRECONCILED: {
     label: "Unmatched",
     dot: "bg-muted-foreground",
+  },
+  PARTIALLY_RECONCILED: {
+    label: "Partly confirmed",
+    dot: "bg-warning",
+  },
+  RECONCILED: {
+    label: "Confirmed in bank",
+    dot: "bg-success",
+  },
+  RECORDED: {
+    label: "Recorded",
+    dot: "bg-info",
   },
   UNPAID: {
     label: "Unpaid",
     dot: "bg-destructive",
   },
   PAID: {
-    label: "Marked as paid",
+    label: "Paid",
     dot: "bg-info",
   },
   OVERPAID: {
@@ -97,7 +185,7 @@ export const STATUS_STYLES: Record<string, { label: string; dot: string }> = {
     dot: "bg-muted-foreground",
   },
   PENDING: {
-    label: "Pending approval",
+    label: "Pending",
     dot: "bg-warning",
   },
   APPROVED: {

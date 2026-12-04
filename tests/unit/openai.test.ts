@@ -4,6 +4,7 @@ import { reviewAmbiguousReconciliationCandidates } from "@/server/ai/reconciliat
 import { signStatementPreview, uploadSha256, verifyStatementPreview } from "@/server/ai/statement-preview-token";
 import { decryptOpenAIApiKey, encryptOpenAIApiKey } from "@/server/ai/openai-config";
 import { listOpenAIStatementModels, testOpenAIStatementModel } from "@/server/ai/openai-models";
+import { requestOpenAITools } from "@/server/ai/openai";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -131,5 +132,41 @@ describe("OpenAI model setup", () => {
     expect(request).toMatchObject({ model: "gpt-6.2-sol", store: false, text: { format: { type: "json_schema" } } });
     const file = request.input[0].content.find((part: { type: string }) => part.type === "input_file");
     expect(file.file_data).toMatch(/^data:application\/pdf;base64,/);
+  });
+});
+
+describe("OpenAI tool calling", () => {
+  it("sends function tools and returns every call in the response", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
+      status: "completed",
+      output: [
+        { type: "function_call", call_id: "call-1", name: "get_help", arguments: "{}" },
+        { type: "message", content: [{ type: "output_text", text: "Checking that." }] },
+        { type: "function_call", call_id: "call-2", name: "list_stores", arguments: "{}" },
+      ],
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await requestOpenAITools({
+      instructions: "Help the user.",
+      input: [{ role: "user", content: [{ type: "input_text", text: "Where are my stores?" }] }],
+      tools: [{
+        type: "function",
+        name: "list_stores",
+        description: "List stores.",
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+      }],
+    });
+
+    expect(result.text).toBe("Checking that.");
+    expect(result.calls).toEqual([
+      { callId: "call-1", name: "get_help", arguments: "{}" },
+      { callId: "call-2", name: "list_stores", arguments: "{}" },
+    ]);
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(request.tool_choice).toBe("auto");
+    expect(request.tools[0]).toMatchObject({ type: "function", name: "list_stores" });
+    expect(request.input[0]).toEqual({ role: "user", content: [{ type: "input_text", text: "Where are my stores?" }] });
   });
 });

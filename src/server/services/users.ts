@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
 import { hasPermission, type AuthUser } from "@/lib/auth/access";
-import { PERMISSIONS, ROLE_DEFINITIONS, ROLE_KEYS, type RoleKey } from "@/lib/constants";
+import { ACTIVE_ROLE_KEYS, PERMISSIONS, ROLE_DEFINITIONS, ROLE_KEYS, type RoleKey } from "@/lib/constants";
 import { hashPassword, validatePasswordPolicy } from "@/lib/auth/password";
 import { assertCompanyAccess } from "@/server/access";
 
@@ -127,8 +127,18 @@ export async function listManagedUsers(auth: AuthUser, companyId: string) {
     select: { id: true, name: true },
     orderBy: { name: "asc" },
   });
+  for (const definition of ROLE_DEFINITIONS) {
+    if (!ACTIVE_ROLE_KEYS.includes(definition.key)) continue;
+    await prisma.role.updateMany({
+      where: {
+        key: definition.key,
+        OR: [{ name: { not: definition.name } }, { description: { not: definition.description } }],
+      },
+      data: { name: definition.name, description: definition.description },
+    });
+  }
   const availableRoles = await prisma.role.findMany({
-    where: { key: { in: ROLE_DEFINITIONS.map(({ key }) => key) } },
+    where: { key: { in: [...ACTIVE_ROLE_KEYS] } },
     select: { key: true, name: true, description: true },
     orderBy: { name: "asc" },
   });

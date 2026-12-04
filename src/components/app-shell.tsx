@@ -22,6 +22,7 @@ import { AppProviders, useApp } from "@/components/providers";
 import { useTheme } from "@/components/theme-provider";
 import { DEFAULT_BRAND_NAME } from "@/lib/branding";
 import { CommandMenu } from "@/components/command-menu";
+import { HomeAssistant } from "@/components/home-assistant";
 import {
   Badge,
   DropdownMenu,
@@ -51,8 +52,8 @@ function SidebarContent({
 
   return (
     <div className="flex h-full flex-col overflow-x-hidden">
-      <div className={cn("flex h-14 shrink-0 items-center border-b border-sidebar-border", "px-4")}>
-        <div className={cn("flex min-w-0 items-center", "gap-2")}>
+      <div className="flex h-14 shrink-0 items-center border-b border-sidebar-border px-3">
+        <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
             <Wallet className="h-4 w-4" strokeWidth={1.5} />
           </span>
@@ -61,18 +62,18 @@ function SidebarContent({
       </div>
 
       <nav
-        className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden px-2 py-3"
+        className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden px-2 py-2.5"
         aria-label="Application pages"
       >
         {APP_NAVIGATION_SECTIONS.map((section) => {
           const items = section.items.filter((item) => !item.permission || hasPermission(user, item.permission));
           if (!items.length) return null;
           return (
-            <div key={section.title} className={cn("mb-2 border-t border-sidebar-border pt-1 first:border-0", section.title === "System" && "mt-auto")}>
+            <div key={section.title} className={cn("mb-1.5 border-t border-sidebar-border pt-1.5 first:border-0", section.title === "System" && "mt-auto")}>
               <p className={cn("h-5 whitespace-nowrap pl-2 text-xs font-medium text-muted-foreground motion-safe:transition-opacity", collapsed && "opacity-0")} aria-hidden={collapsed || undefined}>
                 {section.title}
               </p>
-              <ul className="space-y-1">
+              <ul className="space-y-0.5">
                 {items.map((item) => {
                   const active =
                     pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
@@ -82,8 +83,8 @@ function SidebarContent({
                       href={item.href}
                       onClick={onNavigate}
                       className={cn(
-                        "flex h-11 items-center rounded-lg border text-sm font-medium transition-[transform,box-shadow,background-color,color] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset",
-                        "gap-3 overflow-hidden px-[15px]",
+                        "flex h-9 items-center rounded-lg border text-sm font-medium transition-[transform,box-shadow,background-color,color] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset",
+                        "gap-2.5 overflow-hidden px-[11px]",
                         active
                           ? "border-sidebar-border bg-sidebar-accent text-sidebar-accent-foreground shadow-neu-inset"
                           : "border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
@@ -183,7 +184,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           }}
           className={cn(
             "fixed inset-y-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar motion-safe:transition-[width,box-shadow] duration-200 ease-out lg:block",
-            sidebarExpanded ? "w-64 shadow-float" : "w-16",
+            sidebarExpanded ? "w-56 shadow-float" : "w-14",
           )}
         >
           <SidebarContent collapsed={!sidebarExpanded} />
@@ -205,7 +206,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           </DialogContent>
         </Dialog>
 
-        <div className="flex min-w-0 flex-1 flex-col lg:pl-16">
+        <div className="flex min-w-0 flex-1 flex-col lg:pl-14">
           <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:gap-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-2">
               <button
@@ -335,13 +336,14 @@ function Shell({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-[1440px] min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          <main className="mx-auto w-full max-w-[1440px] min-w-0 flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8">
             {children}
           </main>
 
         </div>
       </div>
 
+      <HomeAssistant />
       <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />
     </TooltipProvider>
   );

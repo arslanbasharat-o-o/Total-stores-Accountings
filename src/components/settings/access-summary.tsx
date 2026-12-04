@@ -1,8 +1,14 @@
-import { PERMISSION_GROUPS } from "@/lib/constants";
-import { Badge, Card, CardHeader } from "@/components/ui";
+import {
+  PERMISSION_GROUPS,
+  ROLE_DEFAULT_PERMISSIONS,
+  ROLE_DEFINITIONS,
+  type RoleKey,
+} from "@/lib/constants";
+import { requiresStoreAssignment } from "@/lib/auth/access";
+import { Card, CardHeader } from "@/components/ui";
 
 function permissionLabel(key: string): string {
-  const [resource, action] = key.split(".");
+  const parts = key.split(".");
   const resources: Record<string, string> = {
     company: "companies",
     store: "stores",
@@ -24,6 +30,7 @@ function permissionLabel(key: string): string {
     period: "billing months",
     notification: "notifications",
     attachment: "attachments",
+    supply: "store supplies",
   };
   const actions: Record<string, string> = {
     view: "View",
@@ -40,40 +47,97 @@ function permissionLabel(key: string): string {
     close: "Close",
     reopen: "Reopen",
     download: "Download",
+    order: "Order",
   };
 
+  if (key === "store.details.manage") return "Manage private store details";
+  if (key === "employee.sensitive.manage") return "Manage private employee details";
+
+  const [resource, action] = parts;
   if (resource && action && resources[resource] && actions[action]) {
     return `${actions[action]} ${resources[resource]}`;
   }
   return key.replaceAll(".", " ").replaceAll("_", " ");
 }
 
-export function AccessSummary({ permissions }: { permissions: readonly string[] }) {
+function summarizeGroup(permissions: readonly string[], groupPermissions: readonly string[]) {
+  const matched = groupPermissions.filter((permission) => permissions.includes(permission));
+  if (matched.length === 0) return { label: "No access", all: false, count: 0 };
+  if (matched.length === groupPermissions.length) return { label: "Full access", all: true, count: matched.length };
+  return {
+    label: matched.map(permissionLabel).join(" · "),
+    all: false,
+    count: matched.length,
+  };
+}
+
+export function AccessSummary({
+  permissions,
+  title = "Your permissions",
+}: {
+  permissions: readonly string[];
+  title?: string;
+}) {
   const groupedPermissions = Object.entries(PERMISSION_GROUPS).map(([groupKey, group]) => ({
     key: groupKey,
     label: group.label,
-    permissions: group.permissions.filter((permission) => permissions.includes(permission)),
+    summary: summarizeGroup(permissions, group.permissions),
   }));
 
   return (
-      <Card>
-        <CardHeader title="Your permissions" />
-        <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
-          {groupedPermissions.map((group) => (
-            <div key={group.key}>
-              <p className="mb-2 text-xs font-medium text-muted-foreground">{group.label}</p>
-              {group.permissions.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No access</p>
+    <Card className="overflow-hidden">
+      <CardHeader title={title} />
+      <dl className="divide-y divide-border">
+        {groupedPermissions.map((group) => (
+          <div key={group.key} className="grid gap-1 px-4 py-3 sm:grid-cols-[170px_1fr] sm:items-baseline sm:gap-4">
+            <dt className="text-xs font-medium text-muted-foreground">{group.label}</dt>
+            <dd className="text-xs leading-relaxed text-foreground">
+              {group.summary.count === 0 ? (
+                <span className="text-muted-foreground">No access</span>
               ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {group.permissions.map((permission) => (
-                    <Badge key={permission}>{permissionLabel(permission)}</Badge>
-                  ))}
-                </div>
+                group.summary.label
               )}
-            </div>
-          ))}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  );
+}
+
+export function RoleAccessPreview({ roleKey }: { roleKey: string }) {
+  const definition = ROLE_DEFINITIONS.find((role) => role.key === roleKey);
+  const permissions = ROLE_DEFAULT_PERMISSIONS[roleKey as RoleKey] ?? [];
+  const scoped = requiresStoreAssignment(roleKey as RoleKey);
+
+  return (
+    <div className="rounded-lg border border-border bg-muted/20 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+        <div>
+          <p className="text-xs font-medium text-foreground">
+            {definition?.name ?? roleKey} permissions
+          </p>
+          {definition?.description && (
+            <p className="mt-0.5 text-xs text-muted-foreground">{definition.description}</p>
+          )}
         </div>
-      </Card>
+        <span className="text-xs text-muted-foreground">
+          {scoped ? "Assigned stores only" : "All stores unless scoped"}
+        </span>
+      </div>
+      <dl className="mt-2.5 grid gap-2 sm:grid-cols-2">
+        {Object.entries(PERMISSION_GROUPS).map(([groupKey, group]) => {
+          const summary = summarizeGroup(permissions, group.permissions);
+          return (
+            <div key={groupKey} className="rounded-md border border-border/70 bg-card px-2.5 py-2">
+              <dt className="text-xs font-medium text-foreground">{group.label}</dt>
+              <dd className="mt-0.5 text-xs leading-snug text-muted-foreground">
+                {summary.label}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+    </div>
   );
 }

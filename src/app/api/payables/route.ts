@@ -14,6 +14,7 @@ export const GET = withApi(async (req: NextRequest) => {
   const { from, to } = resolveDateBounds(params.from, params.to);
   const result = await listPayables(user, {
     companyId: params.companyId,
+    storeState: params.storeState,
     storeId: params.storeId,
     categoryId: params.categoryId,
     year: params.year ? intParam(params.year, 0) : undefined,
