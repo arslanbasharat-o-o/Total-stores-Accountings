@@ -293,8 +293,8 @@ export default function ReportsPage() {
       </div>
 
       <div className="mb-6 flex flex-wrap items-center gap-2">
-        <FilterPanel active={Boolean(state || storeId || categoryId || period.from)}>
-          <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
+        <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
+        <FilterPanel active={Boolean(categoryId || period.from)}>
           {tab !== "store" && tab !== "comparison" && (
             <PeriodPicker
               year={period.year}

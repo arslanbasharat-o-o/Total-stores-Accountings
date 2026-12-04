@@ -206,24 +206,24 @@ function Shell({ children }: { children: React.ReactNode }) {
         </Dialog>
 
         <div className="flex min-w-0 flex-1 flex-col lg:pl-16">
-          <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-border bg-card px-4 sm:px-6">
-            <div className="flex items-center gap-2">
+          <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:gap-4 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2">
               <button
                 type="button"
                 onClick={() => setMobileOpen(true)}
-              className="inline-flex size-11 items-center justify-center rounded-lg text-muted-foreground shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
                 aria-label="Open menu"
                 aria-expanded={mobileOpen}
               >
                 <Menu className="h-4 w-4" strokeWidth={1.5} />
               </button>
-              <div className="flex items-center gap-2 lg:hidden">
-                <Wallet className="h-4 w-4 text-primary" strokeWidth={1.5} />
+              <div className="flex min-w-0 items-center gap-2 lg:hidden">
+                <Wallet className="size-4 shrink-0 text-primary" strokeWidth={1.5} />
                 <span className="max-w-36 truncate text-sm font-semibold text-foreground">{DEFAULT_BRAND_NAME}</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 onClick={() => setCommandOpen(true)}

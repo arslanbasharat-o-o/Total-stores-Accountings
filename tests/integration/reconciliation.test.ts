@@ -400,3 +400,34 @@ describe("Marked-paid bank verification notifications", () => {
     expect(result.items).toHaveLength(0);
   });
 });
+
+describe("Store accounts and month-end matching", () => {
+  it("finds a matching debit posted just after month end", async () => {
+    const { payment } = await makePayableWithPayment({ method: "CHECK", checkNumber: "1042" });
+    await prisma.payment.update({ where: { id: payment.id }, data: { paymentDate: new Date(2026, 10, 30, 12) } });
+    await createStatementWithTransactions({
+      bankAccountId: fixture.bankAccountId,
+      periodStart: new Date(2026, 11, 1),
+      periodEnd: new Date(2026, 11, 31),
+      transactions: [{ date: new Date(2026, 11, 1, 12), description: "CHECK 1042 RENT", checkNumber: "1042", debitCents: 10_000 }],
+    });
+
+    await runReconciliation(fixture.users.admin.auth, { companyId: fixture.companyId, year: 2026, month: 11 });
+    expect(await prisma.reconciliationMatch.count({ where: { paymentId: payment.id } })).toBe(1);
+  });
+
+  it("excludes transactions from another store even when the check number agrees", async () => {
+    const { payment } = await makePayableWithPayment({ method: "CHECK", checkNumber: "1042" });
+    await prisma.payment.update({ where: { id: payment.id }, data: { bankAccountId: null } });
+    await prisma.bankAccount.update({ where: { id: fixture.bankAccountId }, data: { storeId: fixture.storeB.id } });
+    await createStatementWithTransactions({
+      bankAccountId: fixture.bankAccountId,
+      periodStart: new Date(2026, 10, 1),
+      periodEnd: new Date(2026, 10, 30),
+      transactions: [{ date: new Date(), description: "CHECK 1042 RENT", checkNumber: "1042", debitCents: 10_000 }],
+    });
+
+    await runReconciliation(fixture.users.admin.auth, { companyId: fixture.companyId });
+    expect(await prisma.reconciliationMatch.count({ where: { paymentId: payment.id } })).toBe(0);
+  });
+});

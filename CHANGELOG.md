@@ -4,6 +4,22 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-04
+
+### Added
+
+- Download a six-column store payment details sheet and edit the same details from the payment form.
+- Record a payment against a bill or a new expense, with optional PDF or image proof.
+- Assign store staff a supplies-only login so they can submit orders and see their store history. Finance can manage the catalog and fulfill orders.
+- See daily and monthly estimated supply usage and 30- and 60-day forecasts based on order history.
+- Ask for help with common tasks from the dashboard.
+
+### Fixed
+
+- Show state and store selectors on the dashboard, reports, and supplies pages.
+- Keep all header controls within the screen on phones.
+- Keep reconciliation within the correct store bank account and include eligible transactions posted after month end.
+
 ## [1.3.0] - 2026-12-03
 
 ### Changed

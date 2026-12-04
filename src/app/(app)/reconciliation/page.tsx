@@ -148,7 +148,7 @@ export default function ReconciliationPage() {
         `Checked ${result.paymentsScanned} payments and ${result.transactionsScanned} statement transactions. ${result.autoConfirmed} matched; ${result.suggested} need review.${aiNote}`,
       );
       toast.success(`Matching complete: ${result.autoConfirmed} matched, ${result.suggested} to review`);
-      await load();
+      void load();
     } catch (err) {
       const msg = formatApiError(err);
       setError(msg);
@@ -191,7 +191,7 @@ export default function ReconciliationPage() {
               ))}
             </Select>
             {canRun && (
-              <Button onClick={run} loading={running}>
+              <Button onClick={run} loading={running} loadingLabel="Finding matches…">
                 <Play className="h-4 w-4" strokeWidth={1.5} /> Find matches
               </Button>
             )}

@@ -4,7 +4,7 @@ import { buildImportTemplate } from "@/server/import/templates";
 import { IMPORT_FIELDS, type ImportEntity } from "@/lib/imports";
 
 export const runtime = "nodejs";
-const ENTITIES = new Set<ImportEntity>(["stores", "employees", "recurring", "payables", "payments"]);
+const ENTITIES = new Set<ImportEntity>(["stores", "employees", "recurring", "payables", "payments", "paymentDetails"]);
 
 export const GET = withApi(async (req: NextRequest) => {
   await requireApiUser();

@@ -6,6 +6,7 @@ import {
   FileText,
   LayoutDashboard,
   Receipt,
+  Package,
   Scale,
   Settings,
   ShieldCheck,
@@ -50,6 +51,7 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
   {
     title: "Stores & team",
     items: [
+      { href: "/supplies", label: "Store supplies", icon: Package, permission: PERMISSIONS.SUPPLY_VIEW },
       { href: "/stores", label: "Stores", icon: Store, permission: PERMISSIONS.STORE_VIEW },
       { href: "/employees", label: "Employees", icon: Users, permission: PERMISSIONS.EMPLOYEE_VIEW },
     ],

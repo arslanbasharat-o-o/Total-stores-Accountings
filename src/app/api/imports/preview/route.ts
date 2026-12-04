@@ -9,13 +9,14 @@ import { PERMISSIONS } from "@/lib/constants";
 import { suggestMissingMappingWithAI } from "@/server/import/ai-mapping";
 
 export const runtime = "nodejs";
-const ENTITIES = new Set<ImportEntity>(["stores", "storeDetails", "employees", "recurring", "payables", "payments"]);
+const ENTITIES = new Set<ImportEntity>(["stores", "storeDetails", "employees", "recurring", "payables", "payments", "paymentDetails"]);
 
 export const POST = withApi(async (req) => {
   const user = await requireApiUser();
   const form = await readForm(req, 25);
   const entity = formString(form, "entity") as ImportEntity | null;
   if (!entity || !ENTITIES.has(entity)) throw new ApiError(400, "Choose a supported import type", "invalid_import_type");
+  if (entity === "paymentDetails" && !hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE)) throw new ApiError(403, "You do not have permission to import store payment details", "forbidden");
   const { fileName, buffer } = await fileFromForm(form, "file", 25);
   const sheetName = formString(form, "sheetName") ?? undefined;
   const table = await parseSpreadsheet(buffer, fileName, IMPORT_FIELDS[entity].flatMap(({ aliases }) => aliases), sheetName, {
@@ -40,7 +41,7 @@ export const POST = withApi(async (req) => {
     data: {
       fileName,
       headers: table.headers,
-      rows: entity === "stores" ? redacted.map((row) => row.map((value, index) => safeIndexes.has(index) ? value : value ? "Protected" : value)) : redacted,
+      rows: entity === "stores" || entity === "paymentDetails" ? redacted.map((row) => row.map((value, index) => safeIndexes.has(index) ? value : value ? "Protected" : value)) : redacted,
       mapping: suggested.mapping,
       aiSuggestedFields: suggested.suggestedCount,
       sheetName: table.sheetName,

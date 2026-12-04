@@ -54,16 +54,19 @@ function downloadErrorReport(results: ImportResult["results"]) {
 }
 
 export function SpreadsheetImportButton({
-  entity,
+  entity: initialEntity,
+  alternateEntity,
   companyId,
   onDone,
   includePrivateStoreDetails = true,
 }: {
   entity: ImportEntity;
+  alternateEntity?: ImportEntity;
   companyId: string;
   onDone: () => void | Promise<void>;
   includePrivateStoreDetails?: boolean;
 }) {
+  const [entity, setEntity] = React.useState(initialEntity);
   const fields = IMPORT_FIELDS[entity].filter((field) => entity !== "stores" || includePrivateStoreDetails || (!field.sensitive && field.key !== "rentAmount"));
   const entityLabel = {
     stores: "stores",
@@ -72,6 +75,7 @@ export function SpreadsheetImportButton({
     recurring: "regular bills",
     payables: "bills",
     payments: "payments",
+    paymentDetails: "store payment details",
   }[entity];
   const [open, setOpen] = React.useState(false);
   const [files, setFiles] = React.useState<File[]>([]);
@@ -96,6 +100,7 @@ export function SpreadsheetImportButton({
 
   const reset = () => {
     setOpen(false);
+    setEntity(initialEntity);
     setFiles([]);
     setFileIndex(0);
     setImportResults([]);
@@ -185,7 +190,7 @@ export function SpreadsheetImportButton({
 
   return (
     <>
-      <Button variant="secondary" onClick={() => setOpen(true)}>
+      <Button variant="secondary" onClick={() => { setEntity(initialEntity); setOpen(true); }}>
         <Upload className="size-4" strokeWidth={1.75} /> Upload sheet
       </Button>
       <Modal
@@ -214,6 +219,15 @@ export function SpreadsheetImportButton({
         )}
       >
         {error && <Alert tone="error" className="mb-4">{error}</Alert>}
+        {alternateEntity && !file && (
+          <Field label="What are you uploading?">
+            <Select value={entity} onChange={(event) => setEntity(event.target.value as ImportEntity)}>
+              <option value={initialEntity}>Store and landlord details</option>
+              <option value={alternateEntity}>Recorded payments</option>
+            </Select>
+          </Field>
+        )}
+        {entity === "paymentDetails" && !preview && !result && <p className="mb-3 text-sm text-muted-foreground">Use store addresses already in the app. This sheet updates store details and does not record payments.</p>}
         {open && <SavedImportFiles companyId={companyId} kind={entity} file={!result ? file : null} refreshKey={importResults.length} />}
 
         {result ? (

@@ -1,5 +1,4 @@
 import { randomBytes } from "crypto";
-import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
@@ -10,7 +9,7 @@ import { assertBankAccountAccess, assertCompanyAccess, assertStoreAccess } from 
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { isUSState, normalizeUSState } from "@/lib/us-states";
 import { decryptPrivateField, encryptPrivateField } from "@/server/security/private-fields";
-import { hasStoreBusinessDetails, normalizeStoreBusinessDetails, saveStoreBusinessDetails } from "@/server/services/store-business-profile";
+import { hasStoreBusinessDetails, normalizeStoreBusinessDetails, registerStoreOperatingAccount, saveStoreBusinessDetails } from "@/server/services/store-business-profile";
 
 function actor(auth: AuthUser, permission: string) {
   if (!hasPermission(auth, permission)) {
@@ -162,33 +161,6 @@ export async function listStores(user: AuthUser, companyId: string) {
     void code;
     return publicStore;
   });
-}
-
-async function registerStoreOperatingAccount(
-  tx: Prisma.TransactionClient,
-  auth: AuthUser,
-  store: { id: string; companyId: string; name: string; currency: string },
-  details: ReturnType<typeof normalizeStoreBusinessDetails>,
-) {
-  if (!hasPermission(auth, PERMISSIONS.BANKACCOUNT_MANAGE)) return;
-  const account = details.operatingBankAccount.trim();
-  if (!/^\d[\d -]*$/.test(account)) return;
-  const digits = account.replace(/\D/g, "");
-  if (digits.length < 4 || digits.length > 34) return;
-  const last4 = digits.slice(-4);
-  const existing = await tx.bankAccount.findFirst({ where: { companyId: store.companyId, storeId: store.id, last4 } });
-  if (existing) return;
-  const created = await tx.bankAccount.create({
-    data: {
-      companyId: store.companyId, storeId: store.id, currency: store.currency,
-      nickname: `${store.name} operating account`, institution: details.operatingBankName,
-      type: "OTHER", last4, maskedNumber: `••••${last4}`,
-    },
-  });
-  await writeAudit({
-    userId: auth.id, userEmail: auth.email, action: "BANK_ACCOUNT_CREATED",
-    entityType: "BankAccount", entityId: created.id, after: created,
-  }, tx);
 }
 
 export async function createStore(auth: AuthUser, input: Record<string, unknown>, options?: { registerOperatingAccount?: boolean }) {

@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { randomBytes } from "crypto";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
@@ -37,7 +38,7 @@ function reference(): string {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export async function recordPayment(user: AuthUser, input: RecordPaymentInput) {
+export async function recordPayment(user: AuthUser, input: RecordPaymentInput, transaction?: Prisma.TransactionClient) {
   if (!hasPermission(user, PERMISSIONS.PAYMENT_CREATE)) {
     throw new ApiError(403, "You do not have permission to record payments", "forbidden");
   }
@@ -60,7 +61,8 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput) {
   if ((input.allowOverpayment || input.overrideDuplicate) && !hasPermission(user, PERMISSIONS.PAYMENT_APPROVE)) {
     throw new ApiError(403, "A payment approver must authorize this override", "forbidden");
   }
-  const payables = await prisma.payable.findMany({
+  const db = transaction ?? prisma;
+  const payables = await db.payable.findMany({
     where: { id: { in: input.payableIds } },
     include: { store: true, salaryRecord: true },
   });
@@ -78,13 +80,17 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput) {
   if (companyIds.length > 1) throw new ApiError(400, "A payment cannot span multiple companies", "invalid");
   assertCompanyAccess(user, companyIds[0]);
   if (input.bankAccountId) {
-    const account = await prisma.bankAccount.findUnique({ where: { id: input.bankAccountId } });
+    const account = await db.bankAccount.findUnique({ where: { id: input.bankAccountId } });
     if (!account) throw new ApiError(404, "Bank account not found", "not_found");
     if (account.companyId !== companyIds[0]) throw new ApiError(400, "Bank account belongs to a different company", "wrong_company");
     assertBankAccountAccess(user, account);
+    if (!account.active) throw new ApiError(409, "Choose an active bank account", "inactive_account");
+    if (account.storeId && payables.some((payable) => payable.storeId !== account.storeId)) {
+      throw new ApiError(400, "Choose a bank account assigned to these bills or a shared account", "wrong_store_account");
+    }
   }
   if (input.transactionRef) {
-    const duplicateReference = await prisma.payment.findFirst({
+    const duplicateReference = await db.payment.findFirst({
       where: {
         companyId: companyIds[0],
         bankAccountId: input.bankAccountId ?? null,
@@ -161,7 +167,7 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput) {
     const dayStart = new Date(input.paymentDate);
     dayStart.setHours(0, 0, 0, 0);
     const dayEnd = new Date(dayStart.getTime() + DAY_MS);
-    const candidates = await prisma.payment.findMany({
+    const candidates = await db.payment.findMany({
       where: {
         companyId: companyIds[0],
         amountCents,
@@ -193,7 +199,7 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput) {
   const canApprove = hasPermission(user, PERMISSIONS.PAYMENT_APPROVE);
   const approvalStatus = approvalsRequired && !canApprove ? "PENDING" : "NOT_REQUIRED";
 
-  const created = await prisma.$transaction(async (tx) => {
+  const save = async (tx: Prisma.TransactionClient) => {
     const payableIdsToLock = [...new Set(allocations.map((allocation) => allocation.payableId))].sort();
     for (const payableId of payableIdsToLock) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-payable:${payableId}`})) IS NOT NULL AS locked`;
@@ -300,9 +306,8 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput) {
       tx,
     );
     return payment;
-  });
-
-  return created;
+  };
+  return transaction ? save(transaction) : prisma.$transaction(save);
 }
 
 export async function approvePayment(user: AuthUser, paymentId: string, note?: string) {

@@ -1,6 +1,10 @@
 "use client";
 
 import * as React from "react";
+import { useApp } from "@/components/providers";
+import { StorePaymentDetailsForm, type PaymentStoreOption } from "@/components/store-payment-details-form";
+import { hasPermission } from "@/lib/auth/access";
+import { PERMISSIONS } from "@/lib/constants";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
@@ -9,6 +13,7 @@ import { Alert, Button, DatePicker, EmptyState, Field, Input, Modal, Select, Tex
 interface PayableOption {
   id: string;
   storeName: string;
+  storeId: string;
   category: string;
   description: string;
   billingPeriod: string;
@@ -24,7 +29,8 @@ interface BankAccountOption {
   nickname: string;
   institution: string;
   last4: string;
-  type: string;
+  active: boolean;
+  storeId: string | null;
 }
 
 const METHODS = [
@@ -51,6 +57,19 @@ export function PaymentForm({
   companyId: string;
   preselectedPayableId?: string;
 }) {
+  const { user } = useApp();
+  const canEditDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
+  const canCreateExpense = hasPermission(user, PERMISSIONS.PAYABLE_CREATE);
+  const canAttach = hasPermission(user, PERMISSIONS.ATTACHMENT_UPLOAD);
+  const [stores, setStores] = React.useState<PaymentStoreOption[]>([]);
+  const [categories, setCategories] = React.useState<{ id: string; name: string }[]>([]);
+  const [expenseMode, setExpenseMode] = React.useState(false);
+  const [storeId, setStoreId] = React.useState("");
+  const [categoryId, setCategoryId] = React.useState("");
+  const [description, setDescription] = React.useState("");
+  const [newAmount, setNewAmount] = React.useState("");
+  const [details, setDetails] = React.useState<Record<string, string>>({});
+  const [proof, setProof] = React.useState<File | null>(null);
   const [payables, setPayables] = React.useState<PayableOption[]>([]);
   const [accounts, setAccounts] = React.useState<BankAccountOption[]>([]);
   const [selected, setSelected] = React.useState<Record<string, string>>({});
@@ -71,15 +90,19 @@ export function PaymentForm({
     setLoadingOptions(true);
     try {
       const params = queryString({ companyId, pageSize: 200 });
-      const [payableData, accountData] = await Promise.all([
+      const [payableData, accountData, storeData, categoryData] = await Promise.all([
         api.get<{ rows: PayableOption[]; }>(`/api/payables${params}`),
-        api.get<BankAccountOption[]>(`/api/bank-accounts${queryString({ companyId })}`),
+        api.get<BankAccountOption[]>(`/api/bank-accounts${queryString({ companyId })}`).catch(() => []),
+        api.get<PaymentStoreOption[]>(`/api/stores${queryString({ companyId })}`).catch(() => []),
+        canCreateExpense ? api.get<{ id: string; name: string }[]>("/api/categories?active=true") : Promise.resolve([]),
       ]);
       const openPayables = payableData.rows.filter(
         (row) => row.hasAmount && row.outstandingCents > 0 && row.status !== "CANCELLED" && row.status !== "BANK_VERIFIED",
       );
       setPayables(openPayables);
-      setAccounts(accountData.filter((a) => a.type !== "OTHER"));
+      setStores(storeData);
+      setCategories(categoryData);
+      setAccounts(accountData.filter((account) => account.active));
       setSelected((current) => {
         if (preselectedPayableId) {
           const target = openPayables.find((p) => p.id === preselectedPayableId);
@@ -92,16 +115,35 @@ export function PaymentForm({
     } finally {
       setLoadingOptions(false);
     }
-  }, [companyId, preselectedPayableId]);
+  }, [companyId, preselectedPayableId, canCreateExpense]);
 
   React.useEffect(() => {
     if (open) {
+      setExpenseMode(false);
+      setMethod("ACH");
+      setPaymentDate(toDateInput(new Date()));
+      setReference("");
+      setCheckNumber("");
+      setSearch("");
+      setMemo("");
+      setAllowOverpayment(false);
+      setStoreId("");
+      setDetails({});
+      setProof(null);
+      setCategoryId("");
+      setDescription("");
+      setNewAmount("");
+      setSelected({});
+      setBankAccountId("");
       setError(null);
       void loadOptions();
     }
   }, [open, loadOptions]);
 
   const toggle = (row: PayableOption) => {
+    setDetails({});
+    setStoreId("");
+    setBankAccountId("");
     setSelected((current) => {
       const next = { ...current };
       if (next[row.id]) delete next[row.id];
@@ -111,6 +153,11 @@ export function PaymentForm({
   };
 
   const chosen = payables.filter((p) => selected[p.id] !== undefined);
+  const matchedStore = chosen.length && chosen.every((row) => row.storeId === chosen[0].storeId) ? chosen[0].storeId : "";
+  const selectedStore = expenseMode ? storeId : (storeId || matchedStore);
+  const enterDetails = canEditDetails && Object.values(details).some((value) => value.trim());
+  const selectableAccounts = accounts.filter((account) => !account.storeId ||
+    (expenseMode ? account.storeId === storeId : chosen.length ? chosen.every((bill) => bill.storeId === account.storeId) : !selectedStore || account.storeId === selectedStore));
   const totalCents = chosen.reduce((sum, row) => {
     try {
       return sum + Math.max(0, parseAmountToCents(selected[row.id] ?? "0"));
@@ -121,7 +168,7 @@ export function PaymentForm({
 
   const submit = async () => {
     setError(null);
-    if (!chosen.length) {
+    if (!expenseMode && !chosen.length) {
       setError("Select at least one bill to pay.");
       return;
     }
@@ -135,16 +182,32 @@ export function PaymentForm({
       setError(err instanceof Error ? err.message : "Invalid amount");
       return;
     }
+    let directAmount = 0;
+    if (expenseMode) {
+      try { directAmount = parseAmountToCents(newAmount); } catch { setError("Enter a valid payment amount."); return; }
+      if (!storeId || !categoryId || !description.trim() || directAmount <= 0) {
+        setError("Choose the store and category, describe the expense, and enter a positive amount.");
+        return;
+      }
+    }
+    if (method !== "CASH" && bankAccountId && !selectableAccounts.some((account) => account.id === bankAccountId)) {
+      setError("Choose a bank account for the selected store.");
+      return;
+    }
+    if (!expenseMode && enterDetails && selectedStore !== matchedStore) {
+      setError("Choose the store address for the selected bills before saving its details.");
+      return;
+    }
     if (allocations.some((a) => !Number.isInteger(a.amountCents) || a.amountCents <= 0)) {
       setError("Each selected bill needs a positive amount.");
       return;
     }
     setLoading(true);
     try {
-      await api.post("/api/payments", {
-        payableIds: allocations.map((a) => a.payableId),
-        allocations,
-        amountCents: totalCents,
+      const payload = {
+        payableIds: expenseMode ? [] : allocations.map((a) => a.payableId),
+        allocations: expenseMode ? [] : allocations,
+        amountCents: expenseMode ? directAmount : totalCents,
         paymentDate,
         method,
         bankAccountId: method === "CASH" ? null : bankAccountId || null,
@@ -152,8 +215,18 @@ export function PaymentForm({
         achReference: method === "ACH" ? reference || null : null,
         transactionRef: reference || null,
         memo: memo || null,
-        allowOverpayment,
-      });
+        allowOverpayment: expenseMode ? false : allowOverpayment,
+        expense: expenseMode ? { companyId, storeId, categoryId, description: description.trim() } : undefined,
+        storeDetails: enterDetails ? { storeId: selectedStore, values: details } : undefined,
+      };
+      if (proof) {
+        const form = new FormData();
+        form.append("payment", JSON.stringify(payload));
+        form.append("proof", proof);
+        await api.upload("/api/payments", form);
+      } else {
+        await api.post("/api/payments", payload);
+      }
       setSelected({});
       setMemo("");
       setCheckNumber("");
@@ -187,14 +260,40 @@ export function PaymentForm({
           <Button variant="secondary" onClick={onClose} disabled={loading}>
             Cancel
           </Button>
-          <Button onClick={submit} loading={loading} disabled={!chosen.length}>
-            Record payment {chosen.length ? `· ${formatCents(totalCents)}` : ""}
+          <Button onClick={submit} loading={loading} disabled={expenseMode ? !storeId || !categoryId || !description.trim() || !newAmount.trim() : !chosen.length}>
+            Record payment {!expenseMode && chosen.length ? `· ${formatCents(totalCents)}` : ""}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
         {error && <Alert tone="error">{error}</Alert>}
+        {canCreateExpense && !preselectedPayableId && (
+          <Field label="Apply payment to">
+            <Select value={expenseMode ? "expense" : "bills"} onChange={(event) => {
+              setExpenseMode(event.target.value === "expense");
+              setStoreId("");
+              setDetails({});
+              setBankAccountId("");
+            }}>
+              <option value="bills">Existing bills</option>
+              <option value="expense">New expense without an existing bill</option>
+            </Select>
+          </Field>
+        )}
+        {(canEditDetails || expenseMode) && (
+          <StorePaymentDetailsForm stores={stores} storeId={selectedStore} enabled={canEditDetails}
+            onStoreChange={(id) => { setStoreId(id); setDetails({}); setBankAccountId(""); }}
+            onEdit={(key, value) => setDetails((current) => ({ ...current, [key]: value }))}
+          />
+        )}
+        {expenseMode && <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Expense category"><Select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+            <option value="">Choose a category</option>{categories.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </Select></Field>
+          <Field label="Payment description"><Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={500} /></Field>
+          <Field label="Payment amount"><Input inputMode="decimal" value={newAmount} onChange={(event) => setNewAmount(event.target.value)} /></Field>
+        </div>}
 
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Payment date">
@@ -212,7 +311,7 @@ export function PaymentForm({
           <Field label="Bank account" hint={method === "CASH" ? "Not used for cash" : "Optional"}>
             <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} disabled={method === "CASH"}>
               <option value="">Choose later</option>
-              {accounts.map((account) => (
+              {selectableAccounts.map((account) => (
                 <option key={account.id} value={account.id}>
                   {account.nickname} ••••{account.last4}
                 </option>
@@ -236,7 +335,11 @@ export function PaymentForm({
           <Textarea value={memo} onChange={(e) => setMemo(e.target.value)} />
         </Field>
 
-        <div>
+        {canAttach && <Field label="Payment proof" hint="Optional · PDF, PNG, or JPEG · up to 10 MB">
+          <Input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => setProof(event.target.files?.[0] ?? null)} />
+        </Field>}
+
+        {!expenseMode && <div>
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-muted-foreground">
               Select bills{chosen.length ? ` · ${chosen.length} selected` : ""}
@@ -309,9 +412,9 @@ export function PaymentForm({
               </table>
             )}
           </div>
-        </div>
+        </div>}
 
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+        {!expenseMode && hasPermission(user, PERMISSIONS.PAYMENT_APPROVE) && <label className="flex items-center gap-2 text-xs text-muted-foreground">
           <input
             type="checkbox"
             checked={allowOverpayment}
@@ -319,7 +422,7 @@ export function PaymentForm({
             className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           Allow overpayment
-        </label>
+        </label>}
       </div>
     </Modal>
   );

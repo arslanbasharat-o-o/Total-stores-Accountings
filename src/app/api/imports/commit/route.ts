@@ -7,7 +7,7 @@ import { saveImportRows } from "@/server/import/drafts";
 import { importSheetRows } from "@/server/services/sheet-import";
 
 export const runtime = "nodejs";
-const ENTITIES = new Set<ImportEntity>(["stores", "storeDetails", "employees", "recurring", "payables", "payments"]);
+const ENTITIES = new Set<ImportEntity>(["stores", "storeDetails", "employees", "recurring", "payables", "payments", "paymentDetails"]);
 
 export const POST = withApi(async (req) => {
   const user = await requireApiUser();

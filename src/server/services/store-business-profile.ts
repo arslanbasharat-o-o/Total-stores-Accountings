@@ -92,15 +92,16 @@ export async function saveStoreBusinessDetails(db: ProfileDb, storeId: string, v
   });
 }
 
-export async function getStoreBusinessDetails(auth: AuthUser, storeId: string): Promise<StoreBusinessDetails> {
+export async function getStoreBusinessDetails(auth: AuthUser, storeId: string, transaction?: Prisma.TransactionClient): Promise<StoreBusinessDetails> {
   if (!hasPermission(auth, PERMISSIONS.STORE_DETAILS_MANAGE)) {
     throw new ApiError(403, "You do not have permission to view private store details", "forbidden");
   }
-  const store = await prisma.store.findUnique({ where: { id: storeId }, select: { id: true, companyId: true } });
+  const db = transaction ?? prisma;
+  const store = await db.store.findUnique({ where: { id: storeId }, select: { id: true, companyId: true } });
   if (!store) throw new ApiError(404, "Store not found", "not_found");
   assertCompanyAccess(auth, store.companyId);
   assertStoreAccess(auth, storeId);
-  const profile = await prisma.storeBusinessProfile.findUnique({
+  const profile = await db.storeBusinessProfile.findUnique({
     where: { storeId },
     select: { dataEncrypted: true, rentAmountCents: true },
   });
@@ -119,17 +120,45 @@ export async function getStoreBusinessDetails(auth: AuthUser, storeId: string): 
   } as StoreBusinessDetails;
 }
 
-export async function updateStoreBusinessDetails(auth: AuthUser, storeId: string, value: unknown): Promise<StoreBusinessDetails> {
+export async function registerStoreOperatingAccount(
+  tx: Prisma.TransactionClient,
+  auth: AuthUser,
+  store: { id: string; companyId: string; name: string; currency: string },
+  details: ReturnType<typeof normalizeStoreBusinessDetails>,
+) {
+  if (!hasPermission(auth, PERMISSIONS.BANKACCOUNT_MANAGE)) return;
+  const account = details.operatingBankAccount.trim();
+  if (!/^\d[\d -]*$/.test(account)) return;
+  const digits = account.replace(/\D/g, "");
+  if (digits.length < 4 || digits.length > 34) return;
+  const last4 = digits.slice(-4);
+  const existing = await tx.bankAccount.findFirst({ where: { companyId: store.companyId, storeId: store.id, last4 } });
+  if (existing) return;
+  const created = await tx.bankAccount.create({
+    data: {
+      companyId: store.companyId, storeId: store.id, currency: store.currency,
+      nickname: `${store.name} operating account`, institution: details.operatingBankName,
+      type: "OTHER", last4, maskedNumber: `••••${last4}`,
+    },
+  });
+  await writeAudit({
+    userId: auth.id, userEmail: auth.email, action: "BANK_ACCOUNT_CREATED",
+    entityType: "BankAccount", entityId: created.id, after: created,
+  }, tx);
+}
+
+export async function updateStoreBusinessDetails(auth: AuthUser, storeId: string, value: unknown, options?: { registerOperatingAccount?: boolean; transaction?: Prisma.TransactionClient }): Promise<StoreBusinessDetails> {
   if (!hasPermission(auth, PERMISSIONS.STORE_DETAILS_MANAGE)) {
     throw new ApiError(403, "You do not have permission to edit private store details", "forbidden");
   }
-  const store = await prisma.store.findUnique({ where: { id: storeId }, select: { id: true, companyId: true } });
+  const store = await (options?.transaction ?? prisma).store.findUnique({ where: { id: storeId }, select: { id: true, companyId: true, name: true, currency: true } });
   if (!store) throw new ApiError(404, "Store not found", "not_found");
   assertCompanyAccess(auth, store.companyId);
   assertStoreAccess(auth, storeId);
   const details = normalizeStoreBusinessDetails(value);
-  await prisma.$transaction(async (tx) => {
+  const save = async (tx: Prisma.TransactionClient) => {
     const saved = await saveStoreBusinessDetails(tx, storeId, details);
+    if (options?.registerOperatingAccount) await registerStoreOperatingAccount(tx, auth, store, details);
     await writeAudit({
       userId: auth.id,
       userEmail: auth.email,
@@ -141,18 +170,20 @@ export async function updateStoreBusinessDetails(auth: AuthUser, storeId: string
         hasMonthlyRent: saved.rentAmountCents !== null,
       },
     }, tx);
-  });
+  };
+  if (options?.transaction) await save(options.transaction);
+  else await prisma.$transaction(save);
   return details;
 }
 
 /** Blank spreadsheet cells mean "no update"; use the edit form to explicitly clear a saved value. */
-export async function mergeStoreBusinessDetails(auth: AuthUser, storeId: string, value: unknown): Promise<StoreBusinessDetails> {
-  const current = await getStoreBusinessDetails(auth, storeId);
+export async function mergeStoreBusinessDetails(auth: AuthUser, storeId: string, value: unknown, options?: { registerOperatingAccount?: boolean; transaction?: Prisma.TransactionClient }): Promise<StoreBusinessDetails> {
+  const current = await getStoreBusinessDetails(auth, storeId, options?.transaction);
   const incoming = normalizeStoreBusinessDetails(value);
   const merged = Object.fromEntries(
     [...DETAIL_FIELDS, "rentAmount" as const].map((field) => [field, incoming[field] || current[field]]),
   ) as unknown as StoreBusinessDetails;
-  return updateStoreBusinessDetails(auth, storeId, merged);
+  return updateStoreBusinessDetails(auth, storeId, merged, options);
 }
 
 export function canManageStoreBusinessDetails(auth: AuthUser): boolean {

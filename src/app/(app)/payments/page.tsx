@@ -53,6 +53,7 @@ interface PaymentRow {
   employee: string | null;
   bankAccount: string | null;
   recordedBy: string | null;
+  proofs: { id: string; fileName: string }[];
   allocations: { payableId: string; amountCents: number; storeName: string; category: string; description: string; }[];
 }
 
@@ -98,6 +99,7 @@ export default function PaymentsPage() {
   const [recordOpen, setRecordOpen] = React.useState(false);
   const [action, setAction] = React.useState<{ type: "approve" | "reject" | "reverse" | "cash" | "detail"; row: PaymentRow; } | null>(null);
 
+  const canEditDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
   const canCreate = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
 
   React.useEffect(() => {
@@ -222,6 +224,13 @@ export default function PaymentsPage() {
       ),
     },
     {
+      id: "proof",
+      header: "Proof",
+      cell: ({ row }) => row.original.proofs.length ? row.original.proofs.map((file) => (
+        <a key={file.id} download href={`/api/payments/proof/${encodeURIComponent(file.id)}`} className="block max-w-40 truncate text-xs text-primary underline" title={file.fileName}>{file.fileName}</a>
+      )) : "—",
+    },
+    {
       accessorKey: "method",
       header: "Method",
       cell: ({ row }) => (
@@ -317,12 +326,17 @@ export default function PaymentsPage() {
       <PageHeader
         title="Payments"
         actions={
-          canCreate ? (
+          canCreate || canEditDetails ? (
             <div className="flex flex-wrap items-center gap-2">
-              <SpreadsheetImportButton entity="payments" companyId={companyId} onDone={load} />
-              <Button onClick={() => setRecordOpen(true)}>
+              <SpreadsheetImportButton
+                entity={canEditDetails ? "paymentDetails" : "payments"}
+                alternateEntity={canCreate && canEditDetails ? "payments" : undefined}
+                companyId={companyId}
+                onDone={load}
+              />
+              {canCreate && <Button onClick={() => setRecordOpen(true)}>
                 <Plus className="h-4 w-4" strokeWidth={1.5} /> Record payment
-              </Button>
+              </Button>}
             </div>
           ) : undefined
         }

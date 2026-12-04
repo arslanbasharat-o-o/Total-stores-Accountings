@@ -41,6 +41,7 @@ export interface ScoringPayment {
 export interface ScoringTransaction {
   id: string;
   bankAccountId: string;
+  accountStoreId?: string | null;
   transactionDate: Date;
   postingDate: Date | null;
   description: string;
@@ -324,7 +325,7 @@ async function loadTransactions(
   const tolerance = await getNumberSetting("reconciliation.paymentToPostingToleranceDays");
   const range =
     year && month
-      ? { gte: new Date(year, month - 1, 1 - tolerance), lte: new Date(year, month, 0, 23, 59, 59) }
+      ? { gte: new Date(year, month - 1, 1 - tolerance), lt: new Date(year, month, 1 + tolerance) }
       : undefined;
 
   const rows = await prisma.bankTransaction.findMany({
@@ -341,7 +342,7 @@ async function loadTransactions(
       status: { not: "EXCLUDED" },
       ...(range ? { OR: [{ transactionDate: range }, { postingDate: range }] } : {}),
     },
-    include: { statement: { select: { meta: true } } },
+    include: { statement: { select: { meta: true } }, bankAccount: { select: { storeId: true } } },
     orderBy: { transactionDate: "asc" },
   });
   return rows
@@ -349,6 +350,7 @@ async function loadTransactions(
     .map((t) => ({
       id: t.id,
       bankAccountId: t.bankAccountId,
+      accountStoreId: t.bankAccount.storeId,
       transactionDate: t.transactionDate,
       postingDate: t.postingDate,
       description: t.description,
@@ -389,6 +391,10 @@ export async function confirmMatch(
     if (match.bankTransaction.bankAccount.companyId !== match.payment.companyId) {
       throw new ApiError(409, "Payment and bank transaction belong to different companies", "wrong_company");
     }
+    const accountStore = match.bankTransaction.bankAccount.storeId;
+    if (accountStore && match.payment.allocations.some(({ payable }) => payable.storeId !== accountStore)) {
+      throw new ApiError(409, "The bank account and payment belong to different stores", "wrong_store_account");
+    }
     if (match.payment.bankAccountId && match.payment.bankAccountId !== match.bankTransaction.bankAccountId) {
       throw new ApiError(409, "Payment and bank transaction belong to different accounts", "wrong_account");
     }
@@ -424,7 +430,7 @@ export async function confirmMatch(
     ].sort();
     for (const lock of locks) await txClient.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lock})) IS NOT NULL AS locked`;
     // Re-read mutable balances after acquiring locks shared with reversals.
-    const freshTx = await txClient.bankTransaction.findUniqueOrThrow({ where: { id: tx.id } });
+    const freshTx = await txClient.bankTransaction.findUniqueOrThrow({ where: { id: tx.id }, include: { bankAccount: true } });
     if (freshTx.reconciledCents + amount > freshTx.debitCents) {
       throw new ApiError(409, "Bank transaction has already been allocated by another user", "concurrent_allocation");
     }
@@ -435,6 +441,11 @@ export async function confirmMatch(
       where: { id: payment.id },
       include: { allocations: { include: { payable: true } } },
     });
+
+    const currentStore = freshTx.bankAccount.storeId;
+    if (currentStore && freshPayment.allocations.some(({ payable }) => payable.storeId !== currentStore)) {
+      throw new ApiError(409, "The bank account and payment belong to different stores", "wrong_store_account");
+    }
 
     const priorVerifiedAgg = await txClient.reconciliationAllocation.aggregate({
       where: { paymentId: freshPayment.id, match: { status: "CONFIRMED" } },
@@ -729,6 +740,9 @@ export async function manualMatch(
   if (tx.bankAccount.companyId !== payment.companyId) {
     throw new ApiError(400, "Payment and statement source belong to different companies", "wrong_company");
   }
+  if (tx.bankAccount.storeId && payment.allocations.some(({ payable }) => payable.storeId !== tx.bankAccount.storeId)) {
+    throw new ApiError(409, "The bank account and payment belong to different stores", "wrong_store_account");
+  }
   if (payment.bankAccountId && payment.bankAccountId !== tx.bankAccountId) {
     throw new ApiError(400, "Payment and bank transaction belong to different accounts", "wrong_account");
   }
@@ -897,6 +911,7 @@ async function detectBankOnlyExceptions(
     if (tx.reconciledCents >= tx.debitCents) continue;
     const remaining = tx.debitCents - tx.reconciledCents;
     const scored = payables
+      .filter((payable) => !tx.accountStoreId || payable.storeId === tx.accountStoreId)
       .map((p) => ({ p, score: scorePayableAgainstTransaction(p, tx, toleranceDays) }))
       .sort((a, b) => b.score - a.score);
     const top = scored[0];
@@ -992,7 +1007,7 @@ async function processReversals(
         state: { not: "REVERSED" },
         allocations: {
           some: { payable: { store: accessibleStoreFilter(user) as never } },
-          every: { payable: { store: accessibleStoreFilter(user) as never } },
+          every: { payable: { store: accessibleStoreFilter(user) as never, ...(tx.accountStoreId ? { storeId: tx.accountStoreId } : {}) } },
         },
         AND: [
           {
@@ -1086,6 +1101,7 @@ export async function runReconciliation(
     const unverified = payment.amountCents - payment.verifiedCents;
     for (const tx of transactions) {
       if (payment.bankAccountId && tx.bankAccountId !== payment.bankAccountId) continue;
+      if (tx.accountStoreId && payment.payables.some((payable) => payable.storeId !== tx.accountStoreId)) continue;
       const txRemaining = tx.debitCents - tx.reconciledCents;
       if (txRemaining <= 0) continue;
       // A transaction smaller than 25% of the payment is unlikely to be a useful match.

@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
-import { accessibleStoreFilter, canAccessStore, type AuthUser } from "@/lib/auth/access";
+import { accessibleStoreFilter, canAccessStore, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { periodEnd, periodStart } from "@/lib/dates";
+import { PERMISSIONS } from "@/lib/constants";
 import { ApiError } from "@/lib/errors";
 import { assertBankAccountAccess, assertCompanyAccess } from "@/server/access";
 
@@ -81,6 +82,7 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
           include: { payable: { include: { store: { select: { id: true, name: true } }, category: { select: { name: true } } } } },
         },
         recordedBy: { select: { name: true } },
+        attachments: { select: { id: true, fileName: true } },
       },
       orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
       skip: (page - 1) * pageSize,
@@ -107,6 +109,7 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
       employee: p.employee?.name ?? null,
       bankAccount: p.bankAccount ? `${p.bankAccount.nickname} ••••${p.bankAccount.last4}` : null,
       recordedBy: p.recordedBy?.name ?? null,
+      proofs: hasPermission(user, PERMISSIONS.ATTACHMENT_DOWNLOAD) ? p.attachments : [],
       allocations: p.allocations.map((a) => ({
         payableId: a.payableId,
         amountCents: a.amountCents,
