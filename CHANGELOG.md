@@ -17,6 +17,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 ### Fixed
 
 - Show state and store selectors on the dashboard, reports, and supplies pages.
+- Keep all header controls within the screen on phones.
 - Keep reconciliation within the correct store bank account and include eligible transactions posted after month end.
 
 ## [1.3.0] - 2026-12-03
