@@ -259,7 +259,7 @@ export async function previewSalaryImport(
     const monthCell = get(raw, "month");
     const yearCell = get(raw, "year");
     if (monthCell !== undefined && str(monthCell)) {
-      const parsed = parseMonthYear(str(monthCell));
+      const parsed = parseMonthYear(monthCell);
       if (parsed) {
         month = parsed.month;
         year = parsed.year;
