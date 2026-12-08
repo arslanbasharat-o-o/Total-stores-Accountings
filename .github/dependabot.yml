@@ -12,6 +12,8 @@ updates:
       # Major upgrades require framework/schema/flat-config migrations tracked separately.
       - dependency-name: "prisma"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "@prisma/client"
+        update-types: ["version-update:semver-major"]
       - dependency-name: "eslint"
         update-types: ["version-update:semver-major"]
       - dependency-name: "typescript"
