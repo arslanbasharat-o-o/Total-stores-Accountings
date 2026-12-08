@@ -433,6 +433,8 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
         buildForm(false),
       );
       setPreview(result.preview);
+      setYear(result.preview.periodYear);
+      setMonth(result.preview.periodMonth);
       setMapping(result.mapping);
       setSheetNames(result.sheetNames ?? []);
       setSelectedSheetName(result.sheetName ?? "");

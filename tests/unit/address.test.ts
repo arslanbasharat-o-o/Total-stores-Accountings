@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   extractStreetNumber,
+  findMatchingStore,
   formatStoreAddress,
   formatStoreAddressLabel,
   parseStoreAddress,
@@ -101,6 +102,31 @@ describe("store address parsing and formatting", () => {
         postalCode: "60601",
       }),
     ).toBe("101 Main St, Chicago, IL 60601");
+  });
+
+  it("splits comma-free street + city + state + ZIP strings and matches stores by abbreviated address", () => {
+    const abq = parseStoreAddress({ rawAddress: "10408 sandy creek road sw abq NM 87121" });
+    expect(abq).toMatchObject({
+      addressLine1: "10408 sandy creek road sw",
+      city: "Albuquerque",
+      state: "NM",
+      postalCode: "87121",
+    });
+
+    const mares = parseStoreAddress({ rawAddress: "2516 mares rd sw albuquerque nm 87105" });
+    expect(mares).toMatchObject({
+      addressLine1: "2516 mares rd sw",
+      city: "albuquerque",
+      state: "NM",
+      postalCode: "87105",
+    });
+
+    const stores = [
+      { id: "st-1", code: "ST-1", name: "Store 1", addressLine1: "10408 Sandy Creek Rd SW", city: "Albuquerque", state: "NM", postalCode: "87121" },
+      { id: "st-2", code: "ST-2", name: "Store 2", addressLine1: "11027 Manganite Ct NW", city: "Albuquerque", state: "NM", postalCode: "87114" },
+    ];
+    expect(findMatchingStore(stores, "10408 sandy creek road sw abq NM 87121")?.id).toBe("st-1");
+    expect(findMatchingStore(stores, "11027 manganite ct nw")?.id).toBe("st-2");
   });
 });
 

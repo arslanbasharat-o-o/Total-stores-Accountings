@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
+import { parseSpreadsheet } from "@/server/import/tabular";
 import {
   confirmSalaryImport,
   previewSalaryImport,
+  SALARY_HEADER_HINTS,
   salaryPreviewForClient,
   suggestSalaryMapping,
 } from "@/server/services/salary";
@@ -319,5 +322,71 @@ describe("Salary import — creates salary obligations", () => {
         preview,
       }),
     ).rejects.toMatchObject({ code: "no_valid_rows" });
+  });
+
+  it("enhances and imports the 5-row November address-based payroll CSV cleanly", async () => {
+    const csv = [
+      "Employee Name,Store Name,Salary Month,Salary Year,Working Hours (Optional),Regular Salary (Optional),Overtime (Optional),Bonus (Optional),Commission (Optional),Chargeback (Optional),Deductions (Optional),Net Salary Payable,Due Date,Notes",
+      'Karla Nunez,"4 De colores, Los Lunas, NM, 87031",November,2026,83.69,15.5,,,,,,1297,2026-12-04,Bi Weekly salary',
+      'Rogelio Macias,"41 San cruz rd, Los Lunas, NM, 87031",November,2026,86.67,15.5,,,,,,1343,2026-12-04,Bi Weekly salary',
+      "mayra aguero,2516 mares rd sw albuquerque nm 87105,November,2026,84.9,14,,,,,,1189,2026-12-04,Bi Weekly salary",
+      "JOSE VASQUEZ,11027 manganite ct nw,November,2026,73.78,14.5,,,,,,1070,2026-12-04,Bi Weekly salary",
+      "ISSAC SANCHEZ,10408 sandy creek road sw abq NM 87121,November,2026,91.32,13.5,,,,,,1233,2026-12-04,Bi Weekly salary",
+    ].join("\n");
+
+    const table = await parseSpreadsheet(Buffer.from(csv, "utf8"), "november-salaries.csv", SALARY_HEADER_HINTS);
+    const mapping = suggestSalaryMapping(table.headers);
+    const preview = await previewSalaryImport(adminAuth, {
+      companyId: fixture.companyId,
+      periodYear: 2026,
+      periodMonth: 12,
+      headers: table.headers,
+      rows: table.rows,
+      mapping,
+    }, { enhance: true });
+
+    expect(preview.errorCount).toBe(0);
+    expect(preview.validCount).toBe(5);
+    expect(preview.periodYear).toBe(2026);
+    expect(preview.periodMonth).toBe(11);
+    expect(preview.rows.map((r) => r.employeeName)).toEqual([
+      "Karla Nunez",
+      "Rogelio Macias",
+      "Mayra Aguero",
+      "Jose Vasquez",
+      "Issac Sanchez",
+    ]);
+    expect(preview.rows[0].regularCents).toBe(129_700);
+    expect(preview.rows[0].inferredHourlyRateCents).toBe(1_550);
+
+    const result = await confirmSalaryImport(adminAuth, {
+      companyId: fixture.companyId,
+      periodYear: preview.periodYear,
+      periodMonth: preview.periodMonth,
+      fileName: "november-salaries.csv",
+      storedPath: null,
+      fileHash: createHash("sha256").update(csv).digest("hex"),
+      headers: table.headers,
+      rows: table.rows,
+      mapping,
+      preview,
+    }, { enhance: true });
+
+    expect(result).toMatchObject({ duplicateFile: false, created: 5, updated: 0, adjusted: 0, skipped: 0 });
+    expect(await prisma.salaryRecord.count({ where: { periodYear: 2026, periodMonth: 11 } })).toBe(5);
+    expect(await prisma.payable.count({ where: { companyId: fixture.companyId, source: "SALARY", billingYear: 2026, billingMonth: 11 } })).toBe(5);
+
+    const abqStore = await prisma.store.findFirstOrThrow({
+      where: { companyId: fixture.companyId, postalCode: "87121" },
+    });
+    expect(abqStore).toMatchObject({
+      addressLine1: "10408 sandy creek road sw",
+      city: "Albuquerque",
+      state: "NM",
+      postalCode: "87121",
+    });
+
+    const mayra = await prisma.employee.findFirstOrThrow({ where: { name: "Mayra Aguero" } });
+    expect(mayra).toMatchObject({ salaryType: "HOURLY", hourlyRateCents: 1_400 });
   });
 });

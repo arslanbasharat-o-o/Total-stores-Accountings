@@ -26,6 +26,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Prevent concurrent confirmation replays in Get help and honor the active `Store supply user` naming in help guidance.
 - Parse comma-after-state store addresses, automatically clean unsplit store addresses and duplicate state/name labels across deployments, and display ZIP and address verification status on **Stores**.
 - Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
+- Enhance uploaded salary and entity spreadsheets with OpenAI resolution, address matching, automatic period alignment, hourly rate detection in regular pay, and automatic creation of missing stores and employees during confirmed imports.
 - Handle blank merged cells, formula cells, trailing blank columns, and invalid workbook errors cleanly in Excel spreadsheet previews.
 
 ## [1.4.0] - 2026-12-04

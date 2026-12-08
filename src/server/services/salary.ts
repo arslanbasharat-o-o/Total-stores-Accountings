@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
 import { accessibleStoreFilter, canAccessStore, type AuthUser } from "@/lib/auth/access";
+import { addressMatchKey, findMatchingStore, parseStoreAddress } from "@/lib/address";
+import { isUSState, normalizeUSState } from "@/lib/us-states";
 import { periodEnd, periodLabel } from "@/lib/dates";
 import { DEFAULT_BRAND_NAME } from "@/lib/branding";
 import { formatCents } from "@/lib/money";
@@ -14,6 +17,7 @@ import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { redactSensitiveRows } from "@/server/security/private-fields";
 import { suggestMissingMappingWithAI } from "@/server/import/ai-mapping";
+import { enhanceSalaryRowsWithAI, type SalaryEnhancementRowInput } from "@/server/ai/import-enhancer";
 
 const MAX_SALARY_IMPORT_ROWS = 2_000;
 
@@ -128,6 +132,33 @@ function amount(value: unknown): number | null {
   return Number.isSafeInteger(signedCents) && Math.abs(signedCents) <= MAX_AMOUNT_CENTS ? signedCents : null;
 }
 
+function stableSalaryCode(companyId: string, value: string, prefix: string): string {
+  return `${prefix}-${createHash("sha256").update(`${companyId}:${value.trim().toLowerCase().replace(/\s+/g, " ")}`).digest("hex").slice(0, 12).toUpperCase()}`;
+}
+
+function titleCaseName(value: string): string {
+  return value.trim().replace(/\s+/g, " ").split(" ").filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
+}
+
+interface PendingStoreDraft {
+  code: string;
+  name: string;
+  addressLine1: string;
+  city: string;
+  state: string;
+  postalCode: string;
+}
+
+interface PendingEmployeeDraft {
+  employeeNumber: string;
+  name: string;
+  salaryType: "HOURLY" | "FIXED";
+  hourlyRateCents: number | null;
+  fixedSalaryCents: number | null;
+}
+
 interface SalaryPreviewRow {
   index: number;
   rowNumber: number;
@@ -156,6 +187,11 @@ interface SalaryPreviewRow {
   existingSalaryRecordId?: string;
   existingPayableId?: string;
   existingPaidCents?: number;
+  needsStoreAssignment?: boolean;
+  inferredHourlyRateCents?: number | null;
+  pendingStore?: PendingStoreDraft | null;
+  pendingEmployee?: PendingEmployeeDraft | null;
+  storeAddressUpdate?: { city?: string; state?: string; postalCode?: string; addressLine1?: string } | null;
 }
 
 export interface SalaryPreview {
@@ -198,6 +234,10 @@ export function salaryPreviewForClient(preview: SalaryPreview) {
   };
 }
 
+export interface SalaryImportOptions {
+  enhance?: boolean;
+}
+
 export async function previewSalaryImport(
   user: AuthUser,
   input: {
@@ -208,6 +248,7 @@ export async function previewSalaryImport(
     rows: unknown[][];
     mapping: Record<string, number>;
   },
+  options?: SalaryImportOptions,
 ): Promise<SalaryPreview> {
   if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT)) throw new ApiError(403, "You do not have permission to import salaries", "forbidden");
   assertCompanyAccess(user, input.companyId);
@@ -216,10 +257,15 @@ export async function previewSalaryImport(
     throw new ApiError(400, "Map the Employee Name column", "mapping");
   }
 
+  const enhance = Boolean(options?.enhance);
+  const canCreateStores = enhance && hasPermission(user, PERMISSIONS.STORE_MANAGE) && user.storeIds.length === 0;
+  const canCreateEmployees = enhance && hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE);
+
   const storeScope = accessibleStoreFilter(user);
   const stores = await prisma.store.findMany({
     where: { companyId: input.companyId, ...(storeScope.id ? { id: storeScope.id } : {}) },
   });
+  const storeById = new Map(stores.map((s) => [s.id, s]));
   const storeByCode = new Map(stores.map((s) => [s.code.toLowerCase(), s]));
   const storesByName = new Map<string, typeof stores>();
   for (const store of stores) {
@@ -227,9 +273,15 @@ export async function previewSalaryImport(
     storesByName.set(key, [...(storesByName.get(key) ?? []), store]);
   }
   const employees = await prisma.employee.findMany({
-    where: { store: { companyId: input.companyId, ...(storeScope.id ? { id: storeScope.id } : {}) } },
+    where: {
+      OR: [
+        { store: { companyId: input.companyId, ...(storeScope.id ? { id: storeScope.id } : {}) } },
+        { storeAssignments: { some: { store: { companyId: input.companyId, ...(storeScope.id ? { id: storeScope.id } : {}) } } } },
+      ],
+    },
     include: { store: true, storeAssignments: true },
   });
+  const employeeById = new Map(employees.map((e) => [e.id, e]));
   const byNumber = new Map(employees.map((e) => [e.employeeNumber.toLowerCase(), e]));
   const byName = new Map<string, typeof employees>();
   for (const e of employees) {
@@ -246,16 +298,104 @@ export async function previewSalaryImport(
     return idx === undefined ? undefined : row[idx];
   };
 
+  // Detect unanimous explicit period across rows when enhanced import is enabled.
+  let effectiveYear = input.periodYear;
+  let effectiveMonth = input.periodMonth;
+  if (enhance) {
+    const detectedPeriods = new Set<string>();
+    let allExplicitPeriodsValid = true;
+    for (const raw of input.rows) {
+      const monthCell = get(raw, "month");
+      const yearCell = get(raw, "year");
+      let rowYear = input.periodYear;
+      let rowMonth = input.periodMonth;
+      let hasPeriodCell = false;
+      if (monthCell !== undefined && str(monthCell)) {
+        hasPeriodCell = true;
+        const parsed = parseMonthYear(monthCell);
+        if (parsed) {
+          rowMonth = parsed.month;
+          rowYear = parsed.year;
+        } else {
+          const bare = parseMonthName(monthCell);
+          if (bare) rowMonth = bare;
+          else allExplicitPeriodsValid = false;
+        }
+      }
+      if (yearCell !== undefined && str(yearCell)) {
+        hasPeriodCell = true;
+        const y = Number(yearCell);
+        if (Number.isInteger(y) && y >= 2000 && y <= 2100) rowYear = y;
+        else allExplicitPeriodsValid = false;
+      }
+      if (hasPeriodCell && allExplicitPeriodsValid) {
+        detectedPeriods.add(`${rowYear}-${rowMonth}`);
+      }
+    }
+    if (allExplicitPeriodsValid && detectedPeriods.size === 1) {
+      const [onlyPeriod] = [...detectedPeriods];
+      const [yr, mo] = onlyPeriod.split("-").map(Number);
+      if (yr !== input.periodYear || mo !== input.periodMonth) {
+        effectiveYear = yr;
+        effectiveMonth = mo;
+        warnings.push(`Billing period automatically aligned to ${periodLabel(effectiveYear, effectiveMonth)} from the uploaded sheet.`);
+      }
+    }
+  }
+
+  // Batch AI enhancement for unresolved stores, addresses, names, and hourly rates.
+  const aiInputs: SalaryEnhancementRowInput[] = [];
+  if (enhance) {
+    input.rows.forEach((raw, i) => {
+      const employeeNameRaw = str(get(raw, "employeeName"));
+      const storeCodeRaw = str(get(raw, "storeName"));
+      const deterministicStore = storeCodeRaw
+        ? (storesByName.get(storeCodeRaw.toLowerCase())?.length === 1 ? storesByName.get(storeCodeRaw.toLowerCase())![0] : storeByCode.get(storeCodeRaw.toLowerCase())) ?? findMatchingStore(stores, storeCodeRaw)
+        : undefined;
+      const deterministicEmp = employeeNameRaw ? (byName.get(employeeNameRaw.toLowerCase())?.length === 1 ? byName.get(employeeNameRaw.toLowerCase())![0] : undefined) : undefined;
+      const hours = num(get(raw, "workingHours"));
+      const regularVal = num(get(raw, "regular"));
+      const netVal = num(get(raw, "net"));
+      if (!deterministicStore || !deterministicEmp || (storeCodeRaw && !storeCodeRaw.includes(",")) || (hours && regularVal && netVal)) {
+        aiInputs.push({
+          index: i,
+          employeeName: employeeNameRaw,
+          storeText: storeCodeRaw,
+          workingHours: hours,
+          regularValue: regularVal,
+          netValue: netVal,
+          notes: str(get(raw, "notes")) || undefined,
+        });
+      }
+    });
+  }
+  const aiEnhanced = enhance && aiInputs.length > 0
+    ? await enhanceSalaryRowsWithAI({
+        rows: aiInputs,
+        stores: stores.map((s) => ({
+          id: s.id,
+          code: s.code,
+          name: s.name,
+          addressLine1: s.addressLine1,
+          city: s.city,
+          state: s.state,
+          postalCode: s.postalCode,
+        })),
+        employees: employees.map((e) => ({ id: e.id, name: e.name, storeId: e.storeId })),
+      })
+    : new Map();
+
   input.rows.forEach((raw, i) => {
     const errors: string[] = [];
     const rowWarnings: string[] = [];
     const employeeNumber = str(get(raw, "employeeId"));
     const employeeNameRaw = str(get(raw, "employeeName"));
     const storeCodeRaw = str(get(raw, "storeName"));
+    const aiRow = aiEnhanced.get(i);
 
     // Period resolution.
-    let year = input.periodYear;
-    let month = input.periodMonth;
+    let year = effectiveYear;
+    let month = effectiveMonth;
     const monthCell = get(raw, "month");
     const yearCell = get(raw, "year");
     if (monthCell !== undefined && str(monthCell)) {
@@ -275,18 +415,60 @@ export async function previewSalaryImport(
       if (!Number.isInteger(y) || y < 2000 || y > 2100) errors.push(`Invalid salary year "${str(yearCell)}"`);
       else year = y;
     }
-    if (year !== input.periodYear || month !== input.periodMonth) {
+    if (year !== effectiveYear || month !== effectiveMonth) {
       errors.push(
-        `Row period ${month}/${year} does not match the selected period ${input.periodMonth}/${input.periodYear}`,
+        `Row period ${month}/${year} does not match the selected period ${effectiveMonth}/${effectiveYear}`,
       );
     }
 
     const namedStores = storeCodeRaw ? storesByName.get(storeCodeRaw.toLowerCase()) ?? [] : [];
     let store = namedStores.length === 1 ? namedStores[0] : storeByCode.get(storeCodeRaw.toLowerCase());
-    if (!store && namedStores.length > 1) errors.push(`Store name "${storeCodeRaw}" is shared. Use the exact store name that identifies one store.`);
-    else if (!store && storeCodeRaw) errors.push(`Unknown store "${storeCodeRaw}"`);
+    if (!store && storeCodeRaw) {
+      store = findMatchingStore(stores, storeCodeRaw);
+    }
+    if (!store && aiRow?.matchedStoreId) {
+      store = storeById.get(aiRow.matchedStoreId);
+    }
+    if (!store && aiRow && storeCodeRaw) {
+      const candidateText = [aiRow.addressLine1, aiRow.city, aiRow.state, aiRow.postalCode].filter(Boolean).join(", ");
+      if (candidateText) store = findMatchingStore(stores, candidateText);
+    }
 
-    // Match names first. Older files can still fall back to the internal employee number.
+    let pendingStore: PendingStoreDraft | null = null;
+    let storeAddressUpdate: SalaryPreviewRow["storeAddressUpdate"] = null;
+    if (store && aiRow) {
+      const updatePatch: NonNullable<SalaryPreviewRow["storeAddressUpdate"]> = {};
+      if (!store.addressLine1 && aiRow.addressLine1) updatePatch.addressLine1 = aiRow.addressLine1;
+      if (!store.city && aiRow.city) updatePatch.city = aiRow.city;
+      if (!store.state && aiRow.state && isUSState(normalizeUSState(aiRow.state))) updatePatch.state = normalizeUSState(aiRow.state);
+      if (!store.postalCode && aiRow.postalCode) updatePatch.postalCode = aiRow.postalCode;
+      if (Object.keys(updatePatch).length > 0) storeAddressUpdate = updatePatch;
+    } else if (!store && namedStores.length > 1) {
+      errors.push(`Store name "${storeCodeRaw}" is shared. Use the exact store name that identifies one store.`);
+    } else if (!store && storeCodeRaw) {
+      if (canCreateStores) {
+        const parsed = parseStoreAddress({ rawAddress: storeCodeRaw });
+        const normalizedState = aiRow?.state ? normalizeUSState(aiRow.state) : parsed.state;
+        const validState = normalizedState && isUSState(normalizedState) ? normalizedState : parsed.state;
+        const addressLine1 = aiRow?.addressLine1 || parsed.addressLine1 || storeCodeRaw;
+        const city = aiRow?.city || parsed.city || "";
+        const postalCode = aiRow?.postalCode || parsed.postalCode || "";
+        const cleanName = aiRow?.storeName || parsed.name || addressLine1;
+        pendingStore = {
+          code: stableSalaryCode(input.companyId, addressLine1 || cleanName, "ST"),
+          name: cleanName,
+          addressLine1,
+          city,
+          state: validState,
+          postalCode,
+        };
+        rowWarnings.push(`New store "${cleanName}" will be added and verified from this sheet.`);
+      } else {
+        errors.push(`Unknown store "${storeCodeRaw}"`);
+      }
+    }
+
+    // Match names first. Older files can still fall back to the internal employee number or AI match.
     let employee = undefined as (typeof employees)[number] | undefined;
     let ambiguousEmployeeName = false;
     if (!employee && employeeNameRaw) {
@@ -298,24 +480,24 @@ export async function previewSalaryImport(
         else ambiguousEmployeeName = true;
       }
     }
-    if (!employee && !employeeNameRaw && employeeNumber) employee = byNumber.get(employeeNumber.toLowerCase());
-    if (!employee) {
-      errors.push(
-        ambiguousEmployeeName
-          ? `Employee name "${employeeNameRaw}" is not unique. Use a unique name and store combination.`
-          : employeeNameRaw
-            ? `Employee "${employeeNameRaw}" was not found`
-            : "Employee name is missing",
-      );
+    if (!employee && aiRow?.matchedEmployeeId) {
+      employee = employeeById.get(aiRow.matchedEmployeeId);
     }
+    if (!employee && !employeeNameRaw && employeeNumber) employee = byNumber.get(employeeNumber.toLowerCase());
 
-    if (!store && employee?.store) store = employee.store ?? undefined;
-    if (!store) errors.push("Store could not be determined");
+    if (!store && !pendingStore && employee?.store) store = employee.store ?? undefined;
+    if (!store && !pendingStore) errors.push("Store could not be determined");
 
+    let needsStoreAssignment = false;
     if (employee && store && employee.storeId && employee.storeId !== store.id) {
       const assigned = employee.storeAssignments.some((a) => a.storeId === store!.id);
       if (assigned) rowWarnings.push(`Employee is also assigned to ${store.name}.`);
-      else errors.push(`Employee is not assigned to ${store.name}`);
+      else if (canCreateEmployees) {
+        needsStoreAssignment = true;
+        rowWarnings.push(`Employee will be assigned to ${store.name}.`);
+      } else {
+        errors.push(`Employee is not assigned to ${store.name}`);
+      }
     }
 
     const hours = num(get(raw, "workingHours"));
@@ -341,17 +523,39 @@ export async function previewSalaryImport(
     let net = netProvided ? amount(netCell) : null;
     if (netProvided && net === null) errors.push("Net salary payable is invalid");
 
+    let inferredHourlyRateCents: number | null = null;
+    if (
+      hours !== null &&
+      hours > 1 &&
+      regular !== null &&
+      regular > 0 &&
+      net !== null &&
+      net > 0 &&
+      regular < net / 2 &&
+      (aiRow?.regularIsHourlyRate || Math.abs(hours * (regular / 100) - net / 100) <= Math.max(5, (net / 100) * 0.03))
+    ) {
+      inferredHourlyRateCents = regular;
+      regular = Math.max(0, net - overtime - bonus - commission + deductions + chargeback);
+      rowWarnings.push(`Detected ${formatCents(inferredHourlyRateCents)}/hr rate across ${hours} hours.`);
+    } else if (net === null && !employee && enhance && hours !== null && hours > 0 && regular !== null && regular > 0 && regular <= 25_000) {
+      inferredHourlyRateCents = regular;
+      regular = Math.round(hours * regular);
+      net = regular + overtime + commission + bonus - deductions - chargeback;
+      rowWarnings.push(`Calculated from ${hours} hours × ${formatCents(inferredHourlyRateCents)}/hour.`);
+    }
+
     if (!netProvided && employee) {
       if (employee.salaryType === "HOURLY") {
+        const effectiveRate = employee.hourlyRateCents || inferredHourlyRateCents;
         if (hours === null || hours <= 0) {
           errors.push("Enter working hours to calculate this hourly salary");
-        } else if (!employee.hourlyRateCents || employee.hourlyRateCents <= 0) {
+        } else if (!effectiveRate || effectiveRate <= 0) {
           errors.push("This employee needs a valid hourly rate before salary can be calculated");
         } else {
-          const hourlyBaseCents = Math.round(hours * employee.hourlyRateCents);
+          const hourlyBaseCents = Math.round(hours * effectiveRate);
           regular = regular ?? hourlyBaseCents;
           net = regular + overtime + commission + bonus - deductions - chargeback;
-          rowWarnings.push(`Calculated from ${hours} hours × ${formatCents(employee.hourlyRateCents)}/hour, plus commission and bonus, less deductions and chargebacks.`);
+          rowWarnings.push(`Calculated from ${hours} hours × ${formatCents(effectiveRate)}/hour, plus commission and bonus, less deductions and chargebacks.`);
         }
       } else if (employee.fixedSalaryCents !== null && employee.fixedSalaryCents > 0) {
         regular = regular ?? employee.fixedSalaryCents;
@@ -372,6 +576,31 @@ export async function previewSalaryImport(
     } else if (net !== null && net > 100_000_000) {
       errors.push("Net salary payable is unreasonably large");
     }
+
+    let pendingEmployee: PendingEmployeeDraft | null = null;
+    if (!employee) {
+      if (!ambiguousEmployeeName && employeeNameRaw && canCreateEmployees && (store || pendingStore) && net !== null && net > 0) {
+        const cleanEmployeeName = aiRow?.normalizedEmployeeName || titleCaseName(employeeNameRaw);
+        const storeIdentity = store?.id ?? pendingStore?.code ?? storeCodeRaw;
+        pendingEmployee = {
+          employeeNumber: employeeNumber || stableSalaryCode(input.companyId, `${storeIdentity}|${cleanEmployeeName}`, "SHEET-EMP"),
+          name: cleanEmployeeName,
+          salaryType: inferredHourlyRateCents ? "HOURLY" : "FIXED",
+          hourlyRateCents: inferredHourlyRateCents,
+          fixedSalaryCents: inferredHourlyRateCents ? null : net,
+        };
+        rowWarnings.push(`New employee "${cleanEmployeeName}" will be added.`);
+      } else {
+        errors.push(
+          ambiguousEmployeeName
+            ? `Employee name "${employeeNameRaw}" is not unique. Use a unique name and store combination.`
+            : employeeNameRaw
+              ? `Employee "${employeeNameRaw}" was not found`
+              : "Employee name is missing",
+        );
+      }
+    }
+
     const dueDateCell = get(raw, "dueDate");
     const parsedDue = dueDateCell ? parseFlexibleDate(dueDateCell) : null;
     if (dueDateCell && str(dueDateCell) && !parsedDue) rowWarnings.push("Due date could not be parsed; period end used");
@@ -380,21 +609,23 @@ export async function previewSalaryImport(
     if (store && !canAccessStore(user, store.id)) errors.push("You do not have access to this store");
 
     // Duplicate within the uploaded file.
-    if (employee && store) {
-      const key = `${employee.id}:${store.id}:${year}:${month}`;
-      if (seen.has(key)) errors.push(`Duplicate salary row for this employee in the file (first seen row ${seen.get(key)})`);
-      else seen.set(key, i + 1);
+    const employeeKey = employee?.id ?? (pendingEmployee ? `new-emp:${addressMatchKey(pendingEmployee.name)}` : "");
+    const storeKey = store?.id ?? (pendingStore ? `new-store:${addressMatchKey(pendingStore.addressLine1 || pendingStore.name)}` : "");
+    if (employeeKey && storeKey) {
+      const dupKey = `${employeeKey}:${storeKey}:${year}:${month}`;
+      if (seen.has(dupKey)) errors.push(`Duplicate salary row for this employee in the file (first seen row ${seen.get(dupKey)})`);
+      else seen.set(dupKey, i + 1);
     }
 
     rows.push({
       index: i,
       rowNumber: i + 2,
       employeeDbId: employee?.id ?? null,
-      employeeNumber: employee?.employeeNumber ?? employeeNumber,
-      employeeName: employee?.name ?? employeeNameRaw,
+      employeeNumber: employee?.employeeNumber ?? pendingEmployee?.employeeNumber ?? employeeNumber,
+      employeeName: employee?.name ?? pendingEmployee?.name ?? employeeNameRaw,
       storeId: store?.id ?? null,
-      storeCode: store?.code ?? storeCodeRaw,
-      storeName: store?.name ?? "",
+      storeCode: store?.code ?? pendingStore?.code ?? storeCodeRaw,
+      storeName: store?.name ?? pendingStore?.name ?? "",
       periodYear: year,
       periodMonth: month,
       netSalaryCents: net,
@@ -411,14 +642,19 @@ export async function previewSalaryImport(
       errors,
       warnings: rowWarnings,
       action: "CREATE",
+      needsStoreAssignment,
+      inferredHourlyRateCents,
+      pendingStore,
+      pendingEmployee,
+      storeAddressUpdate,
     });
   });
 
   // Existing salary records for the selected period (across stores).
   const existing = await prisma.salaryRecord.findMany({
     where: {
-      periodYear: input.periodYear,
-      periodMonth: input.periodMonth,
+      periodYear: effectiveYear,
+      periodMonth: effectiveMonth,
       store: { companyId: input.companyId, ...(storeScope.id ? { id: storeScope.id } : {}) },
     },
     include: { payable: true },
@@ -430,7 +666,9 @@ export async function previewSalaryImport(
       row.action = "ERROR";
       continue;
     }
-    const match = existingMap.get(`${row.employeeDbId}:${row.storeId}:${row.periodYear}:${row.periodMonth}`);
+    const match = row.employeeDbId && row.storeId
+      ? existingMap.get(`${row.employeeDbId}:${row.storeId}:${row.periodYear}:${row.periodMonth}`)
+      : undefined;
     if (match) {
       row.existingSalaryRecordId = match.id;
       row.existingPayableId = match.payable?.id;
@@ -463,8 +701,8 @@ export async function previewSalaryImport(
     adjustCount: valid.filter((r) => r.action === "ADJUST_PAID").length,
     duplicateCount: valid.filter((r) => r.action === "SKIP_DUPLICATE").length,
     totalSalaryCents: valid.reduce((sum, r) => sum + (r.netSalaryCents ?? 0), 0),
-    periodYear: input.periodYear,
-    periodMonth: input.periodMonth,
+    periodYear: effectiveYear,
+    periodMonth: effectiveMonth,
     warnings,
   };
 }
@@ -483,7 +721,11 @@ export interface ConfirmSalaryInput {
   preview: SalaryPreview;
 }
 
-export async function confirmSalaryImport(user: AuthUser, input: ConfirmSalaryInput) {
+export async function confirmSalaryImport(
+  user: AuthUser,
+  input: ConfirmSalaryInput,
+  options?: SalaryImportOptions & { precomputedPreview?: SalaryPreview },
+) {
   if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT)) throw new ApiError(403, "You do not have permission to import salaries", "forbidden");
   assertCompanyAccess(user, input.companyId);
   validateSalaryImportShape(input);
@@ -496,14 +738,14 @@ export async function confirmSalaryImport(user: AuthUser, input: ConfirmSalaryIn
     return { importId: existingImport.id, duplicateFile: true, created: 0, updated: 0, adjusted: 0, skipped: 0 };
   }
 
-  const fresh = await previewSalaryImport(user, {
+  const fresh = options?.precomputedPreview ?? await previewSalaryImport(user, {
     companyId: input.companyId,
     periodYear: input.periodYear,
     periodMonth: input.periodMonth,
     headers: input.headers,
     rows: input.rows,
     mapping: input.mapping,
-  });
+  }, options);
   if (fresh.errorCount === fresh.rows.length) {
     throw new ApiError(400, "No valid rows to import", "no_valid_rows");
   }
@@ -554,6 +796,7 @@ export async function confirmSalaryImport(user: AuthUser, input: ConfirmSalaryIn
           row.employeeDbId = emp.id;
           row.employeeNumber = emp.employeeNumber;
           row.employeeName = emp.name;
+          row.pendingEmployee = null;
         } else row.errors.push("Selected employee not found");
       }
       if (override.storeId) {
@@ -569,6 +812,7 @@ export async function confirmSalaryImport(user: AuthUser, input: ConfirmSalaryIn
           row.storeId = store.id;
           row.storeCode = store.code;
           row.storeName = store.name;
+          row.pendingStore = null;
         } else row.errors.push("Selected store not found");
       }
       if (override.dueDate) {
@@ -592,7 +836,9 @@ export async function confirmSalaryImport(user: AuthUser, input: ConfirmSalaryIn
     }
   }
 
-  const validRows = fresh.rows.filter((r) => r.action !== "ERROR" && r.employeeDbId && r.storeId && (r.netSalaryCents ?? 0) > 0);
+  const validRows = fresh.rows.filter(
+    (r) => r.action !== "ERROR" && (r.employeeDbId || r.pendingEmployee) && (r.storeId || r.pendingStore) && (r.netSalaryCents ?? 0) > 0,
+  );
   if (validRows.length === 0) throw new ApiError(400, "No valid rows to import", "no_valid_rows");
 
   const salaryCategory = await prisma.expenseCategory.findUnique({ where: { code: "SALARIES" } });
@@ -603,6 +849,12 @@ export async function confirmSalaryImport(user: AuthUser, input: ConfirmSalaryIn
     throw new ApiError(400, "The salary import total exceeds the maximum supported amount", "invalid_amount");
   }
 
+  const companyRecord = await prisma.company.findUnique({ where: { id: input.companyId }, select: { currency: true } });
+  const companyCurrency = companyRecord?.currency ?? "USD";
+  const canUpdateStores = hasPermission(user, PERMISSIONS.STORE_MANAGE);
+  const canCreateStores = Boolean(options?.enhance) && canUpdateStores && user.storeIds.length === 0;
+  const canManageEmployees = Boolean(options?.enhance) && hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE);
+
   return prisma.$transaction(async (tx) => {
     // Serialize retries of the same import and payroll period writes. Advisory
     // locks keep the check-and-insert sequence atomic without holding table locks.
@@ -612,6 +864,135 @@ export async function confirmSalaryImport(user: AuthUser, input: ConfirmSalaryIn
     });
     if (duplicateBatch) {
       return { importId: duplicateBatch.id, duplicateFile: true, created: 0, updated: 0, adjusted: 0, skipped: 0 };
+    }
+
+    const createdStores = new Map<string, { id: string; code: string; name: string }>();
+    const createdEmployees = new Map<string, { id: string; employeeNumber: string; name: string }>();
+    const enrichedStores = new Set<string>();
+
+    for (const row of validRows) {
+      if (!row.storeId && row.pendingStore) {
+        if (!canCreateStores) {
+          throw new ApiError(403, "You do not have permission to create stores during import", "forbidden");
+        }
+        const cacheKey = `${row.pendingStore.code}:${addressMatchKey(row.pendingStore.addressLine1 || row.pendingStore.name)}`;
+        let resolvedStore = createdStores.get(cacheKey);
+        if (!resolvedStore) {
+          const existingStore = await tx.store.findUnique({
+            where: { companyId_code: { companyId: input.companyId, code: row.pendingStore.code } },
+            select: { id: true, code: true, name: true },
+          });
+          if (existingStore) {
+            resolvedStore = existingStore;
+          } else {
+            const parsed = parseStoreAddress({
+              name: row.pendingStore.name,
+              addressLine1: row.pendingStore.addressLine1,
+              city: row.pendingStore.city,
+              state: row.pendingStore.state,
+              postalCode: row.pendingStore.postalCode,
+            });
+            const created = await tx.store.create({
+              data: {
+                companyId: input.companyId,
+                code: row.pendingStore.code,
+                name: parsed.name || row.pendingStore.name,
+                addressLine1: parsed.addressLine1 || row.pendingStore.addressLine1 || null,
+                city: parsed.city || row.pendingStore.city || null,
+                state: (parsed.state && isUSState(parsed.state) ? parsed.state : null) || (row.pendingStore.state && isUSState(row.pendingStore.state) ? row.pendingStore.state : null),
+                postalCode: parsed.postalCode || row.pendingStore.postalCode || null,
+                status: "ACTIVE",
+                currency: companyCurrency,
+              },
+              select: { id: true, code: true, name: true },
+            });
+            await writeAudit({
+              userId: user.id,
+              userEmail: user.email,
+              action: "STORE_CREATED",
+              entityType: "Store",
+              entityId: created.id,
+              after: created,
+              reason: "Auto-created from AI-enhanced salary import",
+            }, tx);
+            resolvedStore = created;
+          }
+          createdStores.set(cacheKey, resolvedStore);
+        }
+        row.storeId = resolvedStore.id;
+        row.storeCode = resolvedStore.code;
+        row.storeName = resolvedStore.name;
+      } else if (row.storeId && row.storeAddressUpdate && canUpdateStores && !enrichedStores.has(row.storeId)) {
+        enrichedStores.add(row.storeId);
+        await tx.store.update({
+          where: { id: row.storeId },
+          data: row.storeAddressUpdate,
+        }).catch(() => undefined);
+      }
+
+      if (!row.employeeDbId && row.pendingEmployee && row.storeId) {
+        if (!canManageEmployees) {
+          throw new ApiError(403, "You do not have permission to create employees during import", "forbidden");
+        }
+        const empKey = row.pendingEmployee.employeeNumber;
+        let resolvedEmployee = createdEmployees.get(empKey);
+        if (!resolvedEmployee) {
+          const existingEmp = await tx.employee.findUnique({
+            where: { employeeNumber: empKey },
+            select: { id: true, employeeNumber: true, name: true },
+          });
+          if (existingEmp) {
+            resolvedEmployee = existingEmp;
+          } else {
+            const startDate = new Date(Date.UTC(row.periodYear, row.periodMonth - 1, 1, 18));
+            const created = await tx.employee.create({
+              data: {
+                employeeNumber: empKey,
+                name: row.pendingEmployee.name,
+                storeId: row.storeId,
+                employmentStartDate: startDate,
+                status: "ACTIVE",
+                salaryType: row.pendingEmployee.salaryType,
+                hourlyRateCents: row.pendingEmployee.hourlyRateCents,
+                fixedSalaryCents: row.pendingEmployee.fixedSalaryCents,
+              },
+              select: { id: true, employeeNumber: true, name: true },
+            });
+            await tx.employeeStoreAssignment.create({
+              data: { employeeId: created.id, storeId: row.storeId, effectiveFrom: startDate, allocationPercent: 100 },
+            });
+            await writeAudit({
+              userId: user.id,
+              userEmail: user.email,
+              action: "EMPLOYEE_CREATED",
+              entityType: "Employee",
+              entityId: created.id,
+              after: created,
+              reason: "Auto-created from AI-enhanced salary import",
+            }, tx);
+            resolvedEmployee = created;
+          }
+          createdEmployees.set(empKey, resolvedEmployee);
+        }
+        row.employeeDbId = resolvedEmployee.id;
+        row.employeeNumber = resolvedEmployee.employeeNumber;
+        row.employeeName = resolvedEmployee.name;
+      } else if (row.employeeDbId && row.storeId && row.needsStoreAssignment && canManageEmployees) {
+        const existingAssignment = await tx.employeeStoreAssignment.findFirst({
+          where: { employeeId: row.employeeDbId, storeId: row.storeId },
+          select: { id: true },
+        });
+        if (!existingAssignment) {
+          await tx.employeeStoreAssignment.create({
+            data: {
+              employeeId: row.employeeDbId,
+              storeId: row.storeId,
+              effectiveFrom: new Date(Date.UTC(row.periodYear, row.periodMonth - 1, 1, 18)),
+              allocationPercent: 100,
+            },
+          });
+        }
+      }
     }
 
     const payrollKeys = [...new Set(validRows.map((row) => `${row.employeeDbId}:${row.storeId}:${row.periodYear}:${row.periodMonth}`))].sort();
@@ -626,8 +1007,8 @@ export async function confirmSalaryImport(user: AuthUser, input: ConfirmSalaryIn
         fileName: input.fileName,
         storedPath: input.storedPath,
         fileHash: input.fileHash,
-        periodYear: input.periodYear,
-        periodMonth: input.periodMonth,
+        periodYear: fresh.periodYear,
+        periodMonth: fresh.periodMonth,
         mapping: input.mapping as never,
         rowCount: fresh.rows.length,
         validCount: validRows.length,

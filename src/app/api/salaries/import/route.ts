@@ -30,7 +30,7 @@ export const POST = withApi(async (req) => {
     headers: table.headers,
     rows: table.rows,
     mapping,
-  });
+  }, { enhance: true });
   const overrides = formJson<Record<string, { employeeId?: string; storeId?: string; netSalaryCents?: number; dueDate?: string }>>(form, "overrides");
   if (preview.validCount === 0 && !Object.keys(overrides ?? {}).length) {
     const draft = await saveImportRows(user, companyId, "salaries", fileName, table.headers, table.rows);
@@ -39,8 +39,8 @@ export const POST = withApi(async (req) => {
   const fileHash = createHash("sha256").update(buffer).digest("hex");
   const result = await confirmSalaryImport(user, {
     companyId,
-    periodYear: Math.trunc(year),
-    periodMonth: Math.trunc(month),
+    periodYear: preview.periodYear,
+    periodMonth: preview.periodMonth,
     fileName,
     storedPath: null,
     fileHash,
@@ -49,7 +49,7 @@ export const POST = withApi(async (req) => {
     mapping,
     preview,
     overrides,
-  });
+  }, { enhance: true, precomputedPreview: preview });
   const pending = !result.duplicateFile && preview.errorCount
     ? await prisma.salaryImportRow.findMany({ where: { importId: result.importId, valid: false }, select: { rowNumber: true } })
     : [];

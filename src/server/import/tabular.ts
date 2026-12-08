@@ -4,6 +4,7 @@ import { PDFParse } from "pdf-parse";
 import { isValid } from "date-fns";
 import { ApiError } from "@/lib/errors";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
+import { extractSpreadsheetWithAI } from "@/server/ai/import-enhancer";
 import { isSensitiveColumnHeader } from "@/server/security/private-fields";
 
 interface ParsedTable {
@@ -60,8 +61,14 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
     const text = buffer.toString("utf8").replace(/^\uFEFF/, "");
     const result = Papa.parse<string[]>(text, { skipEmptyLines: "greedy" });
     const matrix = (result.data as unknown[][]).map((row) => row.map(cleanCell));
-    const { headerRowIndex: _headerRowIndex, ...table } = finalizeTable(matrix, headerHints);
-    return { ...table, sheetName: "Data", sheetNames: ["Data"] };
+    try {
+      const { headerRowIndex: _headerRowIndex, ...table } = finalizeTable(matrix, headerHints);
+      return { ...table, sheetName: "Data", sheetNames: ["Data"] };
+    } catch (err) {
+      const aiTable = await extractSpreadsheetWithAI(text, headerHints);
+      if (aiTable) return { ...aiTable, sheetName: "Data", sheetNames: ["Data"] };
+      throw err;
+    }
   }
 
   if (ext === "pdf") {
@@ -83,11 +90,17 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
         const columns = line.split(/\s{2,}|\t+/).map((cell) => cell.trim()).filter(Boolean);
         return columns.length > 1 ? columns : [line];
       });
-      if (!matrix.some((row) => row.length > 1)) {
-        throw invalidSpreadsheet("This PDF has no readable table text. Upload a PDF with selectable text, or use a CSV/Excel statement.");
+      try {
+        if (!matrix.some((row) => row.length > 1)) {
+          throw invalidSpreadsheet("This PDF has no readable table text. Upload a PDF with selectable text, or use a CSV/Excel statement.");
+        }
+        const { headerRowIndex: _headerRowIndex, ...table } = finalizeTable(matrix, headerHints);
+        return { ...table, sheetName: "Data", sheetNames: ["Data"] };
+      } catch (err) {
+        const aiTable = await extractSpreadsheetWithAI(text, headerHints);
+        if (aiTable) return { ...aiTable, sheetName: "Data", sheetNames: ["Data"] };
+        throw err;
       }
-      const { headerRowIndex: _headerRowIndex, ...table } = finalizeTable(matrix, headerHints);
-      return { ...table, sheetName: "Data", sheetNames: ["Data"] };
     } finally {
       await parser.destroy();
     }
@@ -103,6 +116,7 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
   if (!sheets.length) throw invalidSpreadsheet("The workbook has no visible worksheets");
   const sheetNames = sheets.map((sheet) => sheet.name);
   if (requestedSheet && !sheetNames.includes(requestedSheet)) throw invalidSpreadsheet("Choose a visible worksheet from this workbook.");
+  const rawMatrices: { sheet: ExcelJS.Worksheet; displayRows: string[][] }[] = [];
   const candidates = sheets.flatMap((sheet) => {
     const matrix: RawRow[] = [];
     const displayRows: string[][] = [];
@@ -129,6 +143,7 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
         displayRows.push(display);
       }
     });
+    if (displayRows.length > 0) rawMatrices.push({ sheet, displayRows });
     try {
       const table = finalizeTable(matrix, headerHints);
       return [{ sheet, table, displayRows }];
@@ -136,7 +151,19 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
       return [];
     }
   });
-  if (!candidates.length) throw invalidSpreadsheet("Could not detect a header row in any visible worksheet.");
+  if (!candidates.length) {
+    const fallbackSource = (requestedSheet
+      ? rawMatrices.find((entry) => entry.sheet.name === requestedSheet)
+      : rawMatrices[0]);
+    if (fallbackSource) {
+      const sampleText = fallbackSource.displayRows.slice(0, 120).map((r) => r.join("\t")).join("\n");
+      const aiTable = await extractSpreadsheetWithAI(sampleText, headerHints);
+      if (aiTable) {
+        return { ...aiTable, sheetName: fallbackSource.sheet.name, sheetNames };
+      }
+    }
+    throw invalidSpreadsheet("Could not detect a header row in any visible worksheet.");
+  }
   const hintKeys = headerHints.map(normalizeHeader).filter((hint) => hint.length >= 3);
   const score = (headers: string[]) => headers.reduce((total, header) => {
     const normalized = normalizeHeader(header);
