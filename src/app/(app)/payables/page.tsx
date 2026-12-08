@@ -671,7 +671,7 @@ function PayableDetailModal({
   const [mode, setMode] = React.useState<"view" | "amount" | "adjust" | "cancel" | "edit">(initialMode);
   const [amount, setAmount] = React.useState("");
   const [reason, setReason] = React.useState("");
-  const [edit, setEdit] = React.useState({ description: "", dueDate: "", invoiceNumber: "", amount: "", notes: "" });
+  const [edit, setEdit] = React.useState({ description: "", billingYear: 0, billingMonth: 0, dueDate: "", invoiceNumber: "", amount: "", notes: "" });
   const [formError, setFormError] = React.useState<string | null>(null);
 
   const load = React.useCallback(async () => {
@@ -680,6 +680,8 @@ function PayableDetailModal({
       setDetail(row);
       setEdit({
         description: String(row.description ?? ""),
+        billingYear: Number(row.billingYear),
+        billingMonth: Number(row.billingMonth),
         dueDate: toDateInput(row.dueDate as string),
         invoiceNumber: String(row.invoiceNumber ?? ""),
         amount: row.totalAmountCents ? (Number(row.totalAmountCents) / 100).toFixed(2) : "",
@@ -743,6 +745,8 @@ function PayableDetailModal({
     obligationStatus: string;
     paymentStatus: string;
     bankStatus: string;
+    billingYear: number;
+    billingMonth: number;
     hasAmount: boolean;
     totalAmountCents: number;
     paidCents: number;
@@ -944,6 +948,15 @@ function PayableDetailModal({
               <Field label="Due date">
                 <DatePicker value={edit.dueDate} onChange={(val) => setEdit((v) => ({ ...v, dueDate: val }))} />
               </Field>
+              <Field label="Billing period">
+                <PeriodPicker
+                  year={edit.billingYear}
+                  month={edit.billingMonth}
+                  allowRange={false}
+                  compact
+                  onChange={({ year, month }) => setEdit((v) => ({ ...v, billingYear: year, billingMonth: month }))}
+                />
+              </Field>
               <Field label="Invoice number">
                 <Input value={edit.invoiceNumber} onChange={(e) => setEdit((v) => ({ ...v, invoiceNumber: e.target.value }))} />
               </Field>
@@ -962,6 +975,8 @@ function PayableDetailModal({
                     if (reason.trim().length < 3) throw new Error("A reason is required for edits");
                     const payload: Record<string, unknown> = {
                       description: edit.description,
+                      billingYear: edit.billingYear,
+                      billingMonth: edit.billingMonth,
                       dueDate: edit.dueDate,
                       invoiceNumber: edit.invoiceNumber || null,
                       reason,

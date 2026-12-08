@@ -23,6 +23,8 @@ export const PATCH = withApi<Ctx>(async (req: NextRequest, ctx) => {
     id,
     {
       description: body.description === undefined ? undefined : String(body.description),
+      billingYear: body.billingYear === undefined ? undefined : Number(body.billingYear),
+      billingMonth: body.billingMonth === undefined ? undefined : Number(body.billingMonth),
       dueDate: body.dueDate ? new Date(String(body.dueDate)) : undefined,
       invoiceNumber: body.invoiceNumber === undefined ? undefined : (body.invoiceNumber as string | null),
       invoiceDate: body.invoiceDate === undefined ? undefined : body.invoiceDate ? new Date(String(body.invoiceDate)) : null,

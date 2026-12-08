@@ -215,6 +215,12 @@ export async function createPayable(user: AuthUser, input: CreatePayableInput, t
   if (hasAmount && (!Number.isSafeInteger(amount) || amount <= 0 || amount > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Amount must be a supported positive whole-cent amount", "invalid_amount");
 
   const save = async (tx: Prisma.TransactionClient) => {
+    await assertRentPeriodAvailable(tx, {
+      storeId: input.storeId,
+      categoryId: input.categoryId,
+      billingYear: input.billingYear,
+      billingMonth: input.billingMonth,
+    });
     const payable = await tx.payable.create({
       data: {
         companyId: input.companyId,
@@ -262,6 +268,8 @@ export async function updatePayable(
   payableId: string,
   patch: {
     description?: string;
+    billingYear?: number;
+    billingMonth?: number;
     dueDate?: Date;
     invoiceNumber?: string | null;
     invoiceDate?: Date | null;
@@ -281,6 +289,10 @@ export async function updatePayable(
   }
   if (patch.dueDate && Number.isNaN(patch.dueDate.getTime())) throw new ApiError(400, "Due date is invalid", "invalid_date");
   if (patch.invoiceDate && Number.isNaN(patch.invoiceDate.getTime())) throw new ApiError(400, "Invoice date is invalid", "invalid_date");
+  if (
+    (patch.billingYear !== undefined && (!Number.isInteger(patch.billingYear) || patch.billingYear < 2000 || patch.billingYear > 2100)) ||
+    (patch.billingMonth !== undefined && (!Number.isInteger(patch.billingMonth) || patch.billingMonth < 1 || patch.billingMonth > 12))
+  ) throw new ApiError(400, "Billing period is invalid", "invalid_period");
   if (patch.amountCents !== undefined && (!Number.isSafeInteger(patch.amountCents) || patch.amountCents <= 0 || patch.amountCents > MAX_AMOUNT_CENTS)) {
     throw new ApiError(400, "Amount must be a supported positive whole-cent amount", "invalid_amount");
   }
@@ -301,8 +313,34 @@ export async function updatePayable(
       throw new ApiError(409, "Bank-verified payables cannot be silently edited. Use an adjustment.", "verified");
     }
 
+    const billingYear = patch.billingYear ?? current.billingYear;
+    const billingMonth = patch.billingMonth ?? current.billingMonth;
+    if (billingYear !== current.billingYear || billingMonth !== current.billingMonth) {
+      await assertRentPeriodAvailable(tx, {
+        storeId: current.storeId,
+        categoryId: current.categoryId,
+        billingYear,
+        billingMonth,
+        excludePayableId: current.id,
+      });
+      if (current.recurringTemplateId) {
+        const duplicateRecurring = await tx.payable.findFirst({
+          where: {
+            recurringTemplateId: current.recurringTemplateId,
+            billingYear,
+            billingMonth,
+            id: { not: current.id },
+          },
+          select: { id: true },
+        });
+        if (duplicateRecurring) throw new ApiError(409, "A bill from this recurring template already exists for that period", "duplicate_period");
+      }
+    }
+
     const data: Prisma.PayableUpdateInput = {
       description: patch.description ?? current.description,
+      billingYear,
+      billingMonth,
       dueDate: patch.dueDate ?? current.dueDate,
       invoiceNumber: patch.invoiceNumber === undefined ? current.invoiceNumber : patch.invoiceNumber,
       invoiceDate: patch.invoiceDate === undefined ? current.invoiceDate : patch.invoiceDate,
@@ -346,6 +384,35 @@ export async function updatePayable(
     );
     return updated;
   });
+}
+
+async function assertRentPeriodAvailable(
+  tx: Prisma.TransactionClient,
+  input: { storeId: string; categoryId: string; billingYear: number; billingMonth: number; excludePayableId?: string },
+  duplicateMode: "throw" | "skip" = "throw",
+): Promise<boolean> {
+  const category = await tx.expenseCategory.findUnique({ where: { id: input.categoryId }, select: { code: true } });
+  if (category?.code !== "RENT") return true;
+
+  const lockKey = `rent-payable:${input.storeId}:${input.billingYear}:${input.billingMonth}`;
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey})) IS NOT NULL AS locked`;
+
+  const duplicate = await tx.payable.findFirst({
+    where: {
+      storeId: input.storeId,
+      categoryId: input.categoryId,
+      billingYear: input.billingYear,
+      billingMonth: input.billingMonth,
+      cancelledAt: null,
+      ...(input.excludePayableId ? { id: { not: input.excludePayableId } } : {}),
+    },
+    select: { id: true },
+  });
+  if (duplicate) {
+    if (duplicateMode === "skip") return false;
+    throw new ApiError(409, "A rent bill already exists for this store and billing period", "duplicate_rent");
+  }
+  return true;
 }
 
 /** Enter the actual amount for a variable / awaiting-amount obligation. */
@@ -540,8 +607,8 @@ function occursInPeriod(
 
 /**
  * Idempotently generate payables for a billing period.
- * A unique constraint on (recurringTemplateId, billingYear, billingMonth)
- * is the final guard against duplicates under concurrency.
+ * Template-level uniqueness and the rent-period lock prevent duplicate bills
+ * when concurrent requests generate the same period.
  */
 export async function generateRecurringPayables(
   user: AuthUser,
@@ -602,6 +669,22 @@ export async function generateRecurringPayables(
       skippedExisting += 1;
       continue;
     }
+    if (template.category.code === "RENT") {
+      const existingRent = await prisma.payable.findFirst({
+        where: {
+          storeId: template.storeId,
+          categoryId: template.categoryId,
+          billingYear: year,
+          billingMonth: month,
+          cancelledAt: null,
+        },
+        select: { id: true },
+      });
+      if (existingRent) {
+        skippedExisting += 1;
+        continue;
+      }
+    }
     if (options.dryRun) {
       created += 1;
       payables.push({
@@ -624,6 +707,13 @@ export async function generateRecurringPayables(
 
     try {
       const payable = await prisma.$transaction(async (tx) => {
+        const available = await assertRentPeriodAvailable(tx, {
+          storeId: template.storeId,
+          categoryId: template.categoryId,
+          billingYear: year,
+          billingMonth: month,
+        }, "skip");
+        if (!available) return null;
         const p = await tx.payable.create({
           data: {
             companyId: template.companyId,
@@ -649,6 +739,10 @@ export async function generateRecurringPayables(
         });
         return p;
       });
+      if (!payable) {
+        skippedExisting += 1;
+        continue;
+      }
       created += 1;
       payables.push({
         id: payable.id,

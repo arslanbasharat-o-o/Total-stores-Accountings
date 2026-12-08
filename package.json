@@ -69,7 +69,8 @@
     "deepmerge-ts": "^8.0.2",
     "effect": "^3.22.1",
     "postcss": "$postcss",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "unzipper": "0.12.5"
   },
   "allowScripts": {
     "@prisma/client@6.19.3": true,

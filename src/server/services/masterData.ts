@@ -1,4 +1,5 @@
 import { randomBytes } from "crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
@@ -17,6 +18,25 @@ function actor(auth: AuthUser, permission: string) {
   if (!hasPermission(auth, permission)) {
     throw new ApiError(403, "You do not have permission to perform this action", "forbidden");
   }
+}
+
+async function assertUniqueActiveRentTemplate(
+  tx: Prisma.TransactionClient,
+  input: { isRent: boolean; storeId: string; categoryId: string; excludeTemplateId?: string },
+) {
+  if (!input.isRent) return;
+  const lockKey = `rent-template:${input.storeId}:${input.categoryId}`;
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey})) IS NOT NULL AS locked`;
+  const duplicate = await tx.recurringExpenseTemplate.findFirst({
+    where: {
+      storeId: input.storeId,
+      categoryId: input.categoryId,
+      active: true,
+      ...(input.excludeTemplateId ? { id: { not: input.excludeTemplateId } } : {}),
+    },
+    select: { id: true },
+  });
+  if (duplicate) throw new ApiError(409, "This store already has an active recurring rent bill", "duplicate_rent_template");
 }
 
 function optionalText(value: unknown): string | null {
@@ -657,7 +677,7 @@ export async function createRecurring(auth: AuthUser, input: Record<string, unkn
     if (!vendor) throw new ApiError(400, "Vendor is missing, inactive, or belongs to another company", "invalid_vendor");
   }
   const categoryId = requireText(input.categoryId, "Category");
-  const category = await prisma.expenseCategory.findUnique({ where: { id: categoryId }, select: { active: true } });
+  const category = await prisma.expenseCategory.findUnique({ where: { id: categoryId }, select: { active: true, code: true } });
   if (!category || !category.active) throw new ApiError(400, "Expense category is missing or inactive", "invalid_category");
   const bankAccountId = optionalText(input.bankAccountId);
   if (bankAccountId) {
@@ -678,6 +698,7 @@ export async function createRecurring(auth: AuthUser, input: Record<string, unkn
   const endDate = input.endDate ? parseDateOnly(String(input.endDate)) : null;
   if (endDate && endDate < startDate) throw new ApiError(400, "End date cannot be before start date", "invalid_date");
   const recurring = await prisma.$transaction(async (tx) => {
+    await assertUniqueActiveRentTemplate(tx, { isRent: category.code === "RENT", storeId, categoryId });
     const created = await tx.recurringExpenseTemplate.create({
       data: {
         companyId,
@@ -722,7 +743,7 @@ export async function updateRecurring(auth: AuthUser, templateId: string, input:
     if (!vendor) throw new ApiError(400, "Vendor is missing, inactive, or belongs to another company", "invalid_vendor");
   }
   const nextCategoryId = input.categoryId === undefined ? before.categoryId : requireText(input.categoryId, "Category");
-  const category = await prisma.expenseCategory.findUnique({ where: { id: nextCategoryId }, select: { active: true } });
+  const category = await prisma.expenseCategory.findUnique({ where: { id: nextCategoryId }, select: { active: true, code: true } });
   if (!category || !category.active) throw new ApiError(400, "Expense category is missing or inactive", "invalid_category");
   const nextBankAccountId = input.bankAccountId === undefined ? before.bankAccountId : optionalText(input.bankAccountId);
   if (nextBankAccountId) {
@@ -742,7 +763,16 @@ export async function updateRecurring(auth: AuthUser, templateId: string, input:
   const startDate = input.startDate ? parseDateOnly(String(input.startDate)) : before.startDate;
   const endDate = input.endDate === undefined ? before.endDate : input.endDate ? parseDateOnly(String(input.endDate)) : null;
   if (endDate && endDate < startDate) throw new ApiError(400, "End date cannot be before start date", "invalid_date");
+  const active = strictBoolean(input.active, before.active, "Active");
   const updated = await prisma.$transaction(async (tx) => {
+    if (active) {
+      await assertUniqueActiveRentTemplate(tx, {
+        isRent: category.code === "RENT",
+        storeId: nextStoreId,
+        categoryId: nextCategoryId,
+        excludeTemplateId: templateId,
+      });
+    }
     const result = await tx.recurringExpenseTemplate.update({
       where: { id: templateId },
       data: {
@@ -761,7 +791,7 @@ export async function updateRecurring(auth: AuthUser, templateId: string, input:
       accountReference: input.accountReference === undefined ? before.accountReference : optionalText(input.accountReference),
       expectedDescription: input.expectedDescription === undefined ? before.expectedDescription : optionalText(input.expectedDescription),
       notes: input.notes === undefined ? before.notes : optionalText(input.notes),
-      active: strictBoolean(input.active, before.active, "Active"),
+      active,
       },
     });
     await writeAudit({ userId: auth.id, userEmail: auth.email, action: "RECURRING_UPDATED", entityType: "RecurringExpenseTemplate", entityId: templateId, before, after: result }, tx);
