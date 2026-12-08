@@ -301,7 +301,17 @@ export function parseMonthName(value: unknown): number | null {
 
 export function parseMonthYear(value: unknown): { year: number; month: number } | null {
   if (value === null || value === undefined || value === "") return null;
-  if (value instanceof Date) return isValid(value) ? { year: value.getFullYear(), month: value.getMonth() + 1 } : null;
+  if (value instanceof Date) {
+    if (!isValid(value)) return null;
+    const isUtcMidnight =
+      value.getUTCHours() === 0 &&
+      value.getUTCMinutes() === 0 &&
+      value.getUTCSeconds() === 0 &&
+      value.getUTCMilliseconds() === 0;
+    return isUtcMidnight
+      ? { year: value.getUTCFullYear(), month: value.getUTCMonth() + 1 }
+      : { year: value.getFullYear(), month: value.getMonth() + 1 };
+  }
   const str = String(value).trim();
   const iso = /^(\d{4})-(\d{1,2})/.exec(str);
   if (iso) {

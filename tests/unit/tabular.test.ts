@@ -53,6 +53,7 @@ describe("statement cell parsing", () => {
     expect(parseFlexibleDate("2024-02-29")?.getDate()).toBe(29);
     expect(parseFlexibleDate("11/30/2026")?.getDate()).toBe(30);
     expect(parseMonthYear(new Date(2026, 11, 1))).toEqual({ year: 2026, month: 12 });
+    expect(parseMonthYear(new Date("2026-12-01T00:00:00.000Z"))).toEqual({ year: 2026, month: 12 });
     expect(parseMonthYear("2026-13")).toBeNull();
   });
 
