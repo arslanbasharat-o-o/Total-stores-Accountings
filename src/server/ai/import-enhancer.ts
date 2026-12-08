@@ -90,7 +90,7 @@ export async function extractSpreadsheetWithAI(
         timeoutMs: 18_000,
       });
 
-      const headers = detectedHeaders ?? (result.headers ?? []).map((h, i) => cleanText(h, 120) || `Column ${i + 1}`);
+      const headers: string[] = detectedHeaders ?? (result.headers ?? []).map((h, i) => cleanText(h, 120) || `Column ${i + 1}`);
       if (headers.length < 2 || !Array.isArray(result.rows)) return null;
       detectedHeaders = headers;
       const width = headers.length;
