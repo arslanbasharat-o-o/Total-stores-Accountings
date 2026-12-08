@@ -1,5 +1,7 @@
+import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { parseAmountCell, parseFlexibleDate, parseSpreadsheet } from "@/server/import/tabular";
+import { ApiError } from "@/lib/errors";
+import { parseAmountCell, parseFlexibleDate, parseMonthYear, parseSpreadsheet } from "@/server/import/tabular";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { suggestStatementMapping } from "@/server/services/statements";
 import { suggestImportMapping } from "@/lib/imports";
@@ -50,5 +52,31 @@ describe("statement cell parsing", () => {
     expect(parseFlexibleDate("2026-02-31")).toBeNull();
     expect(parseFlexibleDate("2024-02-29")?.getDate()).toBe(29);
     expect(parseFlexibleDate("11/30/2026")?.getDate()).toBe(30);
+    expect(parseMonthYear(new Date(2026, 11, 1))).toEqual({ year: 2026, month: 12 });
+    expect(parseMonthYear(new Date("2026-12-01T00:00:00.000Z"))).toEqual({ year: 2026, month: 12 });
+    expect(parseMonthYear("2026-13")).toBeNull();
+  });
+
+  it("reads XLSX sheets with blank merged cells, formulas, and trailing formatted columns", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Payroll");
+    ws.addRow(["Salary details 12/7/2026", null, null]);
+    ws.mergeCells("A1:C1");
+    ws.addRow([null, null, null]);
+    ws.mergeCells("A2:C2");
+    ws.addRow(["Employee Name", "Store Name", "Net Salary"]);
+    ws.addRow(["Alice", "Store 1", { formula: "500+500", result: 1000 }]);
+    ws.getRow(4).getCell(220).border = { bottom: { style: "thin" } };
+
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    const table = await parseSpreadsheet(buf, "Salary details 12.7.2026.xlsx", ["employee name", "store name", "net salary"]);
+
+    expect(table.headers).toEqual(["Employee Name", "Store Name", "Net Salary"]);
+    expect(table.rows).toEqual([["Alice", "Store 1", 1000]]);
+  });
+
+  it("throws a 400 ApiError instead of a 500 error for unreadable workbooks", async () => {
+    await expect(parseSpreadsheet(Buffer.from("not-a-valid-xlsx"), "broken.xlsx")).rejects.toBeInstanceOf(ApiError);
+    await expect(parseSpreadsheet(Buffer.from("not-a-valid-xlsx"), "broken.xlsx")).rejects.toMatchObject({ status: 400 });
   });
 });

@@ -2,6 +2,7 @@ import ExcelJS from "exceljs";
 import Papa from "papaparse";
 import { PDFParse } from "pdf-parse";
 import { isValid } from "date-fns";
+import { ApiError } from "@/lib/errors";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { isSensitiveColumnHeader } from "@/server/security/private-fields";
 
@@ -25,19 +26,36 @@ function cleanCell(value: unknown): unknown {
   if (typeof value === "object") {
     const obj = value as Record<string, unknown>;
     if ("text" in obj) return String(obj.text ?? "").trim();
-    if ("result" in obj) return obj.result as unknown;
+    if ("result" in obj) return cleanCell(obj.result);
     if ("richText" in obj && Array.isArray(obj.richText)) {
       return (obj.richText as { text?: string }[]).map((r) => r.text ?? "").join("").trim();
     }
     if ("hyperlink" in obj) return String(obj.hyperlink ?? "").trim();
-    if ("error" in obj) return "";
+    if ("error" in obj || "formula" in obj || "sharedFormula" in obj) return "";
   }
   return String(value).trim();
 }
 
+function cellDisplayText(cell: ExcelJS.Cell, cleanedValue: unknown): string {
+  // ExcelJS throws in MergeValue.toString() when a merged cell's master cell is blank.
+  try {
+    const text = cell.text;
+    if (typeof text === "string" && text.trim()) return text.trim();
+  } catch {
+    // Fall back to cleanedValue below when cell.text throws.
+  }
+  if (cleanedValue === null || cleanedValue === undefined) return "";
+  if (cleanedValue instanceof Date) return cleanedValue.toISOString().slice(0, 10);
+  return String(cleanedValue).trim();
+}
+
+function invalidSpreadsheet(message: string): ApiError {
+  return new ApiError(400, message, "invalid_spreadsheet");
+}
+
 export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerHints: string[] = [], requestedSheet?: string, options?: { preferredSheet?: string; preserveTextHeaders?: string[] }): Promise<ParsedTable> {
   const ext = fileName.toLowerCase().split(".").pop();
-  if (ext === "xls") throw new Error("Legacy XLS files are not supported; save the file as XLSX or CSV.");
+  if (ext === "xls") throw invalidSpreadsheet("Legacy XLS files are not supported; save the file as XLSX or CSV.");
   if (ext === "csv" || ext === "txt") {
     const text = buffer.toString("utf8").replace(/^\uFEFF/, "");
     const result = Papa.parse<string[]>(text, { skipEmptyLines: "greedy" });
@@ -66,7 +84,7 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
         return columns.length > 1 ? columns : [line];
       });
       if (!matrix.some((row) => row.length > 1)) {
-        throw new Error("This PDF has no readable table text. Upload a PDF with selectable text, or use a CSV/Excel statement.");
+        throw invalidSpreadsheet("This PDF has no readable table text. Upload a PDF with selectable text, or use a CSV/Excel statement.");
       }
       const { headerRowIndex: _headerRowIndex, ...table } = finalizeTable(matrix, headerHints);
       return { ...table, sheetName: "Data", sheetNames: ["Data"] };
@@ -76,11 +94,15 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
   }
 
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+  try {
+    await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+  } catch {
+    throw invalidSpreadsheet("This Excel file could not be read. Save a fresh .xlsx or .csv copy (unprotected) and try again.");
+  }
   const sheets = workbook.worksheets.filter((sheet) => sheet.state === "visible");
-  if (!sheets.length) throw new Error("The workbook has no visible worksheets");
+  if (!sheets.length) throw invalidSpreadsheet("The workbook has no visible worksheets");
   const sheetNames = sheets.map((sheet) => sheet.name);
-  if (requestedSheet && !sheetNames.includes(requestedSheet)) throw new Error("Choose a visible worksheet from this workbook.");
+  if (requestedSheet && !sheetNames.includes(requestedSheet)) throw invalidSpreadsheet("Choose a visible worksheet from this workbook.");
   const candidates = sheets.flatMap((sheet) => {
     const matrix: RawRow[] = [];
     const displayRows: string[][] = [];
@@ -92,10 +114,20 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
         const cell = row.getCell(i);
         const value = cleanCell(cell.value);
         values.push(value);
-        display.push(cell.text?.trim() || (value === null || value === undefined ? "" : String(value)));
+        display.push(cellDisplayText(cell, value));
       }
-      matrix.push(values);
-      displayRows.push(display);
+      while (
+        values.length > 0 &&
+        (values[values.length - 1] === "" || values[values.length - 1] === null || values[values.length - 1] === undefined) &&
+        !display[values.length - 1]
+      ) {
+        values.pop();
+        display.pop();
+      }
+      if (values.length > 0) {
+        matrix.push(values);
+        displayRows.push(display);
+      }
     });
     try {
       const table = finalizeTable(matrix, headerHints);
@@ -104,7 +136,7 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
       return [];
     }
   });
-  if (!candidates.length) throw new Error("Could not detect a header row in any visible worksheet.");
+  if (!candidates.length) throw invalidSpreadsheet("Could not detect a header row in any visible worksheet.");
   const hintKeys = headerHints.map(normalizeHeader).filter((hint) => hint.length >= 3);
   const score = (headers: string[]) => headers.reduce((total, header) => {
     const normalized = normalizeHeader(header);
@@ -116,7 +148,7 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
   const selected = requestedSheet
     ? candidates.find((candidate) => candidate.sheet.name === requestedSheet)
     : candidates.find((candidate) => candidate.sheet.name.toLowerCase() === options?.preferredSheet?.toLowerCase()) ?? [...candidates].sort((a, b) => score(b.table.headers) - score(a.table.headers))[0];
-  if (!selected) throw new Error("The selected worksheet could not be read.");
+  if (!selected) throw invalidSpreadsheet("The selected worksheet could not be read.");
   const headers = selected.table.headers;
   const rowData = selected.displayRows.slice(selected.table.headerRowIndex + 1)
     .filter((row) => row.some((cell) => String(cell ?? "").trim()));
@@ -157,7 +189,7 @@ function finalizeTable(matrix: RawRow[], headerHints: string[] = []): FinalizedT
     }
   }
   }
-  if (headerIndex === -1) throw new Error("Could not detect a header row in the uploaded file");
+  if (headerIndex === -1) throw invalidSpreadsheet("Could not detect a header row in the uploaded file");
 
   const headerRow = matrix[headerIndex];
   const width = Math.max(...matrix.slice(headerIndex).map((r) => r.length));
@@ -269,12 +301,28 @@ export function parseMonthName(value: unknown): number | null {
 
 export function parseMonthYear(value: unknown): { year: number; month: number } | null {
   if (value === null || value === undefined || value === "") return null;
-  if (value instanceof Date) return { year: value.getFullYear(), month: value.getMonth() + 1 };
+  if (value instanceof Date) {
+    if (!isValid(value)) return null;
+    const isUtcMidnight =
+      value.getUTCHours() === 0 &&
+      value.getUTCMinutes() === 0 &&
+      value.getUTCSeconds() === 0 &&
+      value.getUTCMilliseconds() === 0;
+    return isUtcMidnight
+      ? { year: value.getUTCFullYear(), month: value.getUTCMonth() + 1 }
+      : { year: value.getFullYear(), month: value.getMonth() + 1 };
+  }
   const str = String(value).trim();
   const iso = /^(\d{4})-(\d{1,2})/.exec(str);
-  if (iso) return { year: Number(iso[1]), month: Number(iso[2]) };
+  if (iso) {
+    const month = Number(iso[2]);
+    return month >= 1 && month <= 12 ? { year: Number(iso[1]), month } : null;
+  }
   const slash = /^(\d{1,2})\/(\d{4})$/.exec(str);
-  if (slash) return { year: Number(slash[2]), month: Number(slash[1]) };
+  if (slash) {
+    const month = Number(slash[1]);
+    return month >= 1 && month <= 12 ? { year: Number(slash[2]), month } : null;
+  }
   const monthYear = /^([A-Za-z]{3,9})[,\s-]+(\d{4})$/.exec(str);
   if (monthYear) {
     const idx = MONTH_ABBREVIATIONS.indexOf(monthYear[1].slice(0, 3).toLowerCase());
