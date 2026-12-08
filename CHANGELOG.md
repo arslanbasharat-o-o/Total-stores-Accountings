@@ -20,6 +20,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 ### Fixed
 
 - Save edited bill billing periods, block duplicate active rent bills per store and month, and prevent multiple active recurring rent templates for one store.
+- Keep date-only bill edits on the selected calendar day across the business time zone.
 - Pin a patched archive reader for spreadsheet uploads.
 - Fix chronological due-date sorting and out-of-range page clamping on Bills and Payments, fix `Unmatched only` filtering for cash payments, handle nullable table column sorting on Stores and Employees, and wire client filters on Match payments and Bank statements.
 - Prevent concurrent confirmation replays in Get help and honor the active `Store supply user` naming in help guidance.
