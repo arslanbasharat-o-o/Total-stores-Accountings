@@ -18,6 +18,7 @@ const properCapitalization = new Set([
   "CSV",
   "Docker",
   "Drop",
+  "ESLint",
   "Git",
   "GitHub",
   "Linux",
@@ -32,6 +33,7 @@ const properCapitalization = new Set([
   "React",
   "SQLite",
   "Total",
+  "TypeScript",
   "USD",
   "Wireless",
   "XLSX",
@@ -72,28 +74,33 @@ function checkSubject(subject, source) {
 }
 
 if (eventName === "pull_request") {
-  checkSubject(event.pull_request.title, "Pull request title");
+  const pullRequest = event.pull_request;
+  checkSubject(pullRequest.title, "Pull request title");
 
-  const baseSha = event.pull_request.base.sha;
-  const headSha = event.pull_request.head.sha;
-  const commits = execFileSync(
-    "git",
-    ["log", "--format=%H%x09%s", `${baseSha}..${headSha}`],
-    { encoding: "utf8" },
-  )
-    .trim()
-    .split("\n")
-    .filter(Boolean);
+  if (pullRequest.user?.login === "dependabot[bot]") {
+    console.log("Skipping Dependabot-generated commit subjects; the squash subject is checked on push.");
+  } else {
+    const baseSha = pullRequest.base.sha;
+    const headSha = pullRequest.head.sha;
+    const commits = execFileSync(
+      "git",
+      ["log", "--format=%H%x09%s", `${baseSha}..${headSha}`],
+      { encoding: "utf8" },
+    )
+      .trim()
+      .split("\n")
+      .filter(Boolean);
 
-  const pullRequestCommits = commits.map((commit) => commit.slice(commit.indexOf("\t") + 1));
+    const pullRequestCommits = commits.map((commit) => commit.slice(commit.indexOf("\t") + 1));
 
-  if (pullRequestCommits.length === 0) {
-    failures.push("No pull request commits were found to check.");
+    if (pullRequestCommits.length === 0) {
+      failures.push("No pull request commits were found to check.");
+    }
+
+    pullRequestCommits.forEach((subject, index) => {
+      checkSubject(subject, `Commit ${index + 1}`);
+    });
   }
-
-  pullRequestCommits.forEach((subject, index) => {
-    checkSubject(subject, `Commit ${index + 1}`);
-  });
 } else if (eventName === "push") {
   const subject = event.head_commit?.message;
   if (subject) checkSubject(subject, "Pushed commit");
