@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "TZ=America/Chicago next dev -p 3000",
     "build": "TZ=America/Chicago next build",
-    "start": "TZ=America/Chicago next start -p 3000",
+    "start": "TZ=America/Chicago HOSTNAME=0.0.0.0 node .next/standalone/server.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "db:generate": "prisma generate",

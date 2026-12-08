@@ -83,5 +83,5 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-# `npm start` is `next start -p 3000` (see package.json).
+# `npm start` launches the generated standalone server (see package.json).
 CMD ["npm", "start"]
