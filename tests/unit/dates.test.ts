@@ -8,6 +8,7 @@ import {
   formatDate,
   formatDateRangeLabel,
   InvalidDateInputError,
+  parseDateInput,
   parseDateOnly,
   periodEnd,
   periodLabel,
@@ -83,6 +84,12 @@ describe("date range helpers", () => {
 });
 
 describe("business time zone formatting", () => {
+  it("keeps date-only API values on the selected business calendar day", () => {
+    const dueDate = parseDateInput("2026-12-01");
+    expect(toDateInput(dueDate)).toBe("2026-12-01");
+    expect(formatDate(dueDate)).toBe("Dec 1, 2026");
+  });
+
   it("formats timestamps using America/Chicago, including dates near midnight", () => {
     const lateChicagoEvening = new Date("2026-12-02T03:30:00.000Z");
     expect(formatDate(lateChicagoEvening)).toBe("Dec 1, 2026");

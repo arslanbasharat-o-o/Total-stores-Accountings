@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, readJson, searchParams, intParam, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
-import { resolveDateBounds } from "@/lib/dates";
+import { parseDateInput, resolveDateBounds } from "@/lib/dates";
 import { formatStoreAddress } from "@/lib/address";
 import { isUSState } from "@/lib/us-states";
 import { prisma } from "@/lib/db";
@@ -65,8 +65,8 @@ export const POST = withApi(async (req: NextRequest) => {
     billingYear: Number(body.billingYear),
     billingMonth: Number(body.billingMonth),
     invoiceNumber: (body.invoiceNumber as string | null) ?? null,
-    invoiceDate: body.invoiceDate ? new Date(String(body.invoiceDate)) : null,
-    dueDate: new Date(String(body.dueDate)),
+    invoiceDate: body.invoiceDate ? parseDateInput(String(body.invoiceDate)) : null,
+    dueDate: parseDateInput(String(body.dueDate)),
     description,
     amountCents: body.amountCents === undefined || body.amountCents === null || body.amountCents === "" ? null : Number(body.amountCents),
     source: (body.source as never) ?? "MANUAL",
