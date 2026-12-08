@@ -114,6 +114,11 @@ export function parseDateOnly(value: string | Date): Date {
   return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 12, 0, 0, 0);
 }
 
+/** Parse a date field without shifting date-only values across business time zones. */
+export function parseDateInput(value: string): Date {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? parseDateOnly(value) : new Date(value);
+}
+
 export function toDateInput(value: Date | string | null | undefined): string {
   if (!value) return "";
   const d = businessCalendarDate(value);

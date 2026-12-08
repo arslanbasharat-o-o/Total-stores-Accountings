@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, readJson } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
+import { parseDateInput } from "@/lib/dates";
 import { updatePayable } from "@/server/services/payables";
 import { getPayableDetail } from "@/server/services/payablesQuery";
 
@@ -25,9 +26,9 @@ export const PATCH = withApi<Ctx>(async (req: NextRequest, ctx) => {
       description: body.description === undefined ? undefined : String(body.description),
       billingYear: body.billingYear === undefined ? undefined : Number(body.billingYear),
       billingMonth: body.billingMonth === undefined ? undefined : Number(body.billingMonth),
-      dueDate: body.dueDate ? new Date(String(body.dueDate)) : undefined,
+      dueDate: body.dueDate ? parseDateInput(String(body.dueDate)) : undefined,
       invoiceNumber: body.invoiceNumber === undefined ? undefined : (body.invoiceNumber as string | null),
-      invoiceDate: body.invoiceDate === undefined ? undefined : body.invoiceDate ? new Date(String(body.invoiceDate)) : null,
+      invoiceDate: body.invoiceDate === undefined ? undefined : body.invoiceDate ? parseDateInput(String(body.invoiceDate)) : null,
       amountCents: body.amountCents === undefined ? undefined : Number(body.amountCents),
       vendorId: body.vendorId === undefined ? undefined : (body.vendorId as string | null),
       notes: body.notes === undefined ? undefined : (body.notes as string | null),
