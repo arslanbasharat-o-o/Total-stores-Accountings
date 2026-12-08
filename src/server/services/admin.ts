@@ -1,9 +1,9 @@
 import { rm } from "fs/promises";
-import path from "path";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
 import type { AuthUser } from "@/lib/auth/access";
+import { safeUploadPath } from "@/server/storage";
 
 export async function getCleanupSummary(companyId: string) {
   const workspace = await prisma.company.findUnique({ where: { id: companyId }, select: { id: true } });
@@ -24,14 +24,6 @@ export async function getCleanupSummary(companyId: string) {
     prisma.bankTransaction.count({ where: { bankAccount: { companyId } } }),
   ]);
   return { counts: { stores, employees, vendors, recurring, payables, payments, bankAccounts, statements, transactions, salaryImports, importDrafts } };
-}
-
-function safeUploadPath(storedPath: string): string | null {
-  const root = path.resolve(process.env.STORAGE_DIR ?? "./storage/uploads");
-  const absolute = path.resolve(process.cwd(), storedPath);
-  const relative = path.relative(root, absolute);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return null;
-  return absolute;
 }
 
 export async function cleanCompanyData(auth: AuthUser, companyId: string, confirmation: string) {

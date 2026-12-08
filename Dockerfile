@@ -65,7 +65,9 @@ COPY --from=builder /app/next.config.ts ./next.config.ts
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
+COPY --from=builder /app/.next/static ./.next/standalone/.next/static
 COPY --from=builder /app/public ./public
+COPY --from=builder /app/public ./.next/standalone/public
 COPY --from=builder /app/prisma ./prisma
 # The first-run bootstrap imports these shared modules at runtime.
 COPY --from=builder /app/src/lib/constants.ts ./src/lib/constants.ts

@@ -2,7 +2,21 @@ import { createHash, randomBytes } from "crypto";
 import { mkdir, readFile, unlink, writeFile } from "fs/promises";
 import path from "path";
 
-const STORAGE_ROOT = path.resolve(process.env.STORAGE_DIR ?? "./storage/uploads");
+function appRoot(): string {
+  const cwd = process.cwd();
+  return path.basename(cwd) === "standalone" && path.basename(path.dirname(cwd)) === ".next"
+    ? path.resolve(cwd, "../..")
+    : cwd;
+}
+
+function storageRoot(root = appRoot()): string {
+  return path.resolve(root, process.env.STORAGE_DIR ?? "./storage/uploads");
+}
+
+function isInsideRoot(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate);
+  return Boolean(relative && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
 
 function sanitize(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-120);
@@ -13,27 +27,36 @@ export async function saveUpload(
   fileName: string,
   category: string,
 ): Promise<{ storedPath: string; hash: string }> {
+  const root = appRoot();
+  const dir = path.join(storageRoot(root), category);
   const hash = createHash("sha256").update(buffer).digest("hex");
-  const dir = path.join(STORAGE_ROOT, category);
   await mkdir(dir, { recursive: true });
   const storedName = `${Date.now()}-${randomBytes(4).toString("hex")}-${sanitize(fileName)}`;
   const absolute = path.join(dir, storedName);
   await writeFile(absolute, buffer);
-  const relative = path.relative(process.cwd(), absolute);
-  return { storedPath: relative, hash };
+  return { storedPath: path.relative(root, absolute), hash };
 }
 
 export async function readUpload(storedPath: string): Promise<Buffer> {
   return readFile(resolveUpload(storedPath));
 }
 
-function resolveUpload(storedPath: string): string {
-  const absolute = path.resolve(process.cwd(), storedPath);
-  const relative = path.relative(STORAGE_ROOT, absolute);
-  if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-    throw new Error("Upload path is outside the configured storage directory");
+export function resolveUpload(storedPath: string): string {
+  const root = appRoot();
+  const uploadsRoot = storageRoot(root);
+  for (const base of [root, uploadsRoot]) {
+    const candidate = path.resolve(base, storedPath);
+    if (isInsideRoot(uploadsRoot, candidate)) return candidate;
   }
-  return absolute;
+  throw new Error("Upload path is outside the configured storage directory");
+}
+
+export function safeUploadPath(storedPath: string): string | null {
+  try {
+    return resolveUpload(storedPath);
+  } catch {
+    return null;
+  }
 }
 
 /** Remove a just-uploaded file if its database import did not retain it. */
