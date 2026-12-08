@@ -156,7 +156,7 @@ export async function parseSpreadsheet(buffer: Buffer, fileName: string, headerH
       ? rawMatrices.find((entry) => entry.sheet.name === requestedSheet)
       : rawMatrices[0]);
     if (fallbackSource) {
-      const sampleText = fallbackSource.displayRows.slice(0, 120).map((r) => r.join("\t")).join("\n");
+      const sampleText = fallbackSource.displayRows.map((r) => r.join("\t")).join("\n");
       const aiTable = await extractSpreadsheetWithAI(sampleText, headerHints);
       if (aiTable) {
         return { ...aiTable, sheetName: fallbackSource.sheet.name, sheetNames };

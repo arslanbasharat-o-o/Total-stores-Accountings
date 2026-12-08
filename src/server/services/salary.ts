@@ -939,10 +939,22 @@ export async function confirmSalaryImport(
         if (!resolvedEmployee) {
           const existingEmp = await tx.employee.findUnique({
             where: { employeeNumber: empKey },
-            select: { id: true, employeeNumber: true, name: true },
+            select: {
+              id: true,
+              employeeNumber: true,
+              name: true,
+              store: { select: { companyId: true } },
+              storeAssignments: { select: { store: { select: { companyId: true } } } },
+            },
           });
-          if (existingEmp) {
-            resolvedEmployee = existingEmp;
+          const belongsToCompany = existingEmp
+            ? existingEmp.store?.companyId === input.companyId || existingEmp.storeAssignments.some((a) => a.store.companyId === input.companyId)
+            : false;
+          if (existingEmp && !belongsToCompany) {
+            throw new ApiError(409, `Employee number ${empKey} is already used by another workspace`, "employee_conflict");
+          }
+          if (existingEmp && belongsToCompany) {
+            resolvedEmployee = { id: existingEmp.id, employeeNumber: existingEmp.employeeNumber, name: existingEmp.name };
           } else {
             const startDate = new Date(Date.UTC(row.periodYear, row.periodMonth - 1, 1, 18));
             const created = await tx.employee.create({

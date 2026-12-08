@@ -413,34 +413,38 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         if (hasDetails) importedDetailStores.add(created.id);
       } else if (input.entity === "employees") {
         const name = text(get("name"));
-        const store = text(get("store"))
-          ? await resolveOrEnhanceStore(get("store"), warnings)
-          : input.defaultStoreId
-            ? findNamed(stores, input.defaultStoreId, "Store")
-            : findNamed(stores, get("store"), "Store");
         if (!name) throw new ApiError(400, "Employee name is required", "invalid");
-        const employeeNumber = text(get("employeeNumber")) || stableImportCode(input.companyId, `${store.id}|${text(get("email")) || name}`, "SHEET-EMP");
-        const duplicate = await prisma.employee.findUnique({ where: { employeeNumber }, select: { id: true } });
-        if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Employee number ${employeeNumber} already exists` }); continue; }
         const hourlyRateCents = amountValue(get("hourlyRate"), "Hourly rate");
         const fixedSalaryCents = amountValue(get("fixedSalary"), "Monthly salary");
         const inferredSalaryType = text(get("salaryType")) || (hourlyRateCents !== null ? "HOURLY" : "FIXED");
+        const status = enumChoice(get("status"), { active: "ACTIVE", leave: "ON_LEAVE", onleave: "ON_LEAVE", terminated: "TERMINATED", inactive: "TERMINATED" }, "ACTIVE");
+        const salaryType = enumChoice(inferredSalaryType, { hourly: "HOURLY", hourlybased: "HOURLY", fixed: "FIXED", salary: "FIXED", monthly: "FIXED" }, "FIXED");
+        const paymentMethod = text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null;
+        const employmentStartDate = dateValue(get("employmentStartDate"), "Employment start date");
         const privateEmployeeFields = Object.fromEntries(
           (["ssn", "dateOfBirth", "bankAccount", "bankRouting"] as const).flatMap((field) => {
             const value = text(get(field));
             return input.mapping[field] === undefined || !value ? [] : [[field, value]];
           }),
         );
+        const store = text(get("store"))
+          ? await resolveOrEnhanceStore(get("store"), warnings)
+          : input.defaultStoreId
+            ? findNamed(stores, input.defaultStoreId, "Store")
+            : findNamed(stores, get("store"), "Store");
+        const employeeNumber = text(get("employeeNumber")) || stableImportCode(input.companyId, `${store.id}|${text(get("email")) || name}`, "SHEET-EMP");
+        const duplicate = await prisma.employee.findUnique({ where: { employeeNumber }, select: { id: true } });
+        if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Employee number ${employeeNumber} already exists` }); continue; }
         await createEmployee(user, {
           name, storeId: store.id, employeeNumber, email: text(get("email")), phone: text(get("phone")),
           address: text(get("address")),
-          status: enumChoice(get("status"), { active: "ACTIVE", leave: "ON_LEAVE", onleave: "ON_LEAVE", terminated: "TERMINATED", inactive: "TERMINATED" }, "ACTIVE"),
-          salaryType: enumChoice(inferredSalaryType, { hourly: "HOURLY", hourlybased: "HOURLY", fixed: "FIXED", salary: "FIXED", monthly: "FIXED" }, "FIXED"),
-          fixedSalaryCents, hourlyRateCents, paymentMethod: text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null,
+          status,
+          salaryType,
+          fixedSalaryCents, hourlyRateCents, paymentMethod,
           bankName: text(get("bankName")),
           payrollRef: text(get("payrollRef")), bankAccountLast4: text(get("bankAccountLast4")),
           ...privateEmployeeFields,
-          employmentStartDate: dateValue(get("employmentStartDate"), "Employment start date"), notes: text(get("notes")),
+          employmentStartDate, notes: text(get("notes")),
         });
       } else if (input.entity === "storeDetails" || input.entity === "paymentDetails") {
         const address = text(get("storeAddress"));
@@ -458,7 +462,6 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
           continue;
         }
       } else if (input.entity === "recurring") {
-        const store = await resolveOrEnhanceStore(get("store"), warnings);
         const category = findNamed(categories, get("category"), "Category");
         const name = text(get("name"));
         if (!name) throw new ApiError(400, "Expense name is required", "invalid");
@@ -469,22 +472,25 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         const defaultAmountCents = amountValue(get("amount"), "Default amount", expenseType === "FIXED");
         const startDate = dateValue(get("startDate"), "Start date", true)!;
         const startDateOnly = parseDateOnly(startDate);
+        const endDate = dateValue(get("endDate"), "End date");
+        const paymentMethod = text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null;
+        const active = parseBoolean(get("active"));
+        const dueDayText = text(get("dueDay"));
+        const dueDay = Number(dueDayText);
+        if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) throw new ApiError(400, "Due day must be from 1 to 31", "invalid_due_day");
+        const store = await resolveOrEnhanceStore(get("store"), warnings);
         const duplicate = await prisma.recurringExpenseTemplate.findFirst({
           where: { companyId: input.companyId, storeId: store.id, categoryId: category.id, vendorId, frequency: frequency as never, name: { equals: name, mode: "insensitive" }, startDate: startDateOnly },
           select: { id: true },
         });
         if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Recurring expense “${name}” already exists for this store` }); continue; }
-        const dueDayText = text(get("dueDay"));
-        const dueDay = Number(dueDayText);
-        if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) throw new ApiError(400, "Due day must be from 1 to 31", "invalid_due_day");
         await createRecurring(user, {
           companyId: input.companyId, storeId: store.id, categoryId: category.id, vendorId, bankAccountId, name, expenseType,
-          defaultAmountCents, frequency, dueDay, startDate, endDate: dateValue(get("endDate"), "End date"),
-          paymentMethod: text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null,
-          accountReference: text(get("accountReference")), expectedDescription: text(get("expectedDescription")), notes: text(get("notes")), active: parseBoolean(get("active")),
+          defaultAmountCents, frequency, dueDay, startDate, endDate,
+          paymentMethod,
+          accountReference: text(get("accountReference")), expectedDescription: text(get("expectedDescription")), notes: text(get("notes")), active,
         });
       } else if (input.entity === "payables") {
-        const store = await resolveOrEnhanceStore(get("store"), warnings);
         const description = text(get("description"));
         if (!description) throw new ApiError(400, "Bill description is required", "invalid");
         const rawCategory = text(get("category"));
@@ -503,6 +509,18 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
             categories,
           }) ?? (input.enhance ? categories.find((c) => c.code === "OTHER") ?? categories[0] ?? null : null) ?? findNamed(categories, rawCategory, "Category");
         }
+        const dueDate = dateValue(get("dueDate"), "Due date", true)!;
+        const invoiceNumber = text(get("invoiceNumber")) || null;
+        const vendorId = text(get("vendor")) ? findNamed(vendors, get("vendor"), "Vendor").id : null;
+        const amountCents = amountValue(get("amount"), "Amount");
+        const due = new Date(dueDate);
+        const period = parseMonthYear(get("billingPeriod"));
+        const monthText = text(get("billingMonth"));
+        const monthNumber = monthText ? (Number(monthText) || parseMonthName(monthText)) : period?.month ?? due.getMonth() + 1;
+        const yearNumber = text(get("billingYear")) ? Number(get("billingYear")) : period?.year ?? due.getFullYear();
+        if (!monthNumber || monthNumber < 1 || monthNumber > 12 || !yearNumber || !Number.isInteger(yearNumber)) throw new ApiError(400, "Billing month or year is invalid", "invalid_period");
+        const invoiceDate = dateValue(get("invoiceDate"), "Invoice date");
+        const store = await resolveOrEnhanceStore(get("store"), warnings);
         let verifiedStore = verifiedStoreCache.get(store.id);
         if (!verifiedStore) {
           verifiedStore = await verifyStoreAddressWithAI(store);
@@ -523,26 +541,16 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         if (!verifiedStore.verification.verified) {
           warnings.push(`Store address for ${store.name} needs review: missing ${verifiedStore.verification.issues.join(", ")}.`);
         }
-        const dueDate = dateValue(get("dueDate"), "Due date", true)!;
-        const invoiceNumber = text(get("invoiceNumber")) || null;
-        const vendorId = text(get("vendor")) ? findNamed(vendors, get("vendor"), "Vendor").id : null;
         const employeeId = text(get("employee")) ? findNamed(employees.filter((employee) => employee.storeId === store.id), get("employee"), "Employee").id : null;
         if (invoiceNumber) {
           const duplicate = await prisma.payable.findFirst({ where: { companyId: input.companyId, storeId: store.id, invoiceNumber: { equals: invoiceNumber, mode: "insensitive" }, vendorId }, select: { id: true } });
           if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Invoice ${invoiceNumber} already exists for this store and vendor` }); continue; }
         }
-        const due = new Date(dueDate);
-        const period = parseMonthYear(get("billingPeriod"));
-        const monthText = text(get("billingMonth"));
-        const monthNumber = monthText ? (Number(monthText) || parseMonthName(monthText)) : period?.month ?? due.getMonth() + 1;
-        const yearNumber = text(get("billingYear")) ? Number(get("billingYear")) : period?.year ?? due.getFullYear();
-        if (!monthNumber || monthNumber < 1 || monthNumber > 12 || !yearNumber || !Number.isInteger(yearNumber)) throw new ApiError(400, "Billing month or year is invalid", "invalid_period");
-        const invoiceDate = dateValue(get("invoiceDate"), "Invoice date");
         await createPayable(user, {
           companyId: input.companyId, storeId: store.id, categoryId: category.id, vendorId, employeeId,
           billingYear: yearNumber, billingMonth: monthNumber, invoiceNumber,
           invoiceDate: invoiceDate ? parseDateOnly(invoiceDate) : null,
-          dueDate: parseDateOnly(dueDate), description, amountCents: amountValue(get("amount"), "Amount"), source: "MANUAL", notes: text(get("notes")) || null,
+          dueDate: parseDateOnly(dueDate), description, amountCents, source: "MANUAL", notes: text(get("notes")) || null,
         });
       } else {
         const payableText = text(get("payable"));
