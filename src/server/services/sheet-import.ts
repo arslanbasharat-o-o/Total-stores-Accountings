@@ -12,13 +12,14 @@ import { createPayable } from "@/server/services/payables";
 import { recordPayment } from "@/server/services/payments";
 import { getStoreBusinessDetails, mergeStoreBusinessDetails, parseStoreRent } from "@/server/services/store-business-profile";
 import { isUSState, normalizeUSState } from "@/lib/us-states";
-import { parseStoreAddress, verifyStoreAddressFields } from "@/lib/address";
+import { addressMatchKey, findMatchingStore, parseStoreAddress, verifyStoreAddressFields } from "@/lib/address";
 import {
   classifyAndVerifyStoreAddressesWithAI,
   classifyBillCategoryWithAI,
   verifyStoreAddressWithAI,
   type ClassifiedStoreAddress,
 } from "@/server/ai/address";
+import { resolveStoresWithAI } from "@/server/ai/import-enhancer";
 import { IMPORT_FIELDS, STORE_DETAIL_FIELDS, type ImportEntity } from "@/lib/imports";
 
 const PERMISSION_BY_ENTITY: Record<ImportEntity, string> = {
@@ -40,6 +41,7 @@ export interface SheetImportInput {
   rows: unknown[][];
   mapping: Record<string, number>;
   defaultStoreId?: string;
+  enhance?: boolean;
 }
 
 interface RowResult {
@@ -129,46 +131,28 @@ function findNamed<T extends { id: string; name: string }>(items: T[], value: un
   return matches[0];
 }
 
-function addressKey(value: string) {
-  return value.toLowerCase()
-    .replace(/\b(st|street)\b/g, "street")
-    .replace(/\b(rd|road)\b/g, "road")
-    .replace(/\b(ave|avenue)\b/g, "avenue")
-    .replace(/\b(blvd|boulevard)\b/g, "boulevard")
-    .replace(/\b(dr|drive)\b/g, "drive")
-    .replace(/\b(ln|lane)\b/g, "lane")
-    .replace(/\b(ct|court)\b/g, "court")
-    .replace(/\b(hwy|highway)\b/g, "highway")
-    .replace(/\b(pkwy|parkway)\b/g, "parkway")
-    .replace(/\b(n|north)\b/g, "north")
-    .replace(/\b(s|south)\b/g, "south")
-    .replace(/\b(e|east)\b/g, "east")
-    .replace(/\b(w|west)\b/g, "west")
-    .replace(/[^a-z0-9]/g, "");
-}
-
 function resolveStoreByAddress(
   stores: { id: string; name: string; addressLine1: string | null; addressLine2: string | null; city: string | null; state: string | null; postalCode: string | null }[],
   address: string,
   exactOnly = false,
 ) {
-  const wanted = addressKey(address);
+  const wanted = addressMatchKey(address);
   if (!wanted) throw new ApiError(400, "Store address is required to match this row", "invalid_store_address");
   const matches = stores.filter((store) => {
     const parts = [store.addressLine1, store.addressLine2, store.city, store.state, store.postalCode].filter(Boolean) as string[];
-    const combined = addressKey(parts.join(" "));
+    const combined = addressMatchKey(parts.join(" "));
     if (!combined) return false;
     if (exactOnly) {
       if (!store.addressLine1) return false;
-      const streetOnly = addressKey(store.addressLine1);
-      const withoutUnit = addressKey([store.addressLine1, store.city, store.state, store.postalCode].filter(Boolean).join(" "));
+      const streetOnly = addressMatchKey(store.addressLine1);
+      const withoutUnit = addressMatchKey([store.addressLine1, store.city, store.state, store.postalCode].filter(Boolean).join(" "));
       return wanted === combined || wanted === streetOnly || (!store.addressLine2 && wanted === withoutUnit);
     }
     if (combined === wanted || combined.includes(wanted) || wanted.includes(combined)) return true;
-    const street = addressKey(store.addressLine1 ?? "");
-    const city = addressKey(store.city ?? "");
-    const state = addressKey(store.state ?? "");
-    const postalCode = addressKey(store.postalCode ?? "");
+    const street = addressMatchKey(store.addressLine1 ?? "");
+    const city = addressMatchKey(store.city ?? "");
+    const state = addressMatchKey(store.state ?? "");
+    const postalCode = addressMatchKey(store.postalCode ?? "");
     return Boolean(
       street &&
       wanted.includes(street) &&
@@ -239,6 +223,69 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
     }
   }
   const verifiedStoreCache = new Map<string, ClassifiedStoreAddress>();
+  const aiStoreResolutions = input.enhance && ["employees", "recurring", "payables"].includes(input.entity) && input.mapping.store !== undefined
+    ? await resolveStoresWithAI({
+        storeTexts: input.rows.flatMap((row) => {
+          const rawStore = text(selected(row, input.mapping, "store"));
+          if (!rawStore || findMatchingStore(stores, rawStore)) return [];
+          return [rawStore];
+        }),
+        stores,
+      })
+    : new Map();
+
+  const resolveOrEnhanceStore = async (rawStoreValue: unknown, rowWarnings: string[]): Promise<(typeof stores)[number]> => {
+    const rawStore = text(rawStoreValue);
+    if (!rawStore) throw new ApiError(400, "Store is required", "invalid");
+    try {
+      return findNamed(stores, rawStore, "Store");
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === "unmatched_reference")) throw err;
+    }
+    const matched = findMatchingStore(stores, rawStore);
+    if (matched) return matched;
+    const aiMatch = aiStoreResolutions.get(rawStore);
+    if (aiMatch?.matchedStoreId) {
+      const byAi = stores.find((s) => s.id === aiMatch.matchedStoreId);
+      if (byAi) return byAi;
+    }
+    if (input.enhance && hasPermission(user, PERMISSIONS.STORE_MANAGE) && user.storeIds.length === 0) {
+      const parsed = parseStoreAddress({ rawAddress: rawStore });
+      const cleanName = aiMatch?.name || parsed.name || parsed.addressLine1 || rawStore;
+      const addressLine1 = aiMatch?.addressLine1 || parsed.addressLine1 || rawStore;
+      const city = aiMatch?.city || parsed.city;
+      const state = aiMatch?.state || parsed.state;
+      const postalCode = aiMatch?.postalCode || parsed.postalCode;
+      const code = stableImportCode(input.companyId, addressLine1 || cleanName, "ST");
+      const created = await createStore(user, {
+        companyId: input.companyId,
+        code,
+        name: cleanName,
+        addressLine1,
+        city,
+        state,
+        postalCode,
+        status: "ACTIVE",
+      });
+      const entry = {
+        id: created.id,
+        name: created.name,
+        code,
+        storeNumber: null,
+        currency: "USD",
+        addressLine1: addressLine1 || null,
+        addressLine2: null,
+        city: city || null,
+        state: state || null,
+        postalCode: postalCode || null,
+      };
+      stores.push(entry);
+      rowWarnings.push(`Added store "${entry.name}".`);
+      return entry;
+    }
+    const fallback = resolveStoreByAddress(stores, rawStore, false);
+    return stores.find((item) => item.id === fallback.id)!;
+  };
 
   const results: RowResult[] = [];
   const importedDetailStores = new Set<string>();
@@ -276,15 +323,15 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         const name = text(get("name")) || classified.addressLine1 || address || text(get("code"));
         if (!name) throw new ApiError(400, "Enter a store address, name, or code", "invalid");
         const suppliedId = text(get("code")) || text(get("storeNumber"));
-        const code = (suppliedId || stableImportCode(input.companyId, `${addressKey(address || name)}|${state}|${classified.postalCode || text(get("postalCode"))}`, "SHEET")).toUpperCase();
-        const addressId = addressKey(address);
-        const line1Id = addressKey(classified.addressLine1);
+        const code = (suppliedId || stableImportCode(input.companyId, `${addressMatchKey(address || name)}|${state}|${classified.postalCode || text(get("postalCode"))}`, "SHEET")).toUpperCase();
+        const addressId = addressMatchKey(address);
+        const line1Id = addressMatchKey(classified.addressLine1);
         const matches = stores.filter((store) =>
           store.code.toUpperCase() === code || (suppliedId && key(store.storeNumber) === key(suppliedId)) ||
           ((addressId || line1Id) && (!state || !store.state || normalizeUSState(store.state) === state) &&
             [[store.addressLine1], [store.addressLine1, store.city, store.state, store.postalCode]]
               .some((parts) => {
-                const candidateKey = addressKey(parts.filter(Boolean).join(" "));
+                const candidateKey = addressMatchKey(parts.filter(Boolean).join(" "));
                 return Boolean(candidateKey && (candidateKey === addressId || (line1Id && candidateKey === line1Id)));
               })),
         );
@@ -366,34 +413,38 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         if (hasDetails) importedDetailStores.add(created.id);
       } else if (input.entity === "employees") {
         const name = text(get("name"));
-        const store = text(get("store"))
-          ? findNamed(stores, get("store"), "Store")
-          : input.defaultStoreId
-            ? findNamed(stores, input.defaultStoreId, "Store")
-            : findNamed(stores, get("store"), "Store");
         if (!name) throw new ApiError(400, "Employee name is required", "invalid");
-        const employeeNumber = text(get("employeeNumber")) || stableImportCode(input.companyId, `${store.id}|${text(get("email")) || name}`, "SHEET-EMP");
-        const duplicate = await prisma.employee.findUnique({ where: { employeeNumber }, select: { id: true } });
-        if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Employee number ${employeeNumber} already exists` }); continue; }
         const hourlyRateCents = amountValue(get("hourlyRate"), "Hourly rate");
         const fixedSalaryCents = amountValue(get("fixedSalary"), "Monthly salary");
         const inferredSalaryType = text(get("salaryType")) || (hourlyRateCents !== null ? "HOURLY" : "FIXED");
+        const status = enumChoice(get("status"), { active: "ACTIVE", leave: "ON_LEAVE", onleave: "ON_LEAVE", terminated: "TERMINATED", inactive: "TERMINATED" }, "ACTIVE");
+        const salaryType = enumChoice(inferredSalaryType, { hourly: "HOURLY", hourlybased: "HOURLY", fixed: "FIXED", salary: "FIXED", monthly: "FIXED" }, "FIXED");
+        const paymentMethod = text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null;
+        const employmentStartDate = dateValue(get("employmentStartDate"), "Employment start date");
         const privateEmployeeFields = Object.fromEntries(
           (["ssn", "dateOfBirth", "bankAccount", "bankRouting"] as const).flatMap((field) => {
             const value = text(get(field));
             return input.mapping[field] === undefined || !value ? [] : [[field, value]];
           }),
         );
+        const store = text(get("store"))
+          ? await resolveOrEnhanceStore(get("store"), warnings)
+          : input.defaultStoreId
+            ? findNamed(stores, input.defaultStoreId, "Store")
+            : findNamed(stores, get("store"), "Store");
+        const employeeNumber = text(get("employeeNumber")) || stableImportCode(input.companyId, `${store.id}|${text(get("email")) || name}`, "SHEET-EMP");
+        const duplicate = await prisma.employee.findUnique({ where: { employeeNumber }, select: { id: true } });
+        if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Employee number ${employeeNumber} already exists` }); continue; }
         await createEmployee(user, {
           name, storeId: store.id, employeeNumber, email: text(get("email")), phone: text(get("phone")),
           address: text(get("address")),
-          status: enumChoice(get("status"), { active: "ACTIVE", leave: "ON_LEAVE", onleave: "ON_LEAVE", terminated: "TERMINATED", inactive: "TERMINATED" }, "ACTIVE"),
-          salaryType: enumChoice(inferredSalaryType, { hourly: "HOURLY", hourlybased: "HOURLY", fixed: "FIXED", salary: "FIXED", monthly: "FIXED" }, "FIXED"),
-          fixedSalaryCents, hourlyRateCents, paymentMethod: text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null,
+          status,
+          salaryType,
+          fixedSalaryCents, hourlyRateCents, paymentMethod,
           bankName: text(get("bankName")),
           payrollRef: text(get("payrollRef")), bankAccountLast4: text(get("bankAccountLast4")),
           ...privateEmployeeFields,
-          employmentStartDate: dateValue(get("employmentStartDate"), "Employment start date"), notes: text(get("notes")),
+          employmentStartDate, notes: text(get("notes")),
         });
       } else if (input.entity === "storeDetails" || input.entity === "paymentDetails") {
         const address = text(get("storeAddress"));
@@ -411,7 +462,6 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
           continue;
         }
       } else if (input.entity === "recurring") {
-        const store = findNamed(stores, get("store"), "Store");
         const category = findNamed(categories, get("category"), "Category");
         const name = text(get("name"));
         if (!name) throw new ApiError(400, "Expense name is required", "invalid");
@@ -422,43 +472,55 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         const defaultAmountCents = amountValue(get("amount"), "Default amount", expenseType === "FIXED");
         const startDate = dateValue(get("startDate"), "Start date", true)!;
         const startDateOnly = parseDateOnly(startDate);
+        const endDate = dateValue(get("endDate"), "End date");
+        const paymentMethod = text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null;
+        const active = parseBoolean(get("active"));
+        const dueDayText = text(get("dueDay"));
+        const dueDay = Number(dueDayText);
+        if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) throw new ApiError(400, "Due day must be from 1 to 31", "invalid_due_day");
+        const store = await resolveOrEnhanceStore(get("store"), warnings);
         const duplicate = await prisma.recurringExpenseTemplate.findFirst({
           where: { companyId: input.companyId, storeId: store.id, categoryId: category.id, vendorId, frequency: frequency as never, name: { equals: name, mode: "insensitive" }, startDate: startDateOnly },
           select: { id: true },
         });
         if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Recurring expense “${name}” already exists for this store` }); continue; }
-        const dueDayText = text(get("dueDay"));
-        const dueDay = Number(dueDayText);
-        if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) throw new ApiError(400, "Due day must be from 1 to 31", "invalid_due_day");
         await createRecurring(user, {
           companyId: input.companyId, storeId: store.id, categoryId: category.id, vendorId, bankAccountId, name, expenseType,
-          defaultAmountCents, frequency, dueDay, startDate, endDate: dateValue(get("endDate"), "End date"),
-          paymentMethod: text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null,
-          accountReference: text(get("accountReference")), expectedDescription: text(get("expectedDescription")), notes: text(get("notes")), active: parseBoolean(get("active")),
+          defaultAmountCents, frequency, dueDay, startDate, endDate,
+          paymentMethod,
+          accountReference: text(get("accountReference")), expectedDescription: text(get("expectedDescription")), notes: text(get("notes")), active,
         });
       } else if (input.entity === "payables") {
-        const rawStore = text(get("store"));
-        let store: (typeof stores)[number];
-        try {
-          store = findNamed(stores, rawStore, "Store");
-        } catch (err) {
-          if (err instanceof ApiError && err.code === "unmatched_reference" && rawStore) {
-            const matched = resolveStoreByAddress(stores, rawStore, false);
-            store = stores.find((item) => item.id === matched.id)!;
-          } else {
-            throw err;
-          }
-        }
         const description = text(get("description"));
         if (!description) throw new ApiError(400, "Bill description is required", "invalid");
         const rawCategory = text(get("category"));
-        const category = rawCategory
-          ? findNamed(categories, rawCategory, "Category")
-          : await classifyBillCategoryWithAI({
-              description,
-              vendorName: text(get("vendor")) || null,
-              categories,
-            }) ?? findNamed(categories, rawCategory, "Category");
+        let category: (typeof categories)[number] | null = null;
+        if (rawCategory) {
+          try {
+            category = findNamed(categories, rawCategory, "Category");
+          } catch (err) {
+            if (!input.enhance || !(err instanceof ApiError && err.code === "unmatched_reference")) throw err;
+          }
+        }
+        if (!category) {
+          category = await classifyBillCategoryWithAI({
+            description: rawCategory ? `${rawCategory} — ${description}` : description,
+            vendorName: text(get("vendor")) || null,
+            categories,
+          }) ?? (input.enhance ? categories.find((c) => c.code === "OTHER") ?? categories[0] ?? null : null) ?? findNamed(categories, rawCategory, "Category");
+        }
+        const dueDate = dateValue(get("dueDate"), "Due date", true)!;
+        const invoiceNumber = text(get("invoiceNumber")) || null;
+        const vendorId = text(get("vendor")) ? findNamed(vendors, get("vendor"), "Vendor").id : null;
+        const amountCents = amountValue(get("amount"), "Amount");
+        const due = new Date(dueDate);
+        const period = parseMonthYear(get("billingPeriod"));
+        const monthText = text(get("billingMonth"));
+        const monthNumber = monthText ? (Number(monthText) || parseMonthName(monthText)) : period?.month ?? due.getMonth() + 1;
+        const yearNumber = text(get("billingYear")) ? Number(get("billingYear")) : period?.year ?? due.getFullYear();
+        if (!monthNumber || monthNumber < 1 || monthNumber > 12 || !yearNumber || !Number.isInteger(yearNumber)) throw new ApiError(400, "Billing month or year is invalid", "invalid_period");
+        const invoiceDate = dateValue(get("invoiceDate"), "Invoice date");
+        const store = await resolveOrEnhanceStore(get("store"), warnings);
         let verifiedStore = verifiedStoreCache.get(store.id);
         if (!verifiedStore) {
           verifiedStore = await verifyStoreAddressWithAI(store);
@@ -479,26 +541,16 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         if (!verifiedStore.verification.verified) {
           warnings.push(`Store address for ${store.name} needs review: missing ${verifiedStore.verification.issues.join(", ")}.`);
         }
-        const dueDate = dateValue(get("dueDate"), "Due date", true)!;
-        const invoiceNumber = text(get("invoiceNumber")) || null;
-        const vendorId = text(get("vendor")) ? findNamed(vendors, get("vendor"), "Vendor").id : null;
         const employeeId = text(get("employee")) ? findNamed(employees.filter((employee) => employee.storeId === store.id), get("employee"), "Employee").id : null;
         if (invoiceNumber) {
           const duplicate = await prisma.payable.findFirst({ where: { companyId: input.companyId, storeId: store.id, invoiceNumber: { equals: invoiceNumber, mode: "insensitive" }, vendorId }, select: { id: true } });
           if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Invoice ${invoiceNumber} already exists for this store and vendor` }); continue; }
         }
-        const due = new Date(dueDate);
-        const period = parseMonthYear(get("billingPeriod"));
-        const monthText = text(get("billingMonth"));
-        const monthNumber = monthText ? (Number(monthText) || parseMonthName(monthText)) : period?.month ?? due.getMonth() + 1;
-        const yearNumber = text(get("billingYear")) ? Number(get("billingYear")) : period?.year ?? due.getFullYear();
-        if (!monthNumber || monthNumber < 1 || monthNumber > 12 || !yearNumber || !Number.isInteger(yearNumber)) throw new ApiError(400, "Billing month or year is invalid", "invalid_period");
-        const invoiceDate = dateValue(get("invoiceDate"), "Invoice date");
         await createPayable(user, {
           companyId: input.companyId, storeId: store.id, categoryId: category.id, vendorId, employeeId,
           billingYear: yearNumber, billingMonth: monthNumber, invoiceNumber,
           invoiceDate: invoiceDate ? parseDateOnly(invoiceDate) : null,
-          dueDate: parseDateOnly(dueDate), description, amountCents: amountValue(get("amount"), "Amount"), source: "MANUAL", notes: text(get("notes")) || null,
+          dueDate: parseDateOnly(dueDate), description, amountCents, source: "MANUAL", notes: text(get("notes")) || null,
         });
       } else {
         const payableText = text(get("payable"));

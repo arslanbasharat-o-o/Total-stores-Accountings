@@ -85,3 +85,11 @@ export function redactSensitiveRows(headers: string[], rows: unknown[][], replac
   ));
   return rows.map((row) => row.map((cell, index) => sensitiveIndexes.has(index) && String(cell ?? "").trim() ? replacement : cell));
 }
+
+/** Mask SSNs, DOBs, and long numeric account/routing strings before sending free text to AI. */
+export function redactSensitiveText(text: string): string {
+  return text
+    .replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[REDACTED-SSN]")
+    .replace(/\b((?:ssn|social\s+security|dob|date\s+of\s+birth|routing|bank\s+acc(?:ount)?|account\s*(?:number|no|#)|ein|tax\s*id|pin)\s*[:=]\s*)([^\s,;|\t\n]+)/gi, "$1[REDACTED]")
+    .replace(/\b\d{8,17}\b/g, "[REDACTED-NUM]");
+}

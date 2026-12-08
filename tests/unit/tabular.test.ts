@@ -2,6 +2,7 @@ import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/errors";
 import { parseAmountCell, parseFlexibleDate, parseMonthYear, parseSpreadsheet } from "@/server/import/tabular";
+import { redactSensitiveText } from "@/server/security/private-fields";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { suggestStatementMapping } from "@/server/services/statements";
 import { suggestImportMapping } from "@/lib/imports";
@@ -78,5 +79,14 @@ describe("statement cell parsing", () => {
   it("throws a 400 ApiError instead of a 500 error for unreadable workbooks", async () => {
     await expect(parseSpreadsheet(Buffer.from("not-a-valid-xlsx"), "broken.xlsx")).rejects.toBeInstanceOf(ApiError);
     await expect(parseSpreadsheet(Buffer.from("not-a-valid-xlsx"), "broken.xlsx")).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("redacts SSNs and account numbers from raw extraction text while preserving amounts and dates", () => {
+    const clean = redactSensitiveText("Karla Nunez\t123-45-6789\tAccount: 9876543210\t2026-12-04\t1297.50\t87031");
+    expect(clean).not.toContain("123-45-6789");
+    expect(clean).not.toContain("9876543210");
+    expect(clean).toContain("2026-12-04");
+    expect(clean).toContain("1297.50");
+    expect(clean).toContain("87031");
   });
 });

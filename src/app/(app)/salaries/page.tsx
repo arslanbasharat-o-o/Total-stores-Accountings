@@ -367,6 +367,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
   const [batchTotals, setBatchTotals] = React.useState({ created: 0, updated: 0, adjusted: 0, skipped: 0 });
   const [year, setYear] = React.useState(now.getFullYear());
   const [month, setMonth] = React.useState(now.getMonth() + 1);
+  const [previewedPeriod, setPreviewedPeriod] = React.useState<{ year: number; month: number } | null>(null);
   const [preview, setPreview] = React.useState<SalaryPreview | null>(null);
   const [mapping, setMapping] = React.useState<Record<string, number> | null>(null);
   const [sheetNames, setSheetNames] = React.useState<string[]>([]);
@@ -382,6 +383,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
     setFiles([]);
     setFileIndex(0);
     setBatchTotals({ created: 0, updated: 0, adjusted: 0, skipped: 0 });
+    setPreviewedPeriod(null);
     setPreview(null);
     setMapping(null);
     setSheetNames([]);
@@ -398,6 +400,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
     if (!nextFile) return;
     setFileIndex(nextIndex);
     setFile(nextFile);
+    setPreviewedPeriod(null);
     setPreview(null);
     setMapping(null);
     setSheetNames([]);
@@ -409,10 +412,11 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
   };
 
   const buildForm = (withMapping: boolean) => {
+    const effectivePeriod = withMapping && previewedPeriod ? previewedPeriod : { year, month };
     const form = new FormData();
     form.set("companyId", companyId);
-    form.set("year", String(year));
-    form.set("month", String(month));
+    form.set("year", String(effectivePeriod.year));
+    form.set("month", String(effectivePeriod.month));
     if (file) form.set("file", file);
     if (selectedSheetName) form.set("sheetName", selectedSheetName);
     if (withMapping && mapping) form.set("mapping", JSON.stringify(mapping));
@@ -433,6 +437,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
         buildForm(false),
       );
       setPreview(result.preview);
+      setPreviewedPeriod({ year: result.preview.periodYear, month: result.preview.periodMonth });
       setMapping(result.mapping);
       setSheetNames(result.sheetNames ?? []);
       setSelectedSheetName(result.sheetName ?? "");
@@ -500,6 +505,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
                 setFiles([]);
                 setFileIndex(0);
                 setBatchTotals({ created: 0, updated: 0, adjusted: 0, skipped: 0 });
+                setPreviewedPeriod(null);
                 setPreview(null);
                 setMapping(null);
                 setSheetNames([]);
@@ -543,6 +549,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
               onChange={({ year: y, month: m }) => {
                 setYear(y);
                 setMonth(m);
+                setPreviewedPeriod(null);
                 setPreview(null);
                 setMapping(null);
                 setError(null);
@@ -568,6 +575,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
                 setFileIndex(0);
                 setFile(selectedFiles[0] ?? null);
                 setBatchTotals({ created: 0, updated: 0, adjusted: 0, skipped: 0 });
+                setPreviewedPeriod(null);
                 setPreview(null);
                 setMapping(null);
                 setSheetNames([]);

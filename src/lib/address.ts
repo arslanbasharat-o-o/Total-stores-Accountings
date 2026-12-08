@@ -129,13 +129,21 @@ function splitSingleAddressString(rawInput: string): {
     }
   }
 
-  // Case 2: No useful commas, e.g. "120 Example Road Phoenix AZ 85001"
+  // Case 2: No useful commas, e.g. "2516 mares rd sw albuquerque nm 87105" or "120 Example Road Phoenix AZ 85001"
   const tailMatch = raw.match(/^(.+?)\s+([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/);
   if (tailMatch && isUSState(tailMatch[2])) {
+    const beforeState = cleanPart(tailMatch[1]);
+    const streetCityMatch = beforeState.match(
+      /^(\d+\S*\s+.+?\b(?:street|st|road|rd|avenue|ave|boulevard|blvd|drive|dr|lane|ln|court|ct|way|parkway|pkwy|circle|cir|place|pl|terrace|ter|trail|trl|highway|hwy)\b\.?(?:\s+(?:nw|ne|sw|se|n|s|e|w)\b\.?)?)\s+([A-Za-z][A-Za-z.\s]{1,40})$/i,
+    );
+    const streetLine = streetCityMatch ? cleanPart(streetCityMatch[1]) : beforeState;
+    let city = streetCityMatch ? cleanPart(streetCityMatch[2]) : "";
+    if (city && UNIT_PATTERN.test(city)) city = "";
+    if (/^abq$/i.test(city)) city = "Albuquerque";
     return {
-      addressLine1: cleanPart(tailMatch[1]),
+      addressLine1: streetLine,
       addressLine2: "",
-      city: "",
+      city,
       state: normalizeUSState(tailMatch[2]),
       postalCode: tailMatch[3],
     };
@@ -148,6 +156,86 @@ function addressNorm(value: string | null | undefined): string {
   return cleanPart(value).toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+export function addressMatchKey(value: string | null | undefined): string {
+  return cleanPart(value)
+    .toLowerCase()
+    .replace(/\babq\b/g, "albuquerque")
+    .replace(/\b(st|street)\b/g, "street")
+    .replace(/\b(rd|road)\b/g, "road")
+    .replace(/\b(ave|avenue)\b/g, "avenue")
+    .replace(/\b(blvd|boulevard)\b/g, "boulevard")
+    .replace(/\b(dr|drive)\b/g, "drive")
+    .replace(/\b(ln|lane)\b/g, "lane")
+    .replace(/\b(ct|court)\b/g, "court")
+    .replace(/\b(hwy|highway)\b/g, "highway")
+    .replace(/\b(pkwy|parkway)\b/g, "parkway")
+    .replace(/\b(cir|circle)\b/g, "circle")
+    .replace(/\b(pl|place)\b/g, "place")
+    .replace(/\b(ter|terrace)\b/g, "terrace")
+    .replace(/\b(trl|trail)\b/g, "trail")
+    .replace(/\b(n|north)\b/g, "north")
+    .replace(/\b(s|south)\b/g, "south")
+    .replace(/\b(e|east)\b/g, "east")
+    .replace(/\b(w|west)\b/g, "west")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+export interface MatchableStore {
+  id: string;
+  code: string;
+  name: string;
+  storeNumber?: string | null;
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postalCode?: string | null;
+}
+
+export function findMatchingStore<T extends MatchableStore>(stores: T[], rawValue: string | null | undefined): T | undefined {
+  const raw = cleanPart(rawValue);
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+
+  const exactByCodeOrNumber = stores.find(
+    (s) => s.code.toLowerCase() === lower || (s.storeNumber && s.storeNumber.toLowerCase() === lower),
+  );
+  if (exactByCodeOrNumber) return exactByCodeOrNumber;
+
+  const exactByName = stores.filter((s) => s.name.trim().toLowerCase() === lower);
+  if (exactByName.length === 1) return exactByName[0];
+
+  const wanted = addressMatchKey(raw);
+  if (!wanted) return undefined;
+
+  const parsedInput = parseStoreAddress({ rawAddress: raw });
+  const wantedLine1 = addressMatchKey(parsedInput.addressLine1 || raw);
+  const inputNumber = extractStreetNumber(parsedInput.addressLine1 || raw);
+
+  const addressMatches = stores.filter((store) => {
+    const parts = [store.addressLine1, store.addressLine2, store.city, store.state, store.postalCode].filter(Boolean) as string[];
+    const combined = addressMatchKey(parts.join(" "));
+    const line1Key = addressMatchKey(store.addressLine1);
+    const nameKey = addressMatchKey(store.name);
+    if (combined && (combined === wanted || combined.includes(wanted) || wanted.includes(combined))) return true;
+    if (line1Key && (line1Key === wantedLine1 || line1Key === wanted || wanted.startsWith(line1Key))) return true;
+    if (nameKey && (nameKey === wanted || nameKey === wantedLine1)) return true;
+    if (inputNumber && store.addressLine1) {
+      const storeNumber = extractStreetNumber(store.addressLine1);
+      if (storeNumber && storeNumber.toLowerCase() === inputNumber.toLowerCase()) {
+        const inputWords = (parsedInput.addressLine1 || raw).toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3);
+        const storeWords = store.addressLine1.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3);
+        if (inputWords.some((w) => w !== inputNumber.toLowerCase() && storeWords.includes(w))) {
+          return (!parsedInput.postalCode || !store.postalCode || parsedInput.postalCode === store.postalCode);
+        }
+      }
+    }
+    return false;
+  });
+
+  return addressMatches.length === 1 ? addressMatches[0] : undefined;
+}
+
 export function parseStoreAddress(input: StoreAddressInput): ParsedStoreAddress {
   const rawName = cleanPart(input.name);
   const rawLine1 = cleanPart(input.rawAddress ?? input.addressLine1);
@@ -158,7 +246,7 @@ export function parseStoreAddress(input: StoreAddressInput): ParsedStoreAddress 
   const explicitPostal = cleanPart(input.postalCode);
   const country = cleanPart(input.country);
 
-  const candidateToSplit = rawLine1 || (rawName && /\d/.test(rawName) && rawName.includes(",") ? rawName : "");
+  const candidateToSplit = rawLine1 || (rawName && /\d/.test(rawName) ? rawName : "");
   const split = splitSingleAddressString(candidateToSplit);
 
   const addressLine1 = split.addressLine1 || rawLine1;

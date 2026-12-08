@@ -32,7 +32,7 @@ export const POST = withApi(async (req) => {
     const draft = await saveImportRows(user, companyId, entity, fileName, table.headers, table.rows);
     return NextResponse.json({ data: { fileName, created: 0, updated: 0, skipped: 0, errors: 0, results: [], savedForReview: draft ? table.rows.length : 0 } });
   }
-  const result = await importSheetRows(user, { companyId, entity, headers: table.headers, rows: table.rows, mapping, defaultStoreId });
+  const result = await importSheetRows(user, { companyId, entity, headers: table.headers, rows: table.rows, mapping, defaultStoreId, enhance: true });
   const pending = result.results.filter((row) => row.needsReview);
   let savedForReview = 0;
   if (pending.length) {

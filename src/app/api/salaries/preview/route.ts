@@ -28,6 +28,6 @@ export const POST = withApi(async (req) => {
     headers: table.headers,
     rows: table.rows,
     mapping,
-  });
+  }, { enhance: true });
   return NextResponse.json({ data: { fileName, headers: table.headers, mapping, aiSuggestedFields: suggested.suggestedCount, sheetName: table.sheetName, sheetNames: table.sheetNames, preview: salaryPreviewForClient(preview) } }, { headers: { "Cache-Control": "private, no-store" } });
 });
