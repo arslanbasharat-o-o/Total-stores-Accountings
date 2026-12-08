@@ -24,6 +24,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Fix chronological due-date sorting and out-of-range page clamping on Bills and Payments, fix `Unmatched only` filtering for cash payments, handle nullable table column sorting on Stores and Employees, and wire client filters on Match payments and Bank statements.
 - Prevent concurrent confirmation replays in Get help and honor the active `Store supply user` naming in help guidance.
 - Parse comma-after-state store addresses, automatically clean unsplit store addresses and duplicate state/name labels across deployments, and display ZIP and address verification status on **Stores**.
+- Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
 
 ## [1.4.0] - 2026-12-04
 

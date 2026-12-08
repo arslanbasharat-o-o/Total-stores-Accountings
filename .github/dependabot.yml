@@ -8,6 +8,16 @@ updates:
       time: "05:00"
       timezone: America/Chicago
     open-pull-requests-limit: 5
+    ignore:
+      # Major upgrades require framework/schema/flat-config migrations tracked separately.
+      - dependency-name: "prisma"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@prisma/client"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-and-patch:
         patterns:

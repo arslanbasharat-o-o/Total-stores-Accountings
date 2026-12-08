@@ -144,13 +144,15 @@ jobs:
           }
           trap cleanup EXIT
 
+          healthy=false
           for attempt in $(seq 1 60); do
             health="$(curl --fail --silent http://127.0.0.1:3000/api/health || true)"
             if printf '%s' "$health" | jq -e \
               --arg version "$APP_VERSION" \
               --arg revision "$GITHUB_SHA" \
               '.status == "ok" and .version == $version and .revision == $revision' >/dev/null; then
-              exit 0
+              healthy=true
+              break
             fi
             if ! docker inspect --format='{{.State.Running}}' total-stores-smoke | grep -qx true; then
               echo "The production container exited before becoming healthy." >&2
@@ -158,8 +160,23 @@ jobs:
             fi
             sleep 2
           done
-          echo "The production image did not report the expected health and version." >&2
-          exit 1
+          if [ "$healthy" != true ]; then
+            echo "The production image did not report the expected health and version." >&2
+            exit 1
+          fi
+
+          login_html="$(curl --fail --silent http://127.0.0.1:3000/login)"
+          static_assets="$(printf '%s' "$login_html" | grep -oE '/_next/static/(css|chunks)/[^"\\]+' | sort -u | head -n 6 || true)"
+          if [ -z "$static_assets" ]; then
+            echo "No _next/static assets were referenced in the /login HTML response." >&2
+            exit 1
+          fi
+          while IFS= read -r asset; do
+            curl --fail --silent --output /dev/null "http://127.0.0.1:3000${asset}" || {
+              echo "Static asset check failed for ${asset}" >&2
+              exit 1
+            }
+          done <<< "$static_assets"
 
       - name: Package and checksum the deployment artifact
         if: github.event_name != 'pull_request'
