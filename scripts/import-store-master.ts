@@ -98,6 +98,29 @@ function setIf(details: Record<string, string>, key: DetailKey, value: string | 
   details[key] = clean;
 }
 
+/**
+ * Turn a raw contact cell into readable text:
+ *   `Bennett, Avary" <Avary.Bennett@colliers.com>`  →  `Avary Bennett (Avary.Bennett@colliers.com)`
+ *   `Alyssa <a@x.com> Heather <b@x.com`            →  `Alyssa (a@x.com); Heather (b@x.com)`
+ */
+function normalizeContact(raw: string): string {
+  let value = text(raw).replace(/[\u201c\u201d\u2018\u2019"]/g, "").replace(/\s+/g, " ").trim();
+  if (!value) return "";
+  value = value.replace(/<\s*([^<>\s()]+@[^<>\s()]+)\s*>?/g, "($1)");
+  value = value.replace(/(^|[\s,;])([^<>\s(),;]+@[^<>\s(),;]+)/g, (_match, prefix: string, email: string) => `${prefix}(${email})`);
+  value = value.replace(/\s*-\s*(?=\()/g, " ");
+  value = value.replace(/\)\s+(?=[A-Z])/g, "); ");
+  value = value
+    .split(";")
+    .map((segment) => {
+      const part = segment.trim();
+      const swapped = part.match(/^([A-Za-z][A-Za-z'.-]*(?:\s+[A-Za-z][A-Za-z'.-]*)?),\s*([A-Za-z][A-Za-z'.-]*)(.*)$/);
+      return swapped ? `${swapped[2]} ${swapped[1]}${swapped[3]}` : part;
+    })
+    .join("; ");
+  return value.replace(/\s+/g, " ").replace(/\s*;\s*/g, "; ").trim();
+}
+
 function readSheetRows(workbook: ExcelJS.Workbook, names: string[]): ExcelJS.Worksheet | undefined {
   for (const name of names) {
     const sheet = workbook.getWorksheet(name);
@@ -120,7 +143,7 @@ function parseMasterRow(row: ExcelJS.Row, state: string): PartialStore | null {
   setIf(details, "operatingBankRouting", digitsOrText(cellText(row.getCell(4))));
   setIf(details, "taxId", cellText(row.getCell(5)));
   setIf(details, "landlordPayee", cellText(row.getCell(6)));
-  setIf(details, "landlordContact", cellText(row.getCell(7)));
+  setIf(details, "landlordContact", normalizeContact(cellText(row.getCell(7))));
   setIf(details, "landlordBankAccount", digitsOrText(cellText(row.getCell(8))));
   setIf(details, "landlordBankRouting", digitsOrText(cellText(row.getCell(9))));
   setIf(details, "landlordBankName", cellText(row.getCell(10)));
@@ -149,7 +172,7 @@ function parseArizonaRow(row: ExcelJS.Row): PartialStore | null {
   setIf(details, "operatingBankRouting", digitsOrText(cellText(row.getCell(3))));
   setIf(details, "taxId", cellText(row.getCell(5)));
   setIf(details, "landlordPayee", cellText(row.getCell(6)));
-  setIf(details, "landlordContact", cellText(row.getCell(7)));
+  setIf(details, "landlordContact", normalizeContact(cellText(row.getCell(7))));
   setIf(details, "landlordBankAccount", digitsOrText(cellText(row.getCell(8))));
   setIf(details, "landlordBankRouting", digitsOrText(cellText(row.getCell(9))));
   setIf(details, "landlordBankName", cellText(row.getCell(10)));
@@ -187,7 +210,7 @@ function parseLouisianaRow(row: ExcelJS.Row): PartialStore | null {
   setIf(details, "landlordBankName", cellText(row.getCell(7)));
   setIf(details, "landlordBankAccount", digitsOrText(cellText(row.getCell(8))));
   setIf(details, "landlordBankRouting", digitsOrText(cellText(row.getCell(9))));
-  setIf(details, "landlordContact", cellText(row.getCell(10)));
+  setIf(details, "landlordContact", normalizeContact(cellText(row.getCell(10))));
   const rent = normalizeRent(cellText(row.getCell(11)));
   const link = cellText(row.getCell(12));
   if (/lus\.org/i.test(link)) setIf(details, "electricityProvider", "LUS");
@@ -212,7 +235,7 @@ function parseAlabamaRow(row: ExcelJS.Row): PartialStore | null {
   setIf(details, "operatingBankRouting", digitsOrText(cellText(row.getCell(5))));
   const contact = cellText(row.getCell(6));
   const info = cellText(row.getCell(7));
-  setIf(details, "landlordContact", contact);
+  setIf(details, "landlordContact", normalizeContact(contact));
   if (info) {
     setIf(details, "landlordInfo", info);
     if (!contact || COMPANY_LIKE.test(info)) setIf(details, "landlordPayee", COMPANY_LIKE.test(info) ? info : "");

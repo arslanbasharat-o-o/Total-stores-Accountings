@@ -6,7 +6,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Added
 
-- Add repeatable store and employee master import scripts (`scripts/import-store-master.ts`, `scripts/import-employee-master.ts`) that merge spreadsheet tabs into existing records without deleting, keep private details encrypted, and support dry runs.
+- Add repeatable store and employee master import scripts (`scripts/import-store-master.ts`, `scripts/import-employee-master.ts`) that merge spreadsheet tabs into existing records without deleting, keep private details encrypted, normalize landlord contact text, and support dry runs.
 - Add manual single and bulk entry buttons (`Add salary`, `Add in bulk`, `Edit`, and `Record payment` on **Salaries**; `Add in bulk` on **Bills**, **Stores**, and **Employees**; `Record in bulk` on **Payments**; `Add statement` on **Statements**) so records can be created and managed without spreadsheets.
 - Move Get help to a floating assistant launcher across the app with expandable actions, quick prompts, `@` mentions, response depth selection, and live page refresh after confirmed changes.
 - Add category pending cards (`Rent`, `Electricity`, `Internet`, `Salaries`, and active categories) and type breakdowns on **Dashboard**.
