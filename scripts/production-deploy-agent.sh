@@ -9,14 +9,10 @@ readonly STATE_DIR=/var/lib/total-stores-management-deploy
 readonly INCOMING_DIR="$PROJECT_DIR/.incoming"
 readonly IMAGE_REPOSITORY=ghcr.io/arslanbasharat-o-o/total-stores-accountings
 readonly PROJECT_LABEL=total-stores-management
-readonly BACKUP_DIR="$STATE_DIR/backups"
-readonly BACKUP_FILE="$BACKUP_DIR/pre-deploy.tar"
 
 cleanup_archive=""
-backup_stage=""
 cleanup() {
   if [[ -n "$cleanup_archive" ]]; then rm -f -- "$cleanup_archive"; fi
-  if [[ -n "$backup_stage" ]]; then rm -rf -- "$backup_stage"; fi
 }
 trap cleanup EXIT
 
@@ -67,57 +63,6 @@ check_mounts() {
   local app_id="$1" db_id="$2"
   [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/storage/uploads"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$app_id")" == volume:total-stores-management_uploads ]] || fail "unexpected uploads mount."
   [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$db_id")" == volume:total-stores-management_pgdata ]] || fail "unexpected database mount."
-}
-
-create_backup() {
-  local app_id="$1" db_id="$2" sha="$3" backup_dir="$4"
-  local db_image
-  local database_script='exec "$1" --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" "${@:2}"'
-  backup_stage="$(mktemp -d "$backup_dir/.staging.XXXXXXXX")"
-  db_image="$(docker inspect --format '{{.Image}}' "$db_id")"
-  docker exec "$db_id" bash -ec "$database_script" backup pg_dump --format=custom > "$backup_stage/database.dump"
-  # Decode the whole dump, not just its table of contents.
-  docker exec -i "$db_id" pg_restore --exit-on-error --file=/dev/null < "$backup_stage/database.dump"
-  docker run --rm --network none --read-only --user 0:0 \
-    --volumes-from "$app_id:ro" --entrypoint tar "$db_image" \
-    -C /app/storage/uploads -cf - . > "$backup_stage/uploads.tar"
-  tar -tf "$backup_stage/uploads.tar" >/dev/null
-  printf '%s\n' "$sha" > "$backup_stage/deployment-sha"
-  (
-    cd "$backup_stage"
-    sha256sum database.dump uploads.tar deployment-sha > SHA256SUMS
-    tar -cf backup.tar database.dump uploads.tar deployment-sha SHA256SUMS
-    rm -- database.dump uploads.tar deployment-sha SHA256SUMS
-    tar -xf backup.tar
-    sha256sum --check --status SHA256SUMS
-  )
-  mv -fT -- "$backup_stage/backup.tar" "$backup_dir/pre-deploy.tar"
-  printf 'Verified PostgreSQL and uploads backup is ready.\n'
-}
-
-backup_if_needed() {
-  local app_id="$1" db_id="$2" sha="$3" backup_dir="$4"
-  local db_image db_rows upload_entries
-
-  # Check exact rows and include account and configuration data.
-  db_rows="$(docker exec -i "$db_id" bash -ec \
-    'exec psql -X -qAt --set=ON_ERROR_STOP=1 --username="$POSTGRES_USER" --dbname="$POSTGRES_DB"' <<'SQL'
-SELECT format('SELECT 1 WHERE EXISTS (SELECT FROM %I.%I);', schemaname, tablename)
-FROM pg_catalog.pg_tables
-WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
-\gexec
-SQL
-)"
-  db_image="$(docker inspect --format '{{.Image}}' "$db_id")"
-  upload_entries="$(docker run --rm --network none --read-only --user 0:0 \
-    --volumes-from "$app_id:ro" --entrypoint find "$db_image" \
-    /app/storage/uploads -mindepth 1 -print -quit)"
-
-  if [[ -n "$db_rows" || -n "$upload_entries" ]]; then
-    create_backup "$app_id" "$db_id" "$sha" "$backup_dir"
-  else
-    printf 'The database and uploads are empty; no new backup is needed.\n'
-  fi
 }
 
 wait_for_health() {
@@ -237,9 +182,6 @@ deploy_image() {
   chmod 0600 "$state_file.tmp"
   mv -f -- "$state_file.tmp" "$state_file"
 
-  # Pause writes so PostgreSQL and the uploaded files represent the same app state.
-  docker stop --time 60 "$container_id" >/dev/null
-  backup_if_needed "$container_id" "$db_id" "$sha" "$BACKUP_DIR"
   write_release_override "$image"
   if ! compose up --detach --no-build --no-deps app; then
     printf 'New container did not start; restoring its previous app image.\n' >&2
@@ -282,17 +224,15 @@ finalize_deployment() {
   done < <(docker image ls --no-trunc --format '{{.ID}} {{.Repository}}:{{.Tag}}')
 
   rm -f -- "$state_file"
-  printf 'Health-verified application finalized. At most one verified backup is retained.\n'
+  printf 'Health-verified application finalized. No deployment backup is retained.\n'
 }
 
 main() {
   require_root
   umask 077
   check_project
-  install -d -o root -g root -m 0700 "$BACKUP_DIR"
   exec 9>"$STATE_DIR/deploy.lock"
   flock --exclusive --wait 300 9 || fail "another operation holds the deployment lock."
-  find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '.staging.*' -exec rm -rf -- {} +
   local action="${1:-}"
   shift || true
   case "$action" in
