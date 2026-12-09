@@ -7,6 +7,7 @@ import * as React from "react";
 import { api, formatApiError } from "@/lib/client";
 import { useApp } from "@/components/providers";
 import { PeriodPicker, usePeriod } from "@/components/period-picker";
+import { ManualStatementModal } from "@/components/manual-statement-modal";
 import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { centsToMajorString, parseAmountToCents } from "@/lib/money";
@@ -212,6 +213,7 @@ export default function BankStatementsPage() {
 
   // Upload flow state.
   const [uploadOpen, setUploadOpen] = React.useState(false);
+  const [manualOpen, setManualOpen] = React.useState(false);
   const [step, setStep] = React.useState<"form" | "preview">("form");
   const [bankAccountId, setBankAccountId] = React.useState("");
   const [addSource, setAddSource] = React.useState(false);
@@ -572,9 +574,14 @@ export default function BankStatementsPage() {
         title="Statements"
         actions={
           canUpload ? (
-            <Button onClick={openUpload}>
-              Upload statement
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" onClick={openUpload}>
+                Upload statement
+              </Button>
+              <Button onClick={() => setManualOpen(true)}>
+                Add statement
+              </Button>
+            </div>
           ) : undefined
         }
       />
@@ -1247,6 +1254,13 @@ export default function BankStatementsPage() {
           </label>
         </div>
       </Modal>
+
+      <ManualStatementModal
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
+        onDone={load}
+        bankAccounts={bankAccounts}
+      />
     </div>
   );
 }

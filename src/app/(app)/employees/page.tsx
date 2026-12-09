@@ -5,7 +5,7 @@ import { StateStoreFilter } from "@/components/state-store-filter";
 import { stateCode } from "@/lib/us-states";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus } from "lucide-react";
+import { Layers, Plus } from "lucide-react";
 import { api, formatApiError } from "@/lib/client";
 import { centsToMajorString, formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
@@ -14,6 +14,7 @@ import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { EMAIL_ERROR, OPTIONAL_EMAIL_HINT, isValidEmail } from "@/lib/validation";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
+import { BulkEmployeesModal } from "@/components/master-bulk-modals";
 import {
   Alert,
   Button,
@@ -163,6 +164,7 @@ export default function EmployeesPage() {
   const [query, setQuery] = React.useState("");
 
   const [open, setOpen] = React.useState(false);
+  const [bulkOpen, setBulkOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<EmployeeRow | null>(null);
   const [form, setForm] = React.useState<EmployeeFormState>(emptyForm);
   const [saving, setSaving] = React.useState(false);
@@ -408,6 +410,9 @@ export default function EmployeesPage() {
           canManage ? (
             <div className="flex flex-wrap items-center gap-2">
               <SpreadsheetImportButton entity="employees" companyId={companyId} onDone={load} />
+              <Button variant="secondary" onClick={() => setBulkOpen(true)}>
+                <Layers className="h-4 w-4" strokeWidth={1.5} /> Add in bulk
+              </Button>
               <Button onClick={openCreate}>
                 <Plus className="h-4 w-4" strokeWidth={1.5} /> New employee
               </Button>
@@ -618,6 +623,14 @@ export default function EmployeesPage() {
           </div>
         </form>
       </Modal>
+
+      <BulkEmployeesModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        onSaved={load}
+        stores={stores}
+        canManageSensitive={canManageSensitive}
+      />
     </div>
   );
 }

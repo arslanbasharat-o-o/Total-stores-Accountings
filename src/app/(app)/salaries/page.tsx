@@ -5,7 +5,9 @@ import { SavedImportFiles } from "@/components/imports/saved-import-files";
 import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import { StateStoreFilter, type StoreFilterOption } from "@/components/state-store-filter";
 import * as React from "react";
-import { Upload } from "lucide-react";
+import { Layers, Plus, Upload } from "lucide-react";
+import { PaymentForm } from "@/components/payment-form";
+import { BulkSalaryModal, ManualSalaryModal, type EditableSalaryRecord } from "@/components/salary-manual-modals";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
 import { formatCents } from "@/lib/money";
 import { formatDate, MONTH_NAMES } from "@/lib/dates";
@@ -36,15 +38,11 @@ import {
   toast,
 } from "@/components/ui";
 
-interface SalaryRecord {
-  id: string;
-  periodYear: number;
-  periodMonth: number;
-  netSalaryCents: number;
+interface SalaryRecord extends EditableSalaryRecord {
   status: string;
   employee: { id: string; name: string; status: string; };
   store: { id: string; name: string; };
-  payable: { id: string; paymentStatus: string; bankStatus: string; totalAmountCents: number; paidCents: number; } | null;
+  payable: { id: string; paymentStatus: string; bankStatus: string; totalAmountCents: number; paidCents: number; verifiedCents: number; } | null;
 }
 
 interface SalaryImport {
@@ -123,8 +121,14 @@ export default function SalariesPage() {
   const [search, setSearch] = React.useState("");
   const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
   const [uploadOpen, setUploadOpen] = React.useState(false);
+  const [manualOpen, setManualOpen] = React.useState(false);
+  const [editRecord, setEditRecord] = React.useState<SalaryRecord | null>(null);
+  const [bulkOpen, setBulkOpen] = React.useState(false);
+  const [payPayableId, setPayPayableId] = React.useState<string | null>(null);
 
   const canImport = hasPermission(user, PERMISSIONS.SALARY_IMPORT);
+  const canEdit = canImport || hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
+  const canPay = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
 
   React.useEffect(() => {
     if (!companyId) return;
@@ -194,9 +198,17 @@ export default function SalariesPage() {
         title="Salaries"
         actions={
           canImport ? (
-            <Button onClick={() => setUploadOpen(true)}>
-              <Upload className="h-4 w-4" strokeWidth={1.5} /> Upload sheet
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" onClick={() => setUploadOpen(true)}>
+                <Upload className="h-4 w-4" strokeWidth={1.5} /> Upload sheet
+              </Button>
+              <Button variant="secondary" onClick={() => setBulkOpen(true)}>
+                <Layers className="h-4 w-4" strokeWidth={1.5} /> Add in bulk
+              </Button>
+              <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
+                <Plus className="h-4 w-4" strokeWidth={1.5} /> Add salary
+              </Button>
+            </div>
           ) : undefined
         }
       />
@@ -264,6 +276,15 @@ export default function SalariesPage() {
                 <Button variant="secondary" onClick={clearFilters}>
                   Clear filters
                 </Button>
+              ) : canImport ? (
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button variant="secondary" onClick={() => setBulkOpen(true)}>
+                    Add in bulk
+                  </Button>
+                  <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
+                    Add salary
+                  </Button>
+                </div>
               ) : undefined
             }
           />
@@ -280,10 +301,14 @@ export default function SalariesPage() {
                 <Th align="right">Bill total</Th>
                 <Th>Payment status</Th>
                 <Th>Bank status</Th>
+                {(canPay || canEdit) && <Th align="right">Actions</Th>}
               </tr>
             </thead>
             <tbody>
-              {data.records.map((row) => (
+              {data.records.map((row) => {
+                const unpaid = row.payable && row.payable.paidCents < row.payable.totalAmountCents && row.status !== "CANCELLED";
+                const editable = canEdit && row.status !== "CANCELLED" && (!row.payable || (row.payable.paidCents === 0 && row.payable.verifiedCents === 0));
+                return (
                 <tr key={row.id} className="hover:bg-muted/40">
                   <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
                   <Td className="whitespace-nowrap text-xs text-foreground">{row.store.name}</Td>
@@ -310,8 +335,32 @@ export default function SalariesPage() {
                       <span className="text-xs text-muted-foreground">-</span>
                     )}
                   </Td>
+                  {(canPay || canEdit) && (
+                    <Td align="right">
+                      <div className="flex justify-end gap-1">
+                        {canPay && unpaid && row.payable && (
+                          <Button size="sm" onClick={() => setPayPayableId(row.payable!.id)}>
+                            Record payment
+                          </Button>
+                        )}
+                        {editable && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              setEditRecord(row);
+                              setManualOpen(true);
+                            }}
+                          >
+                            Edit
+                          </Button>
+                        )}
+                      </div>
+                    </Td>
+                  )}
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </Table>
         )}
@@ -356,6 +405,27 @@ export default function SalariesPage() {
       </Card>
 
       <UploadSalaryModal open={uploadOpen} onClose={() => setUploadOpen(false)} onDone={load} companyId={companyId} />
+      <ManualSalaryModal
+        open={manualOpen}
+        onClose={() => {
+          setManualOpen(false);
+          setEditRecord(null);
+        }}
+        onDone={load}
+        companyId={companyId}
+        stores={stores}
+        editRecord={editRecord}
+      />
+      <BulkSalaryModal open={bulkOpen} onClose={() => setBulkOpen(false)} onDone={load} companyId={companyId} stores={stores} />
+      {payPayableId && (
+        <PaymentForm
+          open={Boolean(payPayableId)}
+          onClose={() => setPayPayableId(null)}
+          onSaved={load}
+          companyId={companyId}
+          preselectedPayableId={payPayableId}
+        />
+      )}
     </div>
   );
 }

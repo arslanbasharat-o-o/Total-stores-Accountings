@@ -11,13 +11,13 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 | Bills | **Rent** | `/payables?category=RENT` | Rent bills with dedicated Store, Landlord, Landlord Contact, Landlord Bank, Bank Account, Routing, Other Info, Period, Due, Total, Paid, and Remaining columns. |
 | Bills | **Electricity** | `/payables?category=ELECTRICITY` | Electricity bills with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
 | Bills | **Internet** | `/payables?category=INTERNET` | Internet bills with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
-| Bills | **Salaries** | `/salaries` | Upload payroll spreadsheets (`.xlsx`/`.csv`) with AI-assisted parsing, auto-resolving stores/employees and creating salary bills. |
-| Bank activity | **Payments** | `/payments` | Record payments (selecting Rent, Electricity, Internet, Salaries, or Other to auto-load store/landlord details in plain text), upload proofs, edit, approve, and reverse payments. |
+| Bills | **Salaries** | `/salaries` | Add individual or bulk salary records manually, upload payroll spreadsheets (`.xlsx`/`.csv`) with AI-assisted parsing, edit unpaid salaries, and record salary payments. |
+| Bank activity | **Payments** | `/payments` | Record single or bulk payments (selecting Rent, Electricity, Internet, Salaries, or Other to auto-load store/landlord details in plain text), upload proofs, edit, approve, and reverse payments. |
 | Bank activity | **Bank accounts** | `/bank-accounts` | Manage company bank and card accounts (`nickname`, `institution`, `last4`, `type`, `store`, `active`). Dedicated screen; never redirect to Statements. |
-| Bank activity | **Statements** | `/bank-statements` | Upload and inspect bank statements (`.csv`, `.xlsx`, `.pdf`). |
+| Bank activity | **Statements** | `/bank-statements` | Upload or manually enter bank statements (`.csv`, `.xlsx`, `.pdf`, or manual transaction rows). |
 | Bank activity | **Match payments** | `/reconciliation` | Match bank statement entries to recorded payments, inspect exceptions, and record missing debits. |
-| Stores & team | **Stores** | `/stores` | Manage stores, verified U.S. addresses, monthly rent, landlord details, bank details, and utility accounts in readable plain text for authorized roles. |
-| Stores & team | **Employees** | `/employees` | Manage employee profiles, store assignments, bank/routing details, and pay rates. |
+| Stores & team | **Stores** | `/stores` | Manage stores (single, bulk manual entry, or sheet import), verified U.S. addresses, monthly rent, landlord details, bank details, and utility accounts in readable plain text for authorized roles. |
+| Stores & team | **Employees** | `/employees` | Manage employee profiles (single, bulk manual entry, or sheet import), store assignments, bank/routing details, and pay rates. |
 | System | **Settings** | `/settings` | Workspace rules, security controls, AI provider integration, user access, and data reset. |
 
 `/payables` also hosts **All bills** and **Schedules** tabs; `/recurring` permanently redirects to `/payables?tab=schedules`.

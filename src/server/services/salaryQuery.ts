@@ -90,7 +90,7 @@ export async function listSalaryRecords(
     include: {
       employee: { select: { id: true, name: true, status: true } },
       store: { select: { id: true, name: true } },
-      payable: { select: { id: true, paymentStatus: true, bankStatus: true, totalAmountCents: true, paidCents: true } },
+      payable: { select: { id: true, paymentStatus: true, bankStatus: true, totalAmountCents: true, paidCents: true, verifiedCents: true } },
     },
     orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { employee: { name: "asc" } }],
     take: 1000,

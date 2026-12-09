@@ -4,10 +4,12 @@ import { prisma } from "@/lib/db";
 import { parseSpreadsheet } from "@/server/import/tabular";
 import {
   confirmSalaryImport,
+  createManualSalaries,
   previewSalaryImport,
   SALARY_HEADER_HINTS,
   salaryPreviewForClient,
   suggestSalaryMapping,
+  updateManualSalary,
 } from "@/server/services/salary";
 import { listSalaryRecords } from "@/server/services/salaryQuery";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
@@ -388,5 +390,51 @@ describe("Salary import — creates salary obligations", () => {
 
     const mayra = await prisma.employee.findFirstOrThrow({ where: { name: "Mayra Aguero" } });
     expect(mayra).toMatchObject({ salaryType: "HOURLY", hourlyRateCents: 1_400 });
+  });
+
+  it("creates individual and bulk manual salaries, edits unpaid records, and blocks duplicates", async () => {
+    const fixedEmp = await seedEmployee();
+    const hourlyEmp = await prisma.employee.create({
+      data: {
+        employeeNumber: "EMP-002",
+        name: "Ben Cruz",
+        storeId: fixture.storeA.id,
+        employmentStartDate: new Date(2024, 0, 1),
+        salaryType: "HOURLY",
+        hourlyRateCents: 2_000,
+      },
+    });
+
+    const created = await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [
+        { employeeId: fixedEmp.id, storeId: fixture.storeA.id, periodYear: 2026, periodMonth: 12, bonusCents: 25_000 },
+        { employeeId: hourlyEmp.id, storeId: fixture.storeA.id, periodYear: 2026, periodMonth: 12, workingHours: 40, notes: "Manual week" },
+      ],
+    });
+    expect(created.created).toBe(2);
+    expect(created.records[0].netSalaryCents).toBe(375_000);
+    expect(created.records[1].netSalaryCents).toBe(80_000);
+
+    const list = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2026, month: 12 });
+    expect(list).toHaveLength(2);
+    expect(list[0].payable?.totalAmountCents).toBeGreaterThan(0);
+
+    await expect(
+      createManualSalaries(adminAuth, {
+        companyId: fixture.companyId,
+        items: [{ employeeId: fixedEmp.id, storeId: fixture.storeA.id, periodYear: 2026, periodMonth: 12, netSalaryCents: 350_000 }],
+      }),
+    ).rejects.toMatchObject({ code: "duplicate_salary" });
+
+    const updated = await updateManualSalary(adminAuth, created.records[1].id, {
+      workingHours: 45,
+      regularCents: 90_000,
+      netSalaryCents: 90_000,
+      notes: "Adjusted manually",
+    });
+    expect(updated.netSalaryCents).toBe(90_000);
+    const updatedPayable = await prisma.payable.findUniqueOrThrow({ where: { id: created.records[1].payableId } });
+    expect(updatedPayable.totalAmountCents).toBe(90_000);
   });
 });

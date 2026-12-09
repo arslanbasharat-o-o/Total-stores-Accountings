@@ -6,6 +6,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Added
 
+- Add manual single and bulk entry buttons (`Add salary`, `Add in bulk`, `Edit`, and `Record payment` on **Salaries**; `Add in bulk` on **Bills**, **Stores**, and **Employees**; `Record in bulk` on **Payments**; `Add statement` on **Statements**) so records can be created and managed without spreadsheets.
 - Move Get help to a floating assistant launcher across the app with expandable actions, quick prompts, `@` mentions, response depth selection, and live page refresh after confirmed changes.
 - Add category pending cards (`Rent`, `Electricity`, `Internet`, `Salaries`, and active categories) and type breakdowns on **Dashboard**.
 - Restore a dedicated **Bank accounts** page (`/bank-accounts`) to create and edit company bank accounts independently of **Statements** and **Match payments**.

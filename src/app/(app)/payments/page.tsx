@@ -5,7 +5,7 @@ import { StateStoreFilter, type StoreFilterOption } from "@/components/state-sto
 import * as React from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus } from "lucide-react";
+import { Layers, Plus } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents } from "@/lib/money";
 import { formatDate, toDateInput } from "@/lib/dates";
@@ -14,6 +14,7 @@ import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
 import { OptionalPeriodPicker } from "@/components/period-picker";
 import { PaymentForm } from "@/components/payment-form";
+import { BulkPaymentsModal } from "@/components/payments-bulk-modal";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
 import {
   Alert,
@@ -116,6 +117,7 @@ export default function PaymentsPage() {
   const [page, setPage] = React.useState(1);
 
   const [recordOpen, setRecordOpen] = React.useState(false);
+  const [bulkOpen, setBulkOpen] = React.useState(false);
   const [paymentForBillId, setPaymentForBillId] = React.useState<string | null>(null);
   const [openBills, setOpenBills] = React.useState<OpenBillRow[]>([]);
   const [action, setAction] = React.useState<{ type: "approve" | "reverse" | "cash" | "detail" | "edit"; row: PaymentRow; } | null>(null);
@@ -410,6 +412,11 @@ export default function PaymentsPage() {
                 companyId={companyId}
                 onDone={load}
               />
+              {canCreate && (
+                <Button variant="secondary" onClick={() => setBulkOpen(true)}>
+                  <Layers className="h-4 w-4" strokeWidth={1.5} /> Record in bulk
+                </Button>
+              )}
               {canCreate && <Button onClick={() => { setPaymentForBillId(null); setRecordOpen(true); }}>
                 <Plus className="h-4 w-4" strokeWidth={1.5} /> Record payment
               </Button>}
@@ -603,6 +610,13 @@ export default function PaymentsPage() {
         onSaved={load}
         companyId={companyId}
         preselectedPayableId={paymentForBillId ?? undefined}
+      />
+
+      <BulkPaymentsModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        onSaved={load}
+        companyId={companyId}
       />
 
       {action && <PaymentActionModal action={action} accounts={accounts} onClose={() => setAction(null)} onDone={load} />}

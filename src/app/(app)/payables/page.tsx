@@ -6,7 +6,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus } from "lucide-react";
+import { Layers, Plus } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAdjustmentToCents, parseAmountToCents } from "@/lib/money";
 import { formatDate, toDateInput } from "@/lib/dates";
@@ -18,6 +18,7 @@ import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import
 import { BillSchedulesPanel } from "@/components/bills/bill-schedules-panel";
 import { OptionalPeriodPicker, PeriodPicker } from "@/components/period-picker";
 import { PaymentForm } from "@/components/payment-form";
+import { BulkPayablesModal } from "@/components/payables-bulk-modal";
 import {
   Alert,
   Button,
@@ -138,6 +139,7 @@ function PayablesPageInner() {
   const [page, setPage] = React.useState(1);
 
   const [createOpen, setCreateOpen] = React.useState(false);
+  const [bulkOpen, setBulkOpen] = React.useState(false);
   const [detailTarget, setDetailTarget] = React.useState<{ id: string; mode?: "view" | "edit" } | null>(null);
   const [paymentFor, setPaymentFor] = React.useState<string | null>(null);
   const [activeTab, setActiveTab] = React.useState<string>("all");
@@ -569,6 +571,9 @@ function PayablesPageInner() {
           canCreate && resolvedTabKey !== "schedules" ? (
             <div className="flex flex-wrap items-center gap-2">
               <SpreadsheetImportButton entity="payables" companyId={companyId} onDone={load} />
+              <Button variant="secondary" onClick={() => setBulkOpen(true)}>
+                <Layers className="h-4 w-4" strokeWidth={1.5} /> Add in bulk
+              </Button>
               <Button onClick={() => setCreateOpen(true)}>
                 <Plus className="h-4 w-4" strokeWidth={1.5} /> New bill
               </Button>
@@ -694,6 +699,17 @@ function PayablesPageInner() {
         categories={categories}
         vendors={vendors}
         employees={employees}
+        defaultCategoryId={effectiveCategoryId}
+      />
+
+      <BulkPayablesModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        onSaved={load}
+        companyId={companyId}
+        stores={stores}
+        categories={categories}
+        defaultCategoryId={effectiveCategoryId}
       />
 
       {detailTarget && (
@@ -729,6 +745,7 @@ function CreatePayableModal({
   categories,
   vendors,
   employees,
+  defaultCategoryId,
 }: {
   open: boolean;
   onClose: () => void;
@@ -738,11 +755,12 @@ function CreatePayableModal({
   categories: Option[];
   vendors: Option[];
   employees: Option[];
+  defaultCategoryId?: string;
 }) {
   const now = React.useMemo(() => new Date(), []);
   const [form, setForm] = React.useState({
     storeId: "",
-    categoryId: "",
+    categoryId: defaultCategoryId ?? "",
     vendorId: "",
     employeeId: "",
     billingYear: now.getFullYear(),
@@ -757,13 +775,14 @@ function CreatePayableModal({
   const [error, setError] = React.useState<string | null>(null);
   React.useEffect(() => {
     if (!open || !companyId) return;
+    setForm((current) => ({ ...current, categoryId: defaultCategoryId ?? "" }));
     api.get<{ defaultDueDays: number }>(`/api/settings/defaults${queryString({ companyId })}`)
       .then(({ defaultDueDays }) => setForm((current) => ({
         ...current,
         dueDate: toDateInput(new Date(now.getFullYear(), now.getMonth(), now.getDate() + defaultDueDays)),
       })))
       .catch(() => undefined);
-  }, [open, companyId, now]);
+  }, [open, companyId, now, defaultCategoryId]);
   const update = (key: keyof typeof form, value: string | number) => setForm((f) => ({ ...f, [key]: value }));
 
   const selectedStore = stores.find((s) => s.id === form.storeId);
