@@ -1,11 +1,84 @@
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
-import { accessibleStoreFilter, canAccessStore, type AuthUser } from "@/lib/auth/access";
+import { accessibleStoreFilter, canAccessStore, hasPermission, type AuthUser } from "@/lib/auth/access";
+import { PERMISSIONS } from "@/lib/constants";
 import { periodLabel } from "@/lib/dates";
 import { derivePayableStatus } from "@/lib/status";
 import { awaitingClearanceCents, outstandingCents } from "@/server/services/payables";
 import { assertCompanyAccess } from "@/server/access";
 import { stateNamesForFilter } from "@/lib/us-states";
+import { decryptPrivateField, privateFieldEncryptionAvailable } from "@/server/security/private-fields";
+
+interface StorePayeeSummary {
+  landlordCompany: string | null;
+  landlordName: string | null;
+  landlordInfo: string | null;
+  landlordBank: string | null;
+  electricityProvider: string | null;
+  electricityAccount: string | null;
+  internetProvider: string | null;
+  internetAccount: string | null;
+  securityProvider: string | null;
+  securityAccount: string | null;
+}
+
+function maskAccountRef(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length >= 4) return `••••${digits.slice(-4)}`;
+  if (trimmed.length > 4) return `••••${trimmed.slice(-4)}`;
+  return "••••";
+}
+
+function cleanStr(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const t = value.trim();
+  return t || null;
+}
+
+function parseStorePayeeSummary(storeId: string, dataEncrypted: string | null | undefined): StorePayeeSummary | null {
+  if (!dataEncrypted || !privateFieldEncryptionAvailable()) return null;
+  try {
+    const json = decryptPrivateField(dataEncrypted, `store:${storeId}:business-details`);
+    if (!json) return null;
+    const raw = JSON.parse(json) as Record<string, unknown>;
+    const bankName = cleanStr(raw.landlordBankName);
+    const bankAcc = maskAccountRef(raw.landlordBankAccount);
+    const landlordBank = [bankName, bankAcc].filter(Boolean).join(" ") || null;
+    return {
+      landlordCompany: cleanStr(raw.landlordPayee),
+      landlordName: cleanStr(raw.landlordContact) ?? cleanStr(raw.landlordInfo),
+      landlordInfo: cleanStr(raw.landlordInfo),
+      landlordBank,
+      electricityProvider: cleanStr(raw.electricityProvider),
+      electricityAccount: maskAccountRef(raw.electricityAccount) ?? cleanStr(raw.electricityAccount),
+      internetProvider: cleanStr(raw.internetProvider),
+      internetAccount: maskAccountRef(raw.internetAccount ?? raw.spectrumAccount) ?? cleanStr(raw.internetAccount ?? raw.spectrumAccount),
+      securityProvider: cleanStr(raw.securityProvider),
+      securityAccount: maskAccountRef(raw.securityAccount) ?? cleanStr(raw.securityAccount),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function loadStorePayeeMap(user: AuthUser, storeIds: string[]) {
+  const map = new Map<string, StorePayeeSummary>();
+  if (!storeIds.length || !hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE) || !privateFieldEncryptionAvailable()) {
+    return map;
+  }
+  const profiles = await prisma.storeBusinessProfile.findMany({
+    where: { storeId: { in: Array.from(new Set(storeIds)) } },
+    select: { storeId: true, dataEncrypted: true },
+  });
+  for (const profile of profiles) {
+    const summary = parseStorePayeeSummary(profile.storeId, profile.dataEncrypted);
+    if (summary) map.set(profile.storeId, summary);
+  }
+  return map;
+}
 
 interface PayableListFilters {
   companyId: string;
@@ -67,7 +140,10 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
             { description: { contains: filters.search, mode: "insensitive" as const } },
             { invoiceNumber: { contains: filters.search, mode: "insensitive" as const } },
             { store: { is: { code: { contains: filters.search, mode: "insensitive" as const } } } },
+            { store: { is: { name: { contains: filters.search, mode: "insensitive" as const } } } },
+            { category: { is: { name: { contains: filters.search, mode: "insensitive" as const } } } },
             { vendor: { is: { name: { contains: filters.search, mode: "insensitive" as const } } } },
+            { employee: { is: { name: { contains: filters.search, mode: "insensitive" as const } } } },
           ],
         }
       : {}),
@@ -85,36 +161,73 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
     orderBy: { dueDate: "asc" },
   });
 
-  const mapped = all.map((p) => ({
-    id: p.id,
-    storeId: p.storeId,
-    storeName: p.store.name,
-    categoryId: p.categoryId,
-    category: p.category.name,
-    categoryCode: p.category.code,
-    vendor: p.vendor?.name ?? null,
-    employee: p.employee?.name ?? null,
-    description: p.description,
-    billingPeriod: periodLabel(p.billingYear, p.billingMonth),
-    billingYear: p.billingYear,
-    billingMonth: p.billingMonth,
-    invoiceNumber: p.invoiceNumber,
-    dueDate: p.dueDate,
-    totalAmountCents: p.totalAmountCents,
-    paidCents: p.paidCents,
-    verifiedCents: p.verifiedCents,
-    cashVerifiedCents: p.cashVerifiedCents,
-    outstandingCents: outstandingCents(p),
-    awaitingClearanceCents: awaitingClearanceCents(p),
-    obligationStatus: p.obligationStatus,
-    paymentStatus: p.paymentStatus,
-    bankStatus: p.bankStatus,
-    hasAmount: p.hasAmount,
-    source: p.source,
-    duplicateSuspected: p.duplicateSuspected,
-    status: derivePayableStatus(p),
-    paymentCount: p._count.allocations,
-  }));
+  const payeeMap = await loadStorePayeeMap(user, all.map((p) => p.storeId));
+
+  const mapped = all.map((p) => {
+    const storePayee = payeeMap.get(p.storeId) ?? null;
+    const code = p.category.code;
+    const landlordCompany = code === "RENT" ? storePayee?.landlordCompany ?? null : null;
+    const landlordName = code === "RENT" ? storePayee?.landlordName ?? null : null;
+    const landlordBank = code === "RENT" ? storePayee?.landlordBank ?? null : null;
+    const payeeName =
+      code === "RENT"
+        ? landlordCompany ?? landlordName ?? p.vendor?.name ?? null
+        : code === "ELECTRICITY"
+          ? storePayee?.electricityProvider ?? p.vendor?.name ?? null
+          : code === "INTERNET"
+            ? storePayee?.internetProvider ?? p.vendor?.name ?? null
+            : code === "ALARM"
+              ? storePayee?.securityProvider ?? p.vendor?.name ?? null
+              : code === "SALARIES"
+                ? p.employee?.name ?? p.vendor?.name ?? null
+                : p.vendor?.name ?? p.employee?.name ?? null;
+    const payeeAccount =
+      code === "RENT"
+        ? landlordBank
+        : code === "ELECTRICITY"
+          ? storePayee?.electricityAccount ?? null
+          : code === "INTERNET"
+            ? storePayee?.internetAccount ?? null
+            : code === "ALARM"
+              ? storePayee?.securityAccount ?? null
+              : null;
+
+    return {
+      id: p.id,
+      storeId: p.storeId,
+      storeName: p.store.name,
+      categoryId: p.categoryId,
+      category: p.category.name,
+      categoryCode: p.category.code,
+      vendor: p.vendor?.name ?? null,
+      employee: p.employee?.name ?? null,
+      landlordCompany,
+      landlordName,
+      landlordBank,
+      payeeName,
+      payeeAccount,
+      description: p.description,
+      billingPeriod: periodLabel(p.billingYear, p.billingMonth),
+      billingYear: p.billingYear,
+      billingMonth: p.billingMonth,
+      invoiceNumber: p.invoiceNumber,
+      dueDate: p.dueDate,
+      totalAmountCents: p.totalAmountCents,
+      paidCents: p.paidCents,
+      verifiedCents: p.verifiedCents,
+      cashVerifiedCents: p.cashVerifiedCents,
+      outstandingCents: outstandingCents(p),
+      awaitingClearanceCents: awaitingClearanceCents(p),
+      obligationStatus: p.obligationStatus,
+      paymentStatus: p.paymentStatus,
+      bankStatus: p.bankStatus,
+      hasAmount: p.hasAmount,
+      source: p.source,
+      duplicateSuspected: p.duplicateSuspected,
+      status: derivePayableStatus(p),
+      paymentCount: p._count.allocations,
+    };
+  });
 
   const statusFiltered = filters.status ? mapped.filter((row) => row.status === filters.status || row.paymentStatus === filters.status || row.bankStatus === filters.status) : mapped;
 
@@ -178,8 +291,12 @@ export async function getPayableDetail(user: AuthUser, payableId: string) {
   if (!canAccessStore(user, payable.storeId)) {
     throw new ApiError(403, "You do not have access to this store", "store_forbidden");
   }
+  const profileMap = await loadStorePayeeMap(user, [payable.storeId]);
+  const storeDetails = profileMap.get(payable.storeId) ?? null;
+
   return {
     ...payable,
+    storeDetails,
     status: derivePayableStatus(payable),
     outstandingCents: outstandingCents(payable),
     awaitingClearanceCents: awaitingClearanceCents(payable),

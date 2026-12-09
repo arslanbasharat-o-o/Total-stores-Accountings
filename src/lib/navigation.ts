@@ -1,12 +1,11 @@
 import type { ComponentType } from "react";
 import {
   Banknote,
-  CalendarCheck,
   FileBarChart,
   FileText,
+  Landmark,
   LayoutDashboard,
   Receipt,
-  Package,
   Scale,
   Settings,
   ShieldCheck,
@@ -37,13 +36,12 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
       { href: "/payables", label: "Bills", icon: Receipt, permission: PERMISSIONS.PAYABLE_VIEW },
       { href: "/payments", label: "Payments", icon: Banknote, permission: PERMISSIONS.PAYMENT_VIEW },
       { href: "/salaries", label: "Salaries", icon: Upload, permission: PERMISSIONS.SALARY_VIEW },
-      { href: "/recurring", label: "Regular bills", icon: CalendarCheck, permission: PERMISSIONS.RECURRING_VIEW },
     ],
   },
   {
     title: "Bank activity",
     items: [
-      { href: "/bank-accounts", label: "Bank accounts", icon: Banknote, permission: PERMISSIONS.BANKACCOUNT_VIEW },
+      { href: "/bank-accounts", label: "Bank accounts", icon: Landmark, permission: PERMISSIONS.BANKACCOUNT_VIEW },
       { href: "/bank-statements", label: "Statements", icon: FileText, permission: PERMISSIONS.STATEMENT_VIEW },
       { href: "/reconciliation", label: "Match payments", icon: Scale, permission: PERMISSIONS.RECONCILIATION_VIEW },
     ],
@@ -51,7 +49,6 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
   {
     title: "Stores & team",
     items: [
-      { href: "/supplies", label: "Store supplies", icon: Package, permission: PERMISSIONS.SUPPLY_VIEW },
       { href: "/stores", label: "Stores", icon: Store, permission: PERMISSIONS.STORE_VIEW },
       { href: "/employees", label: "Employees", icon: Users, permission: PERMISSIONS.EMPLOYEE_VIEW },
     ],

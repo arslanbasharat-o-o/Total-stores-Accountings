@@ -8,6 +8,9 @@ import {
   setVariableAmount,
 } from "@/server/services/payables";
 import { recordPayment, reversePayment, verifyCashPayment } from "@/server/services/payments";
+import { listPayables } from "@/server/services/payablesQuery";
+import { getDashboardData } from "@/server/services/reports";
+import { updateStoreBusinessDetails } from "@/server/services/store-business-profile";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -360,5 +363,77 @@ describe("Scenario D — recurring generation is idempotent", () => {
     const generated = await prisma.payable.findFirstOrThrow({ where: { recurringTemplateId: template.id } });
     expect(generated.hasAmount).toBe(false);
     expect(generated.obligationStatus).toBe("AWAITING_AMOUNT");
+  });
+});
+
+describe("Scenario E — landlord details on bills and dashboard category pending cards", () => {
+  it("shows landlord company, contact, and masked bank only to authorized roles", async () => {
+    await updateStoreBusinessDetails(fixture.users.admin.auth, fixture.storeA.id, {
+      landlordPayee: "Mesa Properties LLC",
+      landlordContact: "Carlos Vega",
+      landlordBankName: "Chase",
+      landlordBankAccount: "998877664321",
+      rentAmount: "2500.00",
+    });
+    await makePayable(250_000);
+
+    const adminList = await listPayables(fixture.users.admin.auth, { companyId: fixture.companyId });
+    expect(adminList.rows[0]).toMatchObject({
+      categoryCode: "RENT",
+      landlordCompany: "Mesa Properties LLC",
+      landlordName: "Carlos Vega",
+      landlordBank: "Chase ••••4321",
+    });
+
+    const accountantList = await listPayables(fixture.users.accountant.auth, { companyId: fixture.companyId });
+    expect(accountantList.rows[0]).toMatchObject({
+      categoryCode: "RENT",
+      landlordCompany: null,
+      landlordName: null,
+      landlordBank: null,
+    });
+  });
+
+  it("summarizes pending bills across rent, electricity, internet, and salaries on the dashboard", async () => {
+    const internetCat = await prisma.expenseCategory.create({
+      data: { code: "INTERNET", name: "Internet", sortOrder: 4 },
+    });
+    await makePayable(100_000);
+    await createPayable(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      storeId: fixture.storeA.id,
+      categoryId: fixture.categories.ELECTRICITY,
+      billingYear: 2026,
+      billingMonth: 11,
+      dueDate: future(),
+      description: "November electric",
+      amountCents: 35_000,
+      source: "MANUAL",
+    });
+    await createPayable(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      storeId: fixture.storeA.id,
+      categoryId: internetCat.id,
+      billingYear: 2026,
+      billingMonth: 11,
+      dueDate: future(),
+      description: "November internet",
+      amountCents: 12_500,
+      source: "MANUAL",
+    });
+
+    const dash = await getDashboardData(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 11,
+    });
+
+    const byCode = Object.fromEntries(dash.categorySummaries.map((c) => [c.code, c]));
+    expect(byCode.RENT).toMatchObject({ pendingCents: 100_000, pendingCount: 1, totalCount: 1 });
+    expect(byCode.ELECTRICITY).toMatchObject({ pendingCents: 35_000, pendingCount: 1, totalCount: 1 });
+    expect(byCode.INTERNET).toMatchObject({ pendingCents: 12_500, pendingCount: 1, totalCount: 1 });
+    expect(byCode.SALARIES).toMatchObject({ pendingCents: 0, totalCount: 0 });
+    expect(dash.stageCounts.electricity.total).toBe(1);
+    expect(dash.stageCounts.internet.total).toBe(1);
   });
 });

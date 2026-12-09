@@ -43,7 +43,7 @@ const COUNT_LABELS: Record<string, string> = {
   stores: "Stores",
   employees: "Employees",
   vendors: "Vendors",
-  recurring: "Regular bills",
+  recurring: "Bill schedules",
   payables: "Bills",
   payments: "Payments",
   bankAccounts: "Bank accounts",
