@@ -7,6 +7,7 @@ import { PERMISSIONS } from "@/lib/constants";
 import { autoMapColumns, parseAmountCell, parseFlexibleDate } from "@/server/import/tabular";
 import { upsertException } from "@/server/services/exceptions";
 import { assertBankAccountAccess } from "@/server/access";
+import { resolveDateBounds } from "@/lib/dates";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 
 const MAX_STATEMENT_IMPORT_ROWS = 10_000;
@@ -466,6 +467,97 @@ export async function importStatement(
       ((statement.meta as { skippedDuplicates?: number } | null)?.skippedDuplicates ?? 0),
     status: statement.status,
   };
+}
+
+export interface ManualStatementTransactionInput {
+  transactionDate: string;
+  description: string;
+  type: "DEBIT" | "CREDIT";
+  amountCents: number;
+  reference?: string | null;
+  checkNumber?: string | null;
+}
+
+/** Create a bank statement and manual transaction rows without uploading a CSV/XLSX/PDF file. */
+export async function createManualStatement(
+  user: AuthUser,
+  input: {
+    bankAccountId: string;
+    periodStart: string;
+    periodEnd: string;
+    openingBalanceCents?: number | null;
+    closingBalanceCents?: number | null;
+    fileName?: string | null;
+    notes?: string | null;
+    transactions: ManualStatementTransactionInput[];
+  },
+) {
+  if (!hasPermission(user, PERMISSIONS.STATEMENT_UPLOAD)) {
+    throw new ApiError(403, "You do not have permission to add bank statements", "forbidden");
+  }
+  if (!Array.isArray(input.transactions) || input.transactions.length === 0 || input.transactions.length > 500) {
+    throw new ApiError(400, "Provide between 1 and 500 statement transactions", "invalid");
+  }
+  const { from, to } = resolveDateBounds(input.periodStart, input.periodEnd);
+  if (!from || !to || to < from) {
+    throw new ApiError(400, "Enter a valid statement start and end date", "invalid_period");
+  }
+
+  const rows = input.transactions.map((txn, idx) => {
+    const label = input.transactions.length > 1 ? `Row ${idx + 1}: ` : "";
+    if (!txn || typeof txn !== "object") throw new ApiError(400, `${label}Invalid transaction row`, "invalid");
+    if (!txn.transactionDate || !txn.description?.trim()) {
+      throw new ApiError(400, `${label}Transaction date and description are required`, "invalid");
+    }
+    if (txn.type !== "DEBIT" && txn.type !== "CREDIT") {
+      throw new ApiError(400, `${label}Type must be DEBIT or CREDIT`, "invalid");
+    }
+    if (!Number.isSafeInteger(txn.amountCents) || txn.amountCents <= 0 || txn.amountCents > MAX_AMOUNT_CENTS) {
+      throw new ApiError(400, `${label}Amount must be a positive whole-cent amount`, "invalid_amount");
+    }
+    const dollars = (txn.amountCents / 100).toFixed(2);
+    return [
+      txn.transactionDate,
+      txn.description.trim(),
+      txn.type === "DEBIT" ? dollars : "",
+      txn.type === "CREDIT" ? dollars : "",
+      txn.reference?.trim() ?? "",
+      txn.checkNumber?.trim() ?? "",
+    ];
+  });
+
+  const headers = ["Date", "Description", "Debit", "Credit", "Reference", "Check #"];
+  const mapping = { date: 0, description: 1, debit: 2, credit: 3, reference: 4, checkNumber: 5 };
+  const preview = await previewStatement(user, {
+    bankAccountId: input.bankAccountId,
+    headers,
+    rows,
+    mapping,
+    openingBalanceCents: input.openingBalanceCents ?? null,
+    closingBalanceCents: input.closingBalanceCents ?? null,
+  });
+  const firstError = preview.rows.find((row) => row.errors.length > 0);
+  if (firstError) {
+    throw new ApiError(400, `Row ${firstError.index + 1}: ${firstError.errors[0]}`, "invalid_statement_rows");
+  }
+
+  const label = input.fileName?.trim() || `Manual entry (${input.periodStart} to ${input.periodEnd})`;
+  const fileHash = createHash("sha256")
+    .update(JSON.stringify({ bankAccountId: input.bankAccountId, start: input.periodStart, end: input.periodEnd, label, rows, ts: Date.now(), nonce: Math.random() }))
+    .digest("hex");
+
+  return importStatement(user, {
+    bankAccountId: input.bankAccountId,
+    periodStart: from,
+    periodEnd: to,
+    openingBalanceCents: input.openingBalanceCents ?? null,
+    closingBalanceCents: input.closingBalanceCents ?? null,
+    fileName: label,
+    storedPath: null,
+    fileHash,
+    preview,
+    notes: input.notes?.trim() || null,
+  });
 }
 
 /** Is there an imported statement covering this date for the account? */

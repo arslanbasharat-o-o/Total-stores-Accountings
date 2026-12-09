@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import ExcelJS from "exceljs";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
@@ -738,6 +739,73 @@ export async function previewSalaryImport(
   };
 }
 
+async function createSalaryAndPayable(
+  tx: Prisma.TransactionClient,
+  input: {
+    companyId: string;
+    storeId: string;
+    employeeId: string;
+    employeeName: string;
+    salaryCategoryId: string;
+    createdById: string;
+    periodYear: number;
+    periodMonth: number;
+    workingHours: number | null;
+    regularCents: number | null;
+    overtimeCents: number | null;
+    bonusCents: number | null;
+    commissionCents: number | null;
+    chargebackCents: number | null;
+    deductionsCents: number | null;
+    netSalaryCents: number;
+    dueDate: Date;
+    importId?: string | null;
+    notes?: string | null;
+  },
+) {
+  const salary = await tx.salaryRecord.create({
+    data: {
+      employeeId: input.employeeId,
+      storeId: input.storeId,
+      periodYear: input.periodYear,
+      periodMonth: input.periodMonth,
+      workingHours: input.workingHours === null ? null : Math.round(input.workingHours),
+      workingHoursHundredths: input.workingHours === null ? null : Math.round(input.workingHours * 100),
+      regularCents: input.regularCents,
+      overtimeCents: input.overtimeCents,
+      bonusCents: input.bonusCents,
+      commissionCents: input.commissionCents,
+      chargebackCents: input.chargebackCents,
+      deductionsCents: input.deductionsCents,
+      netSalaryCents: input.netSalaryCents,
+      dueDate: input.dueDate,
+      importId: input.importId ?? null,
+      notes: input.notes || null,
+    },
+  });
+  const payable = await tx.payable.create({
+    data: {
+      companyId: input.companyId,
+      storeId: input.storeId,
+      categoryId: input.salaryCategoryId,
+      employeeId: input.employeeId,
+      salaryRecordId: salary.id,
+      source: "SALARY",
+      billingYear: input.periodYear,
+      billingMonth: input.periodMonth,
+      dueDate: input.dueDate,
+      description: `Salary - ${input.employeeName} - ${periodLabel(input.periodYear, input.periodMonth)}`,
+      originalAmountCents: input.netSalaryCents,
+      totalAmountCents: input.netSalaryCents,
+      hasAmount: true,
+      createdById: input.createdById,
+      obligationStatus: "UPCOMING",
+    },
+  });
+  await recalcPayable(tx, payable.id);
+  return { salary, payable };
+}
+
 export interface ConfirmSalaryInput {
   companyId: string;
   periodYear: number;
@@ -1104,46 +1172,27 @@ export async function confirmSalaryImport(
       }
 
       if (!existing) {
-        const salary = await tx.salaryRecord.create({
-          data: {
-            employeeId: row.employeeDbId!,
-            storeId: store.id,
-            periodYear: row.periodYear,
-            periodMonth: row.periodMonth,
-            workingHours: row.workingHours === null ? null : Math.round(row.workingHours),
-            workingHoursHundredths: row.workingHours === null ? null : Math.round(row.workingHours * 100),
-            regularCents: row.regularCents,
-            overtimeCents: row.overtimeCents,
-            bonusCents: row.bonusCents,
-            commissionCents: row.commissionCents,
-            chargebackCents: row.chargebackCents,
-            deductionsCents: row.deductionsCents,
-            netSalaryCents: net,
-            dueDate: new Date(row.dueDate),
-            importId: batch.id,
-            notes: row.notes || null,
-          },
+        const { salary } = await createSalaryAndPayable(tx, {
+          companyId: store.companyId,
+          storeId: store.id,
+          employeeId: row.employeeDbId!,
+          employeeName: row.employeeName,
+          salaryCategoryId: salaryCategory.id,
+          createdById: user.id,
+          periodYear: row.periodYear,
+          periodMonth: row.periodMonth,
+          workingHours: row.workingHours,
+          regularCents: row.regularCents,
+          overtimeCents: row.overtimeCents,
+          bonusCents: row.bonusCents,
+          commissionCents: row.commissionCents,
+          chargebackCents: row.chargebackCents,
+          deductionsCents: row.deductionsCents,
+          netSalaryCents: net,
+          dueDate: new Date(row.dueDate),
+          importId: batch.id,
+          notes: row.notes || null,
         });
-        const payable = await tx.payable.create({
-          data: {
-            companyId: store.companyId,
-            storeId: store.id,
-            categoryId: salaryCategory.id,
-            employeeId: row.employeeDbId!,
-            salaryRecordId: salary.id,
-            source: "SALARY",
-            billingYear: row.periodYear,
-            billingMonth: row.periodMonth,
-            dueDate: new Date(row.dueDate),
-            description: `Salary - ${row.employeeName} - ${periodLabel(row.periodYear, row.periodMonth)}`,
-            originalAmountCents: net,
-            totalAmountCents: net,
-            hasAmount: true,
-            createdById: user.id,
-            obligationStatus: "UPCOMING",
-          },
-        });
-        await recalcPayable(tx, payable.id);
         await tx.salaryImportRow.update({ where: { id: importRow.id }, data: { salaryRecordId: salary.id } });
         created += 1;
         continue;
@@ -1274,6 +1323,361 @@ export async function confirmSalaryImport(
 
     return { importId: batch.id, duplicateFile: false, created, updated, adjusted, skipped };
   }, { maxWait: 10_000, timeout: 120_000 });
+}
+
+export interface ManualSalaryItemInput {
+  employeeId: string;
+  storeId: string;
+  periodYear: number;
+  periodMonth: number;
+  dueDate?: string | null;
+  workingHours?: number | null;
+  regularCents?: number | null;
+  overtimeCents?: number | null;
+  bonusCents?: number | null;
+  commissionCents?: number | null;
+  chargebackCents?: number | null;
+  deductionsCents?: number | null;
+  netSalaryCents?: number | null;
+  notes?: string | null;
+}
+
+function validateNonNegativeCents(value: number | null | undefined, label: string, requiredNull = false): number | null {
+  if (value === undefined || value === null) return requiredNull ? null : 0;
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_AMOUNT_CENTS) {
+    throw new ApiError(400, `${label} must be a non-negative whole-cent amount`, "invalid_amount");
+  }
+  return value;
+}
+
+/** Create one or more manual salary records and matching salary bills without an uploaded sheet. */
+export async function createManualSalaries(
+  user: AuthUser,
+  input: { companyId: string; items: ManualSalaryItemInput[] },
+) {
+  if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT)) {
+    throw new ApiError(403, "You do not have permission to add salary records", "forbidden");
+  }
+  assertCompanyAccess(user, input.companyId);
+  if (!Array.isArray(input.items) || input.items.length === 0 || input.items.length > 200) {
+    throw new ApiError(400, "Provide between 1 and 200 salary records", "invalid");
+  }
+
+  const salaryCategory = await prisma.expenseCategory.findUnique({ where: { code: "SALARIES" } });
+  if (!salaryCategory) throw new ApiError(500, "The Salaries expense category is missing", "configuration");
+
+  const storeScope = accessibleStoreFilter(user);
+  const [stores, employees] = await Promise.all([
+    prisma.store.findMany({
+      where: { companyId: input.companyId, ...(storeScope.id ? { id: storeScope.id } : {}) },
+      select: { id: true, companyId: true, name: true },
+    }),
+    prisma.employee.findMany({
+      where: {
+        OR: [
+          { store: { companyId: input.companyId } },
+          { storeAssignments: { some: { store: { companyId: input.companyId } } } },
+        ],
+      },
+      include: { storeAssignments: { select: { storeId: true } } },
+    }),
+  ]);
+  const storeMap = new Map(stores.map((s) => [s.id, s]));
+  const employeeMap = new Map(employees.map((e) => [e.id, e]));
+  const canManageEmployees = hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE);
+
+  const normalized = input.items.map((item, idx) => {
+    const rowLabel = input.items.length > 1 ? `Row ${idx + 1}: ` : "";
+    if (!item || typeof item !== "object") throw new ApiError(400, `${rowLabel}Invalid salary record`, "invalid");
+    const periodYear = Number(item.periodYear);
+    const periodMonth = Number(item.periodMonth);
+    if (!Number.isInteger(periodYear) || periodYear < 2000 || periodYear > 2100 || !Number.isInteger(periodMonth) || periodMonth < 1 || periodMonth > 12) {
+      throw new ApiError(400, `${rowLabel}Choose a valid billing month and year`, "invalid_period");
+    }
+    const store = storeMap.get(String(item.storeId ?? ""));
+    if (!store || !canAccessStore(user, store.id)) {
+      throw new ApiError(403, `${rowLabel}Choose an accessible store`, "store_forbidden");
+    }
+    const employee = employeeMap.get(String(item.employeeId ?? ""));
+    if (!employee) {
+      throw new ApiError(404, `${rowLabel}Employee not found in this company`, "not_found");
+    }
+    const isAssigned = employee.storeId === store.id || employee.storeAssignments.some((a) => a.storeId === store.id);
+    if (!isAssigned && !canManageEmployees) {
+      throw new ApiError(403, `${rowLabel}${employee.name} is not assigned to ${store.name}`, "forbidden");
+    }
+
+    const workingHours = item.workingHours === undefined || item.workingHours === null ? null : Number(item.workingHours);
+    if (workingHours !== null && (!Number.isFinite(workingHours) || workingHours < 0 || workingHours > 744 || Math.abs(workingHours * 100 - Math.round(workingHours * 100)) > 1e-6)) {
+      throw new ApiError(400, `${rowLabel}Working hours must be between 0 and 744 (up to 2 decimal places)`, "invalid");
+    }
+    let regularCents = validateNonNegativeCents(item.regularCents, `${rowLabel}Regular pay`, true);
+    const overtimeCents = validateNonNegativeCents(item.overtimeCents, `${rowLabel}Overtime`) ?? 0;
+    const bonusCents = validateNonNegativeCents(item.bonusCents, `${rowLabel}Bonus`) ?? 0;
+    const commissionCents = validateNonNegativeCents(item.commissionCents, `${rowLabel}Commission`) ?? 0;
+    const chargebackCents = validateNonNegativeCents(item.chargebackCents, `${rowLabel}Chargeback`) ?? 0;
+    const deductionsCents = validateNonNegativeCents(item.deductionsCents, `${rowLabel}Deductions`) ?? 0;
+
+    if (regularCents === null) {
+      if (employee.salaryType === "HOURLY" && workingHours !== null && workingHours > 0 && employee.hourlyRateCents) {
+        regularCents = Math.round(workingHours * employee.hourlyRateCents);
+      } else if (employee.salaryType === "FIXED" && employee.fixedSalaryCents) {
+        regularCents = employee.fixedSalaryCents;
+      }
+    }
+
+    let netSalaryCents = item.netSalaryCents === undefined || item.netSalaryCents === null ? null : Number(item.netSalaryCents);
+    if (netSalaryCents === null && regularCents !== null) {
+      netSalaryCents = regularCents + overtimeCents + bonusCents + commissionCents - chargebackCents - deductionsCents;
+    }
+    if (netSalaryCents === null || !Number.isSafeInteger(netSalaryCents) || netSalaryCents <= 0 || netSalaryCents > MAX_AMOUNT_CENTS) {
+      throw new ApiError(400, `${rowLabel}Net salary payable must be greater than $0.00`, "invalid_amount");
+    }
+
+    let dueDate = periodEnd(periodYear, periodMonth);
+    if (item.dueDate) {
+      const parsed = parseFlexibleDate(item.dueDate);
+      if (!parsed) throw new ApiError(400, `${rowLabel}Due date is invalid`, "invalid_date");
+      dueDate = parsed;
+    }
+
+    return {
+      employee,
+      store,
+      needsAssignment: !isAssigned,
+      periodYear,
+      periodMonth,
+      dueDate,
+      workingHours: workingHours !== null ? Math.round(workingHours * 100) / 100 : null,
+      regularCents,
+      overtimeCents,
+      bonusCents,
+      commissionCents,
+      chargebackCents,
+      deductionsCents,
+      netSalaryCents,
+      notes: item.notes?.trim() ? item.notes.trim().slice(0, 1000) : null,
+    };
+  });
+
+  const seenKeys = new Set<string>();
+  for (const row of normalized) {
+    const key = `${row.employee.id}:${row.store.id}:${row.periodYear}:${row.periodMonth}`;
+    if (seenKeys.has(key)) {
+      throw new ApiError(400, `Duplicate entry for ${row.employee.name} at ${row.store.name} (${periodLabel(row.periodYear, row.periodMonth)})`, "duplicate");
+    }
+    seenKeys.add(key);
+  }
+
+  const batchTotal = normalized.reduce((sum, row) => sum + row.netSalaryCents, 0);
+  if (!Number.isSafeInteger(batchTotal) || batchTotal > MAX_AMOUNT_CENTS) {
+    throw new ApiError(400, "Total batch salary exceeds the maximum supported amount", "invalid_amount");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const lockKeys = [...seenKeys].sort();
+    for (const key of lockKeys) {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key})) IS NOT NULL AS locked`;
+    }
+
+    const createdRecords: { id: string; payableId: string; employeeName: string; storeName: string; netSalaryCents: number }[] = [];
+    for (const row of normalized) {
+      const existing = await tx.salaryRecord.findUnique({
+        where: {
+          employeeId_storeId_periodYear_periodMonth: {
+            employeeId: row.employee.id,
+            storeId: row.store.id,
+            periodYear: row.periodYear,
+            periodMonth: row.periodMonth,
+          },
+        },
+        select: { id: true },
+      });
+      if (existing) {
+        throw new ApiError(
+          409,
+          `Salary record already exists for ${row.employee.name} at ${row.store.name} (${periodLabel(row.periodYear, row.periodMonth)}). Edit the existing record instead.`,
+          "duplicate_salary",
+        );
+      }
+
+      if (row.needsAssignment) {
+        await tx.employeeStoreAssignment.create({
+          data: {
+            employeeId: row.employee.id,
+            storeId: row.store.id,
+            effectiveFrom: new Date(Date.UTC(row.periodYear, row.periodMonth - 1, 1, 18)),
+            allocationPercent: 100,
+          },
+        });
+      }
+
+      const { salary, payable } = await createSalaryAndPayable(tx, {
+        companyId: input.companyId,
+        storeId: row.store.id,
+        employeeId: row.employee.id,
+        employeeName: row.employee.name,
+        salaryCategoryId: salaryCategory.id,
+        createdById: user.id,
+        periodYear: row.periodYear,
+        periodMonth: row.periodMonth,
+        workingHours: row.workingHours,
+        regularCents: row.regularCents,
+        overtimeCents: row.overtimeCents,
+        bonusCents: row.bonusCents,
+        commissionCents: row.commissionCents,
+        chargebackCents: row.chargebackCents,
+        deductionsCents: row.deductionsCents,
+        netSalaryCents: row.netSalaryCents,
+        dueDate: row.dueDate,
+        importId: null,
+        notes: row.notes,
+      });
+
+      await writeAudit(
+        {
+          userId: user.id,
+          userEmail: user.email,
+          action: "SALARY_MANUAL_CREATED",
+          entityType: "SalaryRecord",
+          entityId: salary.id,
+          after: {
+            employeeId: row.employee.id,
+            employeeName: row.employee.name,
+            storeId: row.store.id,
+            periodYear: row.periodYear,
+            periodMonth: row.periodMonth,
+            netSalaryCents: row.netSalaryCents,
+          },
+        },
+        tx,
+      );
+
+      createdRecords.push({
+        id: salary.id,
+        payableId: payable.id,
+        employeeName: row.employee.name,
+        storeName: row.store.name,
+        netSalaryCents: row.netSalaryCents,
+      });
+    }
+
+    return { created: createdRecords.length, records: createdRecords };
+  });
+}
+
+/** Update an existing salary record (and sync its linked unpaid payable). */
+export async function updateManualSalary(
+  user: AuthUser,
+  salaryRecordId: string,
+  patch: Partial<Omit<ManualSalaryItemInput, "employeeId" | "storeId" | "periodYear" | "periodMonth">>,
+) {
+  if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
+    throw new ApiError(403, "You do not have permission to edit salary records", "forbidden");
+  }
+
+  const existing = await prisma.salaryRecord.findUnique({
+    where: { id: salaryRecordId },
+    include: { store: true, employee: true, payable: true },
+  });
+  if (!existing) throw new ApiError(404, "Salary record not found", "not_found");
+  assertCompanyAccess(user, existing.store.companyId);
+  if (!canAccessStore(user, existing.storeId)) {
+    throw new ApiError(403, "You do not have access to this store", "store_forbidden");
+  }
+
+  const workingHours = patch.workingHours === undefined
+    ? (existing.workingHoursHundredths !== null ? existing.workingHoursHundredths / 100 : existing.workingHours)
+    : patch.workingHours === null
+      ? null
+      : Number(patch.workingHours);
+  if (workingHours !== null && (!Number.isFinite(workingHours) || workingHours < 0 || workingHours > 744 || Math.abs(workingHours * 100 - Math.round(workingHours * 100)) > 1e-6)) {
+    throw new ApiError(400, "Working hours must be between 0 and 744 (up to 2 decimal places)", "invalid");
+  }
+
+  const regularCents = patch.regularCents === undefined ? existing.regularCents : validateNonNegativeCents(patch.regularCents, "Regular pay", true);
+  const overtimeCents = patch.overtimeCents === undefined ? existing.overtimeCents : validateNonNegativeCents(patch.overtimeCents, "Overtime");
+  const bonusCents = patch.bonusCents === undefined ? existing.bonusCents : validateNonNegativeCents(patch.bonusCents, "Bonus");
+  const commissionCents = patch.commissionCents === undefined ? existing.commissionCents : validateNonNegativeCents(patch.commissionCents, "Commission");
+  const chargebackCents = patch.chargebackCents === undefined ? existing.chargebackCents : validateNonNegativeCents(patch.chargebackCents, "Chargeback");
+  const deductionsCents = patch.deductionsCents === undefined ? existing.deductionsCents : validateNonNegativeCents(patch.deductionsCents, "Deductions");
+  const netSalaryCents = patch.netSalaryCents === undefined ? existing.netSalaryCents : Number(patch.netSalaryCents);
+
+  if (!Number.isSafeInteger(netSalaryCents) || netSalaryCents <= 0 || netSalaryCents > MAX_AMOUNT_CENTS) {
+    throw new ApiError(400, "Net salary payable must be greater than $0.00", "invalid_amount");
+  }
+
+  let dueDate = existing.dueDate;
+  if (patch.dueDate !== undefined) {
+    if (!patch.dueDate) dueDate = periodEnd(existing.periodYear, existing.periodMonth);
+    else {
+      const parsed = parseFlexibleDate(patch.dueDate);
+      if (!parsed) throw new ApiError(400, "Due date is invalid", "invalid_date");
+      dueDate = parsed;
+    }
+  }
+  const notes = patch.notes === undefined ? existing.notes : (patch.notes?.trim() ? patch.notes.trim().slice(0, 1000) : null);
+
+  if (existing.payable && (existing.payable.paidCents > 0 || existing.payable.verifiedCents > 0) && netSalaryCents !== existing.netSalaryCents) {
+    throw new ApiError(409, "Paid or bank-confirmed salary amounts cannot be changed directly", "locked_payable");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    let currentPayable: { id: string; paidCents: number; verifiedCents: number } | null = null;
+    if (existing.payable) {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-payable:${existing.payable.id}`})) IS NOT NULL AS locked`;
+      currentPayable = await tx.payable.findUnique({
+        where: { id: existing.payable.id },
+        select: { id: true, paidCents: true, verifiedCents: true },
+      });
+      if (!currentPayable) throw new ApiError(409, "The linked salary bill no longer exists", "missing_payable");
+      if ((currentPayable.paidCents > 0 || currentPayable.verifiedCents > 0) && netSalaryCents !== existing.netSalaryCents) {
+        throw new ApiError(409, "Paid or bank-confirmed salary amounts cannot be changed directly", "locked_payable");
+      }
+    }
+    const updated = await tx.salaryRecord.update({
+      where: { id: existing.id },
+      data: {
+        workingHours: workingHours === null ? null : Math.round(workingHours),
+        workingHoursHundredths: workingHours === null ? null : Math.round(workingHours * 100),
+        regularCents,
+        overtimeCents,
+        bonusCents,
+        commissionCents,
+        chargebackCents,
+        deductionsCents,
+        netSalaryCents,
+        dueDate,
+        notes,
+      },
+    });
+    if (currentPayable && currentPayable.paidCents === 0 && currentPayable.verifiedCents === 0) {
+      await tx.payable.update({
+        where: { id: currentPayable.id },
+        data: {
+          originalAmountCents: netSalaryCents,
+          totalAmountCents: netSalaryCents,
+          hasAmount: true,
+          dueDate,
+          notes,
+        },
+      });
+      await recalcPayable(tx, currentPayable.id);
+    }
+    await writeAudit(
+      {
+        userId: user.id,
+        userEmail: user.email,
+        action: "SALARY_MANUAL_UPDATED",
+        entityType: "SalaryRecord",
+        entityId: existing.id,
+        before: { netSalaryCents: existing.netSalaryCents, dueDate: existing.dueDate },
+        after: { netSalaryCents, dueDate },
+      },
+      tx,
+    );
+    return updated;
+  });
 }
 
 export async function buildSalaryTemplate(): Promise<Buffer> {

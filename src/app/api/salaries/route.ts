@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { withApi, requireApiUser, searchParams, intParam, ApiError } from "@/lib/api";
+import { withApi, requireApiUser, readJson, searchParams, intParam, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
 import { resolveDateBounds } from "@/lib/dates";
+import { createManualSalaries, type ManualSalaryItemInput } from "@/server/services/salary";
 import { listSalaryImports, listSalaryRecords, salaryOverview } from "@/server/services/salaryQuery";
 
 export const runtime = "nodejs";
@@ -27,4 +28,34 @@ export const GET = withApi(async (req: NextRequest) => {
     salaryOverview(user, params.companyId),
   ]);
   return NextResponse.json({ data: { imports, records, overview } });
+});
+
+export const POST = withApi(async (req: NextRequest) => {
+  const user = await requireApiUser(PERMISSIONS.SALARY_IMPORT);
+  const body = await readJson<{ companyId?: string; items?: ManualSalaryItemInput[] } & Partial<ManualSalaryItemInput>>(req);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new ApiError(400, "Invalid salary request", "invalid");
+  }
+  const companyId = String(body.companyId ?? "");
+  if (!companyId) throw new ApiError(400, "companyId is required", "invalid");
+  const items = Array.isArray(body.items)
+    ? body.items
+    : [{
+        employeeId: String(body.employeeId ?? ""),
+        storeId: String(body.storeId ?? ""),
+        periodYear: Number(body.periodYear),
+        periodMonth: Number(body.periodMonth),
+        dueDate: body.dueDate ?? null,
+        workingHours: body.workingHours ?? null,
+        regularCents: body.regularCents ?? null,
+        overtimeCents: body.overtimeCents ?? null,
+        bonusCents: body.bonusCents ?? null,
+        commissionCents: body.commissionCents ?? null,
+        chargebackCents: body.chargebackCents ?? null,
+        deductionsCents: body.deductionsCents ?? null,
+        netSalaryCents: body.netSalaryCents ?? null,
+        notes: body.notes ?? null,
+      }];
+  const result = await createManualSalaries(user, { companyId, items });
+  return NextResponse.json({ data: result }, { status: 201 });
 });

@@ -301,11 +301,16 @@ export async function verifyCompanyStoreAddresses(auth: AuthUser, companyId: str
   };
 }
 
-export async function createStore(auth: AuthUser, input: Record<string, unknown>, options?: { registerOperatingAccount?: boolean }) {
+export async function createStore(
+  auth: AuthUser,
+  input: Record<string, unknown>,
+  options?: { registerOperatingAccount?: boolean; transaction?: Prisma.TransactionClient },
+) {
   actor(auth, PERMISSIONS.STORE_MANAGE);
   const companyId = requireText(input.companyId, "Company");
   assertCompanyAccess(auth, companyId);
-  const company = await prisma.company.findUnique({ where: { id: companyId }, select: { currency: true } });
+  const db = options?.transaction ?? prisma;
+  const company = await db.company.findUnique({ where: { id: companyId }, select: { currency: true } });
   if (!company) throw new ApiError(404, "Company not found", "not_found");
   const code = (optionalText(input.code) ?? internalCode("ST")).toUpperCase();
   const openingDate = input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
@@ -323,7 +328,7 @@ export async function createStore(auth: AuthUser, input: Record<string, unknown>
   });
   const state = (parsed.state && isUSState(parsed.state) ? parsed.state : explicitState) || null;
   if (state && !isUSState(state)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
-  const store = await prisma.$transaction(async (tx) => {
+  const save = async (tx: Prisma.TransactionClient) => {
     const created = await tx.store.create({
       data: {
       companyId,
@@ -361,7 +366,8 @@ export async function createStore(auth: AuthUser, input: Record<string, unknown>
       after: created,
     }, tx);
     return created;
-  });
+  };
+  const store = options?.transaction ? await save(options.transaction) : await prisma.$transaction(save);
   return { id: store.id, name: store.name };
 }
 
@@ -482,10 +488,15 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
   });
 }
 
-export async function createEmployee(auth: AuthUser, input: Record<string, unknown>) {
+export async function createEmployee(
+  auth: AuthUser,
+  input: Record<string, unknown>,
+  options?: { transaction?: Prisma.TransactionClient },
+) {
   actor(auth, PERMISSIONS.EMPLOYEE_MANAGE);
   const storeId = requireText(input.storeId, "Store");
-  const store = await prisma.store.findUnique({ where: { id: storeId }, select: { companyId: true } });
+  const db = options?.transaction ?? prisma;
+  const store = await db.store.findUnique({ where: { id: storeId }, select: { companyId: true } });
   if (!store) throw new ApiError(404, "Store not found", "not_found");
   assertCompanyAccess(auth, store.companyId);
   assertStoreAccess(auth, storeId);
@@ -499,7 +510,7 @@ export async function createEmployee(auth: AuthUser, input: Record<string, unkno
   if (hasPrivateEmployeeInput(input)) actor(auth, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);
   const employeeNumber = optionalText(input.employeeNumber) ?? internalCode("EMP");
   const privateFields = privateEmployeeFields(employeeNumber, input);
-  const employee = await prisma.$transaction(async (tx) => {
+  const save = async (tx: Prisma.TransactionClient) => {
     const created = await tx.employee.create({
       data: {
         employeeNumber,
@@ -526,7 +537,8 @@ export async function createEmployee(auth: AuthUser, input: Record<string, unkno
     });
     await writeAudit({ userId: auth.id, userEmail: auth.email, action: "EMPLOYEE_CREATED", entityType: "Employee", entityId: created.id, after: safeEmployeeAudit(created) }, tx);
     return created;
-  });
+  };
+  const employee = options?.transaction ? await save(options.transaction) : await prisma.$transaction(save);
   return { id: employee.id, name: employee.name };
 }
 

@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { withApi, requireApiUser, searchParams, intParam, ApiError } from "@/lib/api";
+import { withApi, requireApiUser, readJson, searchParams, intParam, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
 import { resolveDateBounds } from "@/lib/dates";
+import { createManualStatement, type ManualStatementTransactionInput } from "@/server/services/statements";
 import { listStatements, statementCoverage, statementSummary } from "@/server/services/statementsQuery";
 
 export const runtime = "nodejs";
@@ -19,4 +20,32 @@ export const GET = withApi(async (req: NextRequest) => {
     statementSummary(user, params.companyId),
   ]);
   return NextResponse.json({ data: { statements, coverage, summary } });
+});
+
+export const POST = withApi(async (req: NextRequest) => {
+  const user = await requireApiUser(PERMISSIONS.STATEMENT_UPLOAD);
+  const body = await readJson<{
+    bankAccountId?: string;
+    periodStart?: string;
+    periodEnd?: string;
+    openingBalanceCents?: number | null;
+    closingBalanceCents?: number | null;
+    fileName?: string | null;
+    notes?: string | null;
+    transactions?: ManualStatementTransactionInput[];
+  }>(req);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new ApiError(400, "Enter valid statement details", "invalid");
+  }
+  const result = await createManualStatement(user, {
+    bankAccountId: String(body.bankAccountId ?? ""),
+    periodStart: String(body.periodStart ?? ""),
+    periodEnd: String(body.periodEnd ?? ""),
+    openingBalanceCents: body.openingBalanceCents ?? null,
+    closingBalanceCents: body.closingBalanceCents ?? null,
+    fileName: body.fileName ?? null,
+    notes: body.notes ?? null,
+    transactions: Array.isArray(body.transactions) ? body.transactions : [],
+  });
+  return NextResponse.json({ data: result }, { status: 201 });
 });

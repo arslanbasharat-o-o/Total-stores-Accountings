@@ -4,7 +4,7 @@ import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/component
 import { StateStoreFilter } from "@/components/state-store-filter";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus, ShieldCheck } from "lucide-react";
+import { Layers, Plus, ShieldCheck } from "lucide-react";
 import { api, formatApiError } from "@/lib/client";
 import { verifyStoreAddressFields } from "@/lib/address";
 import { toDateInput } from "@/lib/dates";
@@ -13,6 +13,7 @@ import { PERMISSIONS } from "@/lib/constants";
 import { EMAIL_ERROR, OPTIONAL_EMAIL_HINT, isValidEmail } from "@/lib/validation";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
+import { BulkStoresModal } from "@/components/master-bulk-modals";
 import { normalizeUSState, stateCode, US_STATES } from "@/lib/us-states";
 import {
   Alert,
@@ -198,6 +199,7 @@ export default function StoresPage() {
   const [query, setQuery] = React.useState("");
 
   const [open, setOpen] = React.useState(false);
+  const [bulkOpen, setBulkOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<StoreRow | null>(null);
   const [form, setForm] = React.useState<StoreFormState>(() => emptyForm("USD"));
   const [saving, setSaving] = React.useState(false);
@@ -492,6 +494,11 @@ export default function StoresPage() {
                 </Button>
               )}
               {canManage && (
+                <Button variant="secondary" onClick={() => setBulkOpen(true)}>
+                  <Layers className="h-4 w-4" strokeWidth={1.5} /> Add in bulk
+                </Button>
+              )}
+              {canManage && (
                 <Button onClick={openCreate}>
                   <Plus className="h-4 w-4" strokeWidth={1.5} /> New store
                 </Button>
@@ -769,6 +776,14 @@ export default function StoresPage() {
           )}
         </form>
       </Modal>
+
+      <BulkStoresModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        onSaved={load}
+        companyId={companyId}
+        canManageDetails={canManageDetails}
+      />
     </div>
   );
 }
