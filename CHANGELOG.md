@@ -7,6 +7,10 @@ Notable changes to Total Stores Management are recorded here. The application ve
 ### Added
 
 - Move Get help to a floating assistant launcher across the app with expandable actions, quick prompts, `@` mentions, response depth selection, and live page refresh after confirmed changes.
+- Add category pending cards (`Rent`, `Electricity`, `Internet`, `Salaries`, and active categories) and type breakdowns on **Dashboard**.
+- Restore a dedicated **Bank accounts** page (`/bank-accounts`) to create and edit company bank accounts independently of **Statements** and **Match payments**.
+- Merge **Regular bills** schedules and monthly bill generation into **Bills** under the **Schedules** tab alongside category tabs, and add landlord company, contact, and masked bank details plus direct **Record payment** buttons on **Bills**.
+- Consolidate documentation into `DESIGN.md` and `AGENTS.md`, remove **Store supplies** and **Regular bills** clutter from navigation, and remove UI subtitles.
 - Verify store addresses (street number, street line, unit, city, state, and ZIP) with OpenAI and deterministic parsing during store sheet previews/imports, bill creation/imports, and on demand from **Stores**, plus optional bill category auto-classification.
 - Add direct **Edit** actions and edit dialogs across **Bills**, **Payments**, **Supply catalog**, and **Bank accounts** (alongside existing editors on **Stores**, **Employees**, **Regular bills**, and **Users & access**).
 - Surface open unpaid **Bills to pay** directly on the **Payments** tab with one-click **Record payment** buttons that pre-select the bill and prompt right away for payment details, and move bill selection above optional memo/proof fields.

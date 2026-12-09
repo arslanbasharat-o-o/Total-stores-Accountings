@@ -14,6 +14,7 @@ import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
+import { BillSchedulesPanel } from "@/components/bills/bill-schedules-panel";
 import { OptionalPeriodPicker, PeriodPicker } from "@/components/period-picker";
 import { PaymentForm } from "@/components/payment-form";
 import {
@@ -32,6 +33,7 @@ import {
   Select,
   StatCard,
   StatusBadge,
+  TabNav,
   Table,
   Td,
   Textarea,
@@ -43,8 +45,14 @@ interface PayableRow {
   id: string;
   storeName: string;
   category: string;
+  categoryCode: string;
   vendor: string | null;
   employee: string | null;
+  landlordCompany: string | null;
+  landlordName: string | null;
+  landlordBank: string | null;
+  payeeName: string | null;
+  payeeAccount: string | null;
   description: string;
   billingPeriod: string;
   dueDate: string;
@@ -117,9 +125,40 @@ export default function PayablesPage() {
   const [createOpen, setCreateOpen] = React.useState(false);
   const [detailTarget, setDetailTarget] = React.useState<{ id: string; mode?: "view" | "edit" } | null>(null);
   const [paymentFor, setPaymentFor] = React.useState<string | null>(null);
+  const [activeTab, setActiveTab] = React.useState<string>("all");
 
   const canCreate = hasPermission(user, PERMISSIONS.PAYABLE_CREATE);
   const canEdit = hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
+  const canPay = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
+  const canViewSchedules = hasPermission(user, PERMISSIONS.RECURRING_VIEW);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get("tab");
+    const cat = params.get("categoryId");
+    const st = params.get("status");
+    const ss = params.get("storeState");
+    const sid = params.get("storeId");
+    const fromParam = params.get("from");
+    const toParam = params.get("to");
+    const y = Number(params.get("year"));
+    const m = Number(params.get("month"));
+    if (tab === "schedules") setActiveTab("schedules");
+    if (cat) {
+      setCategoryId(cat);
+      setActiveTab("category");
+    }
+    if (st) setStatus(st);
+    if (ss) setStoreState(ss);
+    if (sid) setStoreId(sid);
+    if (fromParam || toParam) {
+      if (fromParam) setDateFrom(fromParam);
+      if (toParam) setDateTo(toParam);
+    } else {
+      if (Number.isInteger(y) && y >= 2000 && y <= 2100) setYear(y);
+      if (Number.isInteger(m) && m >= 1 && m <= 12) setMonth(m);
+    }
+  }, []);
 
   React.useEffect(() => {
     if (!companyId) return;
@@ -181,6 +220,37 @@ export default function PayablesPage() {
     setPage(1);
   }, [storeState, storeId, categoryId, status, search, year, month, dateFrom, dateTo]);
 
+  const coreCategoryMap = React.useMemo(() => {
+    const map = new Map<string, Option>();
+    for (const c of categories) {
+      if (c.code) map.set(c.code, c);
+    }
+    return map;
+  }, [categories]);
+
+  const resolvedTabKey = React.useMemo(() => {
+    if (activeTab === "schedules" && canViewSchedules) return "schedules";
+    if (!categoryId) return "all";
+    for (const code of ["RENT", "ELECTRICITY", "INTERNET", "SALARIES"] as const) {
+      if (coreCategoryMap.get(code)?.id === categoryId) return code;
+    }
+    return "all";
+  }, [activeTab, canViewSchedules, categoryId, coreCategoryMap]);
+
+  const billTabs = React.useMemo(() => {
+    const items: { key: string; label: string }[] = [{ key: "all", label: "All bills" }];
+    for (const [code, label] of [
+      ["RENT", "Rent"],
+      ["ELECTRICITY", "Electricity"],
+      ["INTERNET", "Internet"],
+      ["SALARIES", "Salaries"],
+    ] as const) {
+      if (coreCategoryMap.has(code)) items.push({ key: code, label });
+    }
+    if (canViewSchedules) items.push({ key: "schedules", label: "Schedules" });
+    return items;
+  }, [coreCategoryMap, canViewSchedules]);
+
   if (!companyId) return <LoadingBlock />;
 
   const hasFilters = Boolean(search || storeState || storeId || categoryId || status || month || dateFrom);
@@ -196,6 +266,20 @@ export default function PayablesPage() {
     setDateTo("");
   };
 
+  const selectTab = (key: string) => {
+    if (key === "schedules") {
+      setActiveTab("schedules");
+      return;
+    }
+    setActiveTab("all");
+    if (key === "all") {
+      setCategoryId("");
+      return;
+    }
+    const cat = coreCategoryMap.get(key);
+    if (cat) setCategoryId(cat.id);
+  };
+
   const columns: ColumnDef<PayableRow, unknown>[] = [
     {
       accessorKey: "storeName",
@@ -205,37 +289,54 @@ export default function PayablesPage() {
           type="button"
           onClick={() => setDetailTarget({ id: row.original.id })}
           className="block text-left focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={"View bill for " + row.original.storeName + ": " + row.original.description}
+          aria-label={`View bill for ${row.original.storeName}`}
         >
-          <span className="block text-xs font-medium text-foreground hover:underline">{row.original.storeName}</span>
+          <span className="block whitespace-nowrap text-xs font-medium text-foreground hover:underline">
+            {row.original.storeName}
+          </span>
         </button>
-      ),
-    },
-    {
-      accessorKey: "description",
-      header: "Bill",
-      cell: ({ row }) => (
-        <span className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">
-          {row.original.description}
-        </span>
       ),
     },
     {
       accessorKey: "category",
       header: "Category",
-      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.category}</span>,
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.original.category}</span>
+      ),
     },
     {
-      id: "vendor",
-      accessorFn: (r) => r.vendor ?? "",
-      header: "Vendor",
-      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.vendor || "-"}</span>,
-    },
-    {
-      id: "employee",
-      accessorFn: (r) => r.employee ?? "",
-      header: "Employee",
-      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.employee || "-"}</span>,
+      id: "payeeDetails",
+      accessorFn: (r) =>
+        [r.landlordCompany, r.landlordName, r.landlordBank, r.payeeName, r.payeeAccount, r.vendor, r.employee, r.description]
+          .filter(Boolean)
+          .join(" "),
+      header: "Landlord / Payee",
+      cell: ({ row }) => {
+        const r = row.original;
+        if (r.categoryCode === "RENT") {
+          const primary = r.landlordCompany ?? r.landlordName ?? r.vendor ?? "-";
+          const secondaryParts = [
+            r.landlordCompany && r.landlordName ? r.landlordName : null,
+            r.landlordBank,
+          ].filter(Boolean);
+          return (
+            <div className="min-w-[180px] max-w-[280px]">
+              <p className="truncate text-xs font-medium text-foreground">{primary}</p>
+              {secondaryParts.length > 0 && (
+                <p className="truncate text-xs text-muted-foreground">{secondaryParts.join(" · ")}</p>
+              )}
+            </div>
+          );
+        }
+        const primary = r.payeeName ?? r.vendor ?? r.employee ?? r.description ?? "-";
+        const secondary = r.payeeAccount ?? (r.payeeName && r.description !== r.payeeName ? r.description : null);
+        return (
+          <div className="min-w-[160px] max-w-[260px]">
+            <p className="truncate text-xs font-medium text-foreground">{primary}</p>
+            {secondary && <p className="truncate text-xs text-muted-foreground">{secondary}</p>}
+          </div>
+        );
+      },
     },
     {
       accessorKey: "billingPeriod",
@@ -260,13 +361,6 @@ export default function PayablesPage() {
       cell: ({ row }) => formatCents(row.original.paidCents),
     },
     {
-      id: "verified",
-      accessorFn: (r) => r.verifiedCents + r.cashVerifiedCents,
-      header: "Confirmed",
-      meta: { align: "right" },
-      cell: ({ row }) => formatCents(row.original.verifiedCents + row.original.cashVerifiedCents),
-    },
-    {
       accessorKey: "outstandingCents",
       header: "Remaining",
       meta: { align: "right" },
@@ -285,6 +379,14 @@ export default function PayablesPage() {
       meta: { align: "right" },
       cell: ({ row }) => (
         <div className="flex justify-end gap-1">
+          {canPay && row.original.hasAmount && row.original.outstandingCents > 0 && row.original.status !== "CANCELLED" && (
+            <Button
+              size="sm"
+              onClick={() => setPaymentFor(row.original.id)}
+            >
+              Record payment
+            </Button>
+          )}
           {canEdit && row.original.verifiedCents === 0 && row.original.status !== "CANCELLED" && (
             <Button
               size="sm"
@@ -307,7 +409,7 @@ export default function PayablesPage() {
       <PageHeader
         title="Bills"
         actions={
-          canCreate ? (
+          canCreate && resolvedTabKey !== "schedules" ? (
             <div className="flex flex-wrap items-center gap-2">
               <SpreadsheetImportButton entity="payables" companyId={companyId} onDone={load} />
               <Button onClick={() => setCreateOpen(true)}>
@@ -318,21 +420,29 @@ export default function PayablesPage() {
         }
       />
 
-      {error && (
-        <Alert tone="error" className="mb-4">
-          {error}
-        </Alert>
-      )}
+      <div className="mb-5">
+        <TabNav tabs={billTabs} active={resolvedTabKey} onChange={selectTab} />
+      </div>
 
-      {data && (
-        <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
-          <StatCard label="Total bills" value={<Money cents={data.totals.total} />} hint={`${data.total} bills`} />
-          <StatCard label="Recorded paid" value={<Money cents={data.totals.paid} />} />
-          <StatCard label="Confirmed in bank" value={<Money cents={data.totals.verified} />} tone="success" />
-          <StatCard label="Waiting for bank" value={<Money cents={data.totals.awaiting} />} tone="warning" />
-          <StatCard label="Remaining" value={<Money cents={data.totals.outstanding} />} />
-        </div>
-      )}
+      {resolvedTabKey === "schedules" && canViewSchedules ? (
+        <BillSchedulesPanel onGenerated={load} />
+      ) : (
+        <>
+          {error && (
+            <Alert tone="error" className="mb-4">
+              {error}
+            </Alert>
+          )}
+
+          {data && (
+            <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
+              <StatCard label="Total bills" value={<Money cents={data.totals.total} />} />
+              <StatCard label="Recorded paid" value={<Money cents={data.totals.paid} />} />
+              <StatCard label="Confirmed in bank" value={<Money cents={data.totals.verified} />} tone="success" />
+              <StatCard label="Waiting for bank" value={<Money cents={data.totals.awaiting} />} tone="warning" />
+              <StatCard label="Remaining" value={<Money cents={data.totals.outstanding} />} />
+            </div>
+          )}
 
       <Card className="overflow-hidden">
         {loading && !data ? (
@@ -415,6 +525,8 @@ export default function PayablesPage() {
           </>
         )}
       </Card>
+        </>
+      )}
 
       <CreatePayableModal
         open={createOpen}
@@ -759,12 +871,37 @@ function PayableDetailModal({
     notes: string | null;
     source: string;
     store: { code: string; name: string; };
-    category: { name: string; };
+    category: { code?: string; name: string; };
     vendor: { name: string; } | null;
     employee: { name: string; } | null;
+    storeDetails?: {
+      landlordCompany: string | null;
+      landlordName: string | null;
+      landlordInfo: string | null;
+      landlordBank: string | null;
+      electricityProvider: string | null;
+      electricityAccount: string | null;
+      internetProvider: string | null;
+      internetAccount: string | null;
+      securityProvider: string | null;
+      securityAccount: string | null;
+    } | null;
     adjustments: { id: string; amountCents: number; reason: string; createdAt: string; }[];
     allocations: { id: string; amountCents: number; payment: { id: string; reference: string; paymentDate: string; method: string; state: string; verifiedCents: number; }; }[];
   };
+
+  const detailPayee =
+    row.category.code === "RENT"
+      ? row.storeDetails?.landlordCompany ?? row.storeDetails?.landlordName ?? row.vendor?.name ?? "-"
+      : row.category.code === "ELECTRICITY"
+        ? row.storeDetails?.electricityProvider ?? row.vendor?.name ?? "-"
+        : row.category.code === "INTERNET"
+          ? row.storeDetails?.internetProvider ?? row.vendor?.name ?? "-"
+          : row.category.code === "ALARM"
+            ? row.storeDetails?.securityProvider ?? row.vendor?.name ?? "-"
+            : row.category.code === "SALARIES"
+              ? row.employee?.name ?? row.vendor?.name ?? "-"
+              : row.vendor?.name ?? row.employee?.name ?? "-";
 
   return (
     <Modal
@@ -843,12 +980,28 @@ function PayableDetailModal({
           </div>
           <div>
             <p className="text-xs font-medium text-muted-foreground">Payee</p>
-            <p className="text-foreground">{row.vendor?.name ?? row.employee?.name ?? "-"}</p>
+            <p className="text-foreground">{detailPayee}</p>
           </div>
           <div>
             <p className="text-xs font-medium text-muted-foreground">Due date</p>
             <p className="text-foreground">{formatDate(row.dueDate)}</p>
           </div>
+          {row.category.code === "RENT" && row.storeDetails && (
+            <>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Landlord company</p>
+                <p className="text-foreground">{row.storeDetails.landlordCompany ?? "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Landlord contact</p>
+                <p className="text-foreground">{row.storeDetails.landlordName ?? "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Landlord bank</p>
+                <p className="text-foreground">{row.storeDetails.landlordBank ?? "-"}</p>
+              </div>
+            </>
+          )}
           <div>
             <p className="text-xs font-medium text-muted-foreground">Invoice</p>
             <p className="text-foreground">{row.invoiceNumber ?? "-"}</p>

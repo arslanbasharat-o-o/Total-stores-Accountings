@@ -622,7 +622,6 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
         <StatCard
           label="Overdue"
           value={<Money cents={data.summary.overdueCents} />}
-          hint={`${data.summary.overdueCount} ${data.summary.overdueCount === 1 ? "bill" : "bills"}`}
           tone="danger"
         />
         <StatCard label="Confirmed in bank" value={<Money cents={data.summary.verifiedCents} />} tone="success" />
@@ -670,9 +669,9 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
       </div>
 
       <Card className="overflow-hidden">
-        <CardHeader title="Regular bills" />
+        <CardHeader title="Recurring bill schedules" />
         {data.store.recurring.length === 0 ? (
-          <EmptyState title="No regular bills" />
+          <EmptyState title="No recurring schedules" />
         ) : (
           <Table>
             <thead>

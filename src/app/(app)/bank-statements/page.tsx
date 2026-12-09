@@ -205,6 +205,11 @@ export default function BankStatementsPage() {
   const [filterBankAccountId, setFilterBankAccountId] = React.useState("");
   const [filterStatus, setFilterStatus] = React.useState("");
 
+  React.useEffect(() => {
+    const preselected = new URLSearchParams(window.location.search).get("bankAccountId");
+    if (preselected) setFilterBankAccountId(preselected);
+  }, []);
+
   // Upload flow state.
   const [uploadOpen, setUploadOpen] = React.useState(false);
   const [step, setStep] = React.useState<"form" | "preview">("form");

@@ -1,0 +1,81 @@
+# Total Stores Management — Design & Product Specification
+
+## 1. Product Architecture & Navigation
+
+Every route has one clear job and uses plain, store-staff vocabulary. Exclude redundant workflows (`Regular bills` is merged into **Bills**; `Store supplies` is excluded from navigation).
+
+| Section | Nav label | Route | Purpose |
+| --- | --- | --- | --- |
+| Overview | **Dashboard** | `/dashboard` | Period totals, pending-by-category cards (`Rent`, `Electricity`, `Internet`, `Salaries`, active categories), payment progress, attention queue, and charts. |
+| Overview | **Reports** | `/reports` | Payables report, aging, expense matrix, store profile, comparison, and clean PDF/XLSX exports. |
+| Bills & payments | **Bills** | `/payables` | Category tabs (`All bills`, `Rent`, `Electricity`, `Internet`, `Salaries`) + `Schedules` tab (recurring templates & monthly generation). |
+| Bills & payments | **Payments** | `/payments` | Record manual/bill payments, upload proofs, edit, approve, and reverse payments. |
+| Bills & payments | **Salaries** | `/salaries` | Upload payroll spreadsheets (`.xlsx`/`.csv`) with AI-assisted parsing, auto-resolving stores/employees and creating salary bills. |
+| Bank activity | **Bank accounts** | `/bank-accounts` | Manage company bank and card accounts (`nickname`, `institution`, `last4`, `type`, `store`, `active`). Dedicated screen; never redirect to Statements. |
+| Bank activity | **Statements** | `/bank-statements` | Upload and inspect bank statements (`.csv`, `.xlsx`, `.pdf`). |
+| Bank activity | **Match payments** | `/reconciliation` | Match bank statement entries to recorded payments, inspect exceptions, and record missing debits. |
+| Stores & team | **Stores** | `/stores` | Manage stores, verified U.S. addresses, monthly rent, landlord details, and utility accounts. |
+| Stores & team | **Employees** | `/employees` | Manage employee profiles, store assignments, and pay rates. |
+| System | **Settings** | `/settings` | Workspace rules, security controls, AI provider integration, user access, and data reset. |
+
+`/recurring` permanently redirects to `/payables?tab=schedules`.
+
+---
+
+## 2. Key Screen Specifications
+
+### Dashboard (`/dashboard`)
+- **Top summary row**: `Bills this period`, `Payments recorded`, `Payments confirmed`, `Still to pay`.
+- **Category pending cards**: Show `Rent`, `Electricity`, `Internet`, `Salaries`, plus any active category with bills in the selected period. Display pending (unpaid remaining) amount, pending vs total bill count, and link directly to `/payables?categoryId=...`.
+- **Payment progress & type breakdown**: Show `All bills`, `Rent`, `Electricity`, `Internet`, and `Salaries`.
+
+### Bills (`/payables`)
+- **Tabs**: `All bills`, `Rent`, `Electricity`, `Internet`, `Salaries`, and `Schedules` (managing recurring templates and "Create bills for month").
+- **Table columns (in order)**:
+  1. **Store** (clickable to view bill details)
+  2. **Category** (e.g., `Rent`, `Electricity`, `Internet`, `Salaries`)
+  3. **Landlord / Payee**:
+     - Rent: Landlord company/payee, landlord contact/name, and masked landlord bank (`Bank ••••1234`) when user has `store.details.manage` permission.
+     - Electricity / Internet / Alarm: Utility provider and account reference.
+     - Salaries / Vendor bills: Employee or vendor name.
+  4. **Period**
+  5. **Due**
+  6. **Total**
+  7. **Paid**
+  8. **Remaining**
+  9. **Status**
+  10. **Actions** (`Record payment` for unpaid priced bills, `Edit`, `View`)
+
+### Bank Accounts (`/bank-accounts`) vs Statements (`/bank-statements`) vs Match Payments (`/reconciliation`)
+- **Bank accounts**: Create, view, and update company bank accounts without uploading a statement first; provide a direct **Statements** link filtered to each account.
+- **Statements**: Upload and inspect statement files per bank account.
+- **Match payments**: Confirm suggested matches, match manually, or record missing debits.
+
+---
+
+## 3. UI & Copy Rules
+
+- Preserve Azure Mono light and dark themes using tokens in [globals.css](src/app/globals.css) and shared controls in [src/components/ui](src/components/ui).
+- **No subtitles**: Do not add subtitles, taglines, or filler hint text to page headers, stat cards, table cards, or export report headers. Keep labels short and sentence-case (`Upload sheet`, `Record payment`, `Find matches`, `Save changes`, `Add bank account`).
+- Keep statuses as plain text with a small colored dot (`StatusBadge`); avoid pill borders or heavy badges.
+- Keep desktop sidebar hover expansion and consistent row/divider vertical alignment across expanded/collapsed states.
+- Keep "Payment recorded" distinct from "Confirmed in bank" (`reconciled`/`verified`); a proof upload alone never verifies a bank match.
+- Give actions immediate pending states, disable duplicate submits, and display errors next to the action.
+
+---
+
+## 4. Security, Integrity & AI Parsing
+
+- Enforce authentication, company scoping, store scoping, and RBAC permission checks on every API route and server service.
+- Encrypted `StoreBusinessProfile` and sensitive employee fields require explicit permissions (`store.details.manage`, `employee.sensitive.manage`). List endpoints expose only masked bank identifiers (e.g., `••••1234`), never full unmasked account or routing numbers.
+- Redact SSNs, DOBs, PINs, and long numeric account/routing strings (`redactSensitiveText`) before sending free-text rows to OpenAI.
+- Money is always stored and computed in integer cents (`BigInt`/`number` minor units), never floating point.
+
+---
+
+## 5. Engineering & Release Standards
+
+- Keep changes focused and minimal: reuse existing services, helpers, and shared UI primitives.
+- Update `CHANGELOG.md` under `## [Unreleased]` for user-facing changes (required by CI release checks).
+- Commit subjects and PR squash titles: 5–10 words, under 60 characters, sentence case (proper names/acronyms capitalized), no `feat:`/`fix:` prefix, and no trailing period.
+- Before finishing UI or backend work, run `npm run typecheck`, `npm run lint`, `npm test`, and production `next build`, and verify changed screens in both light/dark themes and desktop/mobile widths.

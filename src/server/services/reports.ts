@@ -93,8 +93,10 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     orderBy: { dueDate: "asc" },
   });
 
-  const categories = await prisma.expenseCategory.findMany();
+  const categories = await prisma.expenseCategory.findMany({ orderBy: { sortOrder: "asc" } });
   const rentCat = categories.find((c) => c.code === "RENT");
+  const electricityCat = categories.find((c) => c.code === "ELECTRICITY");
+  const internetCat = categories.find((c) => c.code === "INTERNET");
   const salaryCat = categories.find((c) => c.code === "SALARIES");
 
   let totalPayablesCents = 0;
@@ -158,7 +160,32 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
   const unmatchedBankValue = unmatchedBank.reduce((s, t) => s + (t.debitCents - t.reconciledCents), 0);
 
   const rent = payables.filter((p) => p.categoryId === rentCat?.id);
+  const electricity = payables.filter((p) => p.categoryId === electricityCat?.id);
+  const internet = payables.filter((p) => p.categoryId === internetCat?.id);
   const salaries = payables.filter((p) => p.categoryId === salaryCat?.id);
+
+  const CORE_DASHBOARD_CATEGORIES = new Set(["RENT", "ELECTRICITY", "INTERNET", "SALARIES"]);
+  const categorySummaries = categories
+    .map((c) => {
+      const list = payables.filter((p) => p.categoryId === c.id);
+      if (!CORE_DASHBOARD_CATEGORIES.has(c.code) && list.length === 0) return null;
+      return {
+        categoryId: c.id,
+        code: c.code,
+        name: c.name,
+        totalCents: list.reduce((s, p) => s + p.totalAmountCents, 0),
+        paidCents: list.reduce((s, p) => s + p.paidCents, 0),
+        confirmedCents: list.reduce(
+          (s, p) => s + Math.min(Math.max(0, p.totalAmountCents), Math.max(0, p.verifiedCents + p.cashVerifiedCents)),
+          0,
+        ),
+        pendingCents: list.reduce((s, p) => s + outstandingCents(p), 0),
+        totalCount: list.length,
+        pendingCount: list.filter((p) => !p.hasAmount || outstandingCents(p) > 0).length,
+        awaitingAmountCount: list.filter((p) => !p.hasAmount).length,
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
   const countStage = (list: typeof payables) => ({
     total: list.length,
@@ -313,8 +340,11 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     stageCounts: {
       all: countStage(payables),
       rent: countStage(rent),
+      electricity: countStage(electricity),
+      internet: countStage(internet),
       salaries: countStage(salaries),
     },
+    categorySummaries,
     charts: {
       monthly,
       categorySeries,
