@@ -916,7 +916,10 @@ export default function BankStatementsPage() {
                   <Table>
                     <thead><tr>{previewData.headers.map((header, index) => <Th key={`${index}-${header}`}>{header || `Column ${index + 1}`}</Th>)}</tr></thead>
                     <tbody>{previewData.sampleRows.map((row, rowIndex) => (
-                      <tr key={rowIndex}>{previewData.headers.map((_, columnIndex) => <Td key={columnIndex} className="max-w-48 truncate text-xs">{statementCell(row[columnIndex])}</Td>)}</tr>
+                      <tr key={rowIndex}>{previewData.headers.map((_, columnIndex) => {
+                        const cell = statementCell(row[columnIndex]);
+                        return <Td key={columnIndex} className="max-w-48 truncate text-xs"><span title={String(cell ?? "")}>{cell}</span></Td>;
+                      })}</tr>
                     ))}</tbody>
                   </Table>
                 </div>

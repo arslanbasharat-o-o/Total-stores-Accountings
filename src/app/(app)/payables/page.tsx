@@ -480,7 +480,10 @@ function PayablesPageInner() {
             accessorFn: (r) => r.payeeOtherInfo ?? r.description ?? "",
             header: "Other info",
             cell: ({ row }) => (
-              <span className="block max-w-[200px] truncate text-xs text-muted-foreground">
+              <span
+                title={row.original.payeeOtherInfo ?? undefined}
+                className="block max-w-[220px] whitespace-normal break-words text-xs text-muted-foreground"
+              >
                 {row.original.payeeOtherInfo ?? "-"}
               </span>
             ),
@@ -495,7 +498,10 @@ function PayablesPageInner() {
               accessorFn: (r) => r.payeeName ?? r.vendor ?? "",
               header: "Provider",
               cell: ({ row }) => (
-                <span className="block max-w-[220px] truncate text-xs font-medium text-foreground">
+                <span
+                  title={row.original.payeeName ?? row.original.vendor ?? undefined}
+                  className="block max-w-[220px] whitespace-normal break-words text-xs font-medium text-foreground"
+                >
                   {row.original.payeeName ?? row.original.vendor ?? "-"}
                 </span>
               ),
@@ -515,7 +521,10 @@ function PayablesPageInner() {
               accessorFn: (r) => r.payeeOtherInfo ?? r.description ?? "",
               header: "Login / Info",
               cell: ({ row }) => (
-                <span className="block max-w-[220px] truncate text-xs text-muted-foreground">
+                <span
+                  title={row.original.payeeOtherInfo ?? undefined}
+                  className="block max-w-[220px] whitespace-normal break-words text-xs text-muted-foreground"
+                >
                   {row.original.payeeOtherInfo ?? "-"}
                 </span>
               ),
@@ -536,12 +545,15 @@ function PayablesPageInner() {
               accessorFn: (r) => r.payeeName ?? r.vendor ?? r.employee ?? "",
               header: "Landlord / Payee",
               cell: ({ row }) => (
-                <div className="min-w-[160px] max-w-[240px]">
-                  <p className="truncate text-xs font-medium text-foreground">
+                <div
+                  className="min-w-[160px] max-w-[240px] whitespace-normal break-words"
+                  title={[row.original.payeeName, row.original.landlordName].filter(Boolean).join(" · ")}
+                >
+                  <p className="text-xs font-medium text-foreground">
                     {row.original.payeeName ?? row.original.vendor ?? row.original.employee ?? "-"}
                   </p>
                   {row.original.categoryCode === "RENT" && row.original.landlordCompany && row.original.landlordName && (
-                    <p className="truncate text-xs text-muted-foreground">{row.original.landlordName}</p>
+                    <p className="text-xs text-muted-foreground">{row.original.landlordName}</p>
                   )}
                 </div>
               ),
@@ -551,7 +563,10 @@ function PayablesPageInner() {
               accessorFn: (r) => r.payeeAccount ?? "",
               header: "Bank / Account",
               cell: ({ row }) => (
-                <span className="block max-w-[200px] truncate text-xs text-foreground tabular-nums">
+                <span
+                  title={row.original.payeeAccount ?? undefined}
+                  className="block max-w-[220px] whitespace-normal break-words text-xs text-foreground tabular-nums"
+                >
                   {row.original.payeeAccount ?? "-"}
                 </span>
               ),
@@ -561,7 +576,10 @@ function PayablesPageInner() {
               accessorFn: (r) => r.payeeOtherInfo ?? "",
               header: "Other info",
               cell: ({ row }) => (
-                <span className="block max-w-[200px] truncate text-xs text-muted-foreground">
+                <span
+                  title={row.original.payeeOtherInfo ?? undefined}
+                  className="block max-w-[220px] whitespace-normal break-words text-xs text-muted-foreground"
+                >
                   {row.original.payeeOtherInfo ?? "-"}
                 </span>
               ),
