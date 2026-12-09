@@ -1623,8 +1623,17 @@ export async function updateManualSalary(
   }
 
   return prisma.$transaction(async (tx) => {
+    let currentPayable: { id: string; paidCents: number; verifiedCents: number } | null = null;
     if (existing.payable) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-payable:${existing.payable.id}`})) IS NOT NULL AS locked`;
+      currentPayable = await tx.payable.findUnique({
+        where: { id: existing.payable.id },
+        select: { id: true, paidCents: true, verifiedCents: true },
+      });
+      if (!currentPayable) throw new ApiError(409, "The linked salary bill no longer exists", "missing_payable");
+      if ((currentPayable.paidCents > 0 || currentPayable.verifiedCents > 0) && netSalaryCents !== existing.netSalaryCents) {
+        throw new ApiError(409, "Paid or bank-confirmed salary amounts cannot be changed directly", "locked_payable");
+      }
     }
     const updated = await tx.salaryRecord.update({
       where: { id: existing.id },
@@ -1642,9 +1651,9 @@ export async function updateManualSalary(
         notes,
       },
     });
-    if (existing.payable && existing.payable.paidCents === 0 && existing.payable.verifiedCents === 0) {
+    if (currentPayable && currentPayable.paidCents === 0 && currentPayable.verifiedCents === 0) {
       await tx.payable.update({
-        where: { id: existing.payable.id },
+        where: { id: currentPayable.id },
         data: {
           originalAmountCents: netSalaryCents,
           totalAmountCents: netSalaryCents,
@@ -1653,7 +1662,7 @@ export async function updateManualSalary(
           notes,
         },
       });
-      await recalcPayable(tx, existing.payable.id);
+      await recalcPayable(tx, currentPayable.id);
     }
     await writeAudit(
       {

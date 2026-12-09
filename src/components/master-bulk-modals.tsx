@@ -93,7 +93,7 @@ export function BulkStoresModal({
       }
       const item: Record<string, unknown> = {
         name: storeName,
-        addressLine1: r.addressLine1.trim() || storeName,
+        addressLine1: r.addressLine1.trim() || null,
         city: r.city.trim() || null,
         state: r.state.trim() || null,
         postalCode: r.postalCode.trim() || null,

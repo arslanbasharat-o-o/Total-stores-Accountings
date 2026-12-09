@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { parseSpreadsheet } from "@/server/import/tabular";
+import { recordPayment } from "@/server/services/payments";
 import {
   confirmSalaryImport,
   createManualSalaries,
@@ -61,6 +62,21 @@ async function runImport(rows: unknown[][], fileHash: string, fileName = "salari
     preview,
   });
   return { preview, result };
+}
+
+async function waitForPayableLockWaiters(lockKey: string, expected: number) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const [row] = await prisma.$queryRaw<{ count: number }[]>`
+      SELECT count(*)::int AS count
+      FROM pg_locks
+      WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+        AND classid = ((hashtext(${lockKey})::bigint >> 32) & 4294967295)::oid
+        AND objid = (hashtext(${lockKey})::bigint & 4294967295)::oid
+    `;
+    if (row.count >= expected) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Timed out waiting for ${expected} advisory lock waiter(s)`);
 }
 
 describe("Salary import — column mapping", () => {
@@ -437,4 +453,57 @@ describe("Salary import — creates salary obligations", () => {
     const updatedPayable = await prisma.payable.findUniqueOrThrow({ where: { id: created.records[1].payableId } });
     expect(updatedPayable.totalAmountCents).toBe(90_000);
   });
+
+  it("rejects an amount edit queued behind a salary payment", async () => {
+    const employee = await seedEmployee();
+    const created = await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [{ employeeId: employee.id, storeId: fixture.storeA.id, periodYear: 2026, periodMonth: 12 }],
+    });
+    const salary = created.records[0];
+    const lockKey = `payment-payable:${salary.payableId}`;
+
+    let releaseBlocker!: () => void;
+    let signalLocked!: () => void;
+    const blockerReleased = new Promise<void>((resolve) => { releaseBlocker = resolve; });
+    const blockerLocked = new Promise<void>((resolve) => { signalLocked = resolve; });
+    const blocker = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey})) IS NOT NULL AS locked`;
+      signalLocked();
+      await blockerReleased;
+    }, { timeout: 15_000 });
+    await blockerLocked;
+
+    const payment = recordPayment(adminAuth, {
+      payableIds: [salary.payableId],
+      amountCents: salary.netSalaryCents,
+      paymentDate: new Date(2026, 11, 10),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+    let edit: Promise<unknown> | undefined;
+    let lockError: unknown;
+    try {
+      await waitForPayableLockWaiters(lockKey, 1);
+      edit = updateManualSalary(adminAuth, salary.id, { netSalaryCents: salary.netSalaryCents - 50_000 });
+      await waitForPayableLockWaiters(lockKey, 2);
+    } catch (error) {
+      lockError = error;
+    } finally {
+      releaseBlocker();
+    }
+
+    const [paymentResult, editResult] = await Promise.allSettled([payment, edit ?? Promise.resolve(undefined)]);
+    await blocker;
+    if (lockError) throw lockError;
+
+    expect(paymentResult.status).toBe("fulfilled");
+    expect(editResult).toMatchObject({ status: "rejected", reason: { code: "locked_payable" } });
+    const [savedSalary, savedBill] = await Promise.all([
+      prisma.salaryRecord.findUniqueOrThrow({ where: { id: salary.id } }),
+      prisma.payable.findUniqueOrThrow({ where: { id: salary.payableId } }),
+    ]);
+    expect(savedSalary.netSalaryCents).toBe(salary.netSalaryCents);
+    expect(savedBill).toMatchObject({ totalAmountCents: salary.netSalaryCents, paidCents: salary.netSalaryCents });
+  }, 15_000);
 });

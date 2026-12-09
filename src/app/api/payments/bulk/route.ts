@@ -87,7 +87,7 @@ export const POST = withApi(async (req: NextRequest) => {
             amountCents: row.amountCents,
             paymentDate,
             method: method as RecordPaymentInput["method"],
-            bankAccountId: body?.bankAccountId ?? null,
+            bankAccountId: method === "CASH" ? null : (body?.bankAccountId ?? null),
             checkNumber: row.checkNumber,
             achReference: row.achReference,
             transactionRef: row.transactionRef,

@@ -14,6 +14,30 @@ beforeEach(async () => {
 });
 
 describe("manual and bulk entry services", () => {
+  it("keeps cash payments unlinked from a selected bank account", async () => {
+    const bill = await createPayable(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      storeId: fixture.storeA.id,
+      categoryId: fixture.categories.RENT,
+      billingYear: 2026,
+      billingMonth: 12,
+      dueDate: new Date(2026, 11, 31),
+      description: "Cash rent",
+      amountCents: 100_000,
+      source: "MANUAL",
+    });
+
+    const payment = await recordPayment(fixture.users.admin.auth, {
+      payableIds: [bill.id],
+      amountCents: 100_000,
+      paymentDate: new Date(2026, 11, 10),
+      method: "CASH",
+      bankAccountId: fixture.bankAccountId,
+    });
+
+    expect(payment.bankAccountId).toBeNull();
+  });
+
   it("creates a manual bank statement with debit and credit rows without a file", async () => {
     const result = await createManualStatement(fixture.users.admin.auth, {
       bankAccountId: fixture.bankAccountId,

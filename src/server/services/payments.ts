@@ -42,6 +42,7 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput, t
   if (!hasPermission(user, PERMISSIONS.PAYMENT_CREATE)) {
     throw new ApiError(403, "You do not have permission to record payments", "forbidden");
   }
+  const bankAccountId = input.method === "CASH" ? null : input.bankAccountId ?? null;
   if (!(input.paymentDate instanceof Date) || Number.isNaN(input.paymentDate.getTime())) {
     throw new ApiError(400, "Payment date is invalid", "invalid_date");
   }
@@ -79,8 +80,8 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput, t
   const companyIds = [...new Set(payables.map((p) => p.companyId))];
   if (companyIds.length > 1) throw new ApiError(400, "A payment cannot span multiple companies", "invalid");
   assertCompanyAccess(user, companyIds[0]);
-  if (input.bankAccountId) {
-    const account = await db.bankAccount.findUnique({ where: { id: input.bankAccountId } });
+  if (bankAccountId) {
+    const account = await db.bankAccount.findUnique({ where: { id: bankAccountId } });
     if (!account) throw new ApiError(404, "Bank account not found", "not_found");
     if (account.companyId !== companyIds[0]) throw new ApiError(400, "Bank account belongs to a different company", "wrong_company");
     assertBankAccountAccess(user, account);
@@ -93,7 +94,7 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput, t
     const duplicateReference = await db.payment.findFirst({
       where: {
         companyId: companyIds[0],
-        bankAccountId: input.bankAccountId ?? null,
+        bankAccountId,
         transactionRef: input.transactionRef,
         state: { notIn: ["REVERSED", "FAILED"] },
       },
@@ -249,12 +250,12 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput, t
       }
     }
     if (input.transactionRef) {
-      const transactionLock = `payment-transaction-ref:${companyIds[0]}:${input.bankAccountId ?? "none"}:${input.transactionRef}`;
+      const transactionLock = `payment-transaction-ref:${companyIds[0]}:${bankAccountId ?? "none"}:${input.transactionRef}`;
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${transactionLock})) IS NOT NULL AS locked`;
       const duplicateReference = await tx.payment.findFirst({
         where: {
           companyId: companyIds[0],
-          bankAccountId: input.bankAccountId ?? null,
+          bankAccountId,
           transactionRef: input.transactionRef,
           state: { notIn: ["REVERSED", "FAILED"] },
         },
@@ -272,7 +273,7 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput, t
         payeeType,
         vendorId,
         employeeId,
-        bankAccountId: input.bankAccountId ?? null,
+        bankAccountId,
         method: input.method,
         paymentDate: input.paymentDate,
         amountCents,

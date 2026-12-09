@@ -25,6 +25,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Fixed
 
+- Keep blank addresses blank in bulk store entry, keep cash payments unlinked to bank accounts, and recheck salary payment state under lock.
 - Save edited bill billing periods, block duplicate active rent bills per store and month, and prevent multiple active recurring rent templates for one store.
 - Keep date-only bill edits on the selected calendar day across the business time zone.
 - Pin a patched archive reader for spreadsheet uploads.
