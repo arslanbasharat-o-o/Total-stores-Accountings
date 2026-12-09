@@ -6,6 +6,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Added
 
+- Add repeatable store and employee master import scripts (`scripts/import-store-master.ts`, `scripts/import-employee-master.ts`) that merge spreadsheet tabs into existing records without deleting, keep private details encrypted, normalize landlord contact text, and support dry runs.
 - Add manual single and bulk entry buttons (`Add salary`, `Add in bulk`, `Edit`, and `Record payment` on **Salaries**; `Add in bulk` on **Bills**, **Stores**, and **Employees**; `Record in bulk` on **Payments**; `Add statement` on **Statements**) so records can be created and managed without spreadsheets.
 - Move Get help to a floating assistant launcher across the app with expandable actions, quick prompts, `@` mentions, response depth selection, and live page refresh after confirmed changes.
 - Add category pending cards (`Rent`, `Electricity`, `Internet`, `Salaries`, and active categories) and type breakdowns on **Dashboard**.
@@ -25,6 +26,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Fixed
 
+- Keep the **Add salary** form's Net salary payable in sync with the pay breakdown, including when a field is cleared.
+- Fill the Rent table's **Landlord** column from the contact's property manager when a store has no landlord/company name, and wrap long bill text (landlord, contact, provider, account, and other info) instead of clipping it with an ellipsis.
 - Keep blank addresses blank in bulk store entry, keep cash payments unlinked to bank accounts, and recheck salary payment state under lock.
 - Save edited bill billing periods, block duplicate active rent bills per store and month, and prevent multiple active recurring rent templates for one store.
 - Keep date-only bill edits on the selected calendar day across the business time zone.
