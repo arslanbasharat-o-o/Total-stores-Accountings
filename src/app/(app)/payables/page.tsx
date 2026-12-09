@@ -424,7 +424,10 @@ function PayablesPageInner() {
             accessorFn: (r) => r.landlordCompany ?? r.vendor ?? "",
             header: "Landlord",
             cell: ({ row }) => (
-              <span className="block max-w-[220px] truncate text-xs font-medium text-foreground">
+              <span
+                title={row.original.landlordCompany ?? row.original.vendor ?? undefined}
+                className="block max-w-[240px] whitespace-normal break-words text-xs font-medium text-foreground"
+              >
                 {row.original.landlordCompany ?? row.original.vendor ?? "-"}
               </span>
             ),
@@ -434,7 +437,10 @@ function PayablesPageInner() {
             accessorFn: (r) => r.landlordName ?? "",
             header: "Landlord contact",
             cell: ({ row }) => (
-              <span className="block max-w-[220px] truncate text-xs text-muted-foreground">
+              <span
+                title={row.original.landlordName ?? undefined}
+                className="block max-w-[240px] whitespace-normal break-words text-xs text-muted-foreground"
+              >
                 {row.original.landlordName ?? "-"}
               </span>
             ),

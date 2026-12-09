@@ -26,6 +26,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Fixed
 
+- Fill the Rent table's **Landlord** column from the contact's property manager when a store has no landlord/company name, and wrap long landlord and contact text instead of clipping it with an ellipsis.
 - Keep blank addresses blank in bulk store entry, keep cash payments unlinked to bank accounts, and recheck salary payment state under lock.
 - Save edited bill billing periods, block duplicate active rent bills per store and month, and prevent multiple active recurring rent templates for one store.
 - Keep date-only bill edits on the selected calendar day across the business time zone.

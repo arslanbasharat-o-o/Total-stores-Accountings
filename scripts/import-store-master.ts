@@ -129,6 +129,28 @@ function readSheetRows(workbook: ExcelJS.Workbook, names: string[]): ExcelJS.Wor
   return undefined;
 }
 
+/** When a row has no landlord/company but the contact email names a known property manager, use that. */
+const CONTACT_COMPANY_BY_DOMAIN: Record<string, string> = {
+  "colliers.com": "Colliers",
+  "mas-res.com": "MAS Residential",
+  "thepmacorp.com": "The PMA Corp",
+  "lbm-re.com": "LBM Real Estate",
+  "brentwooddev.com": "Brentwood Development",
+  "larsenbaker.com": "Larsen Baker",
+  "professionalgamingllc.com": "Professional Gaming LLC",
+  "faststopla.com": "Fast Stop",
+};
+
+function companyFromContact(contact: string): string {
+  const match = contact.match(/@([a-z0-9.-]+\.[a-z]{2,})/i);
+  if (!match) return "";
+  const domain = match[1].toLowerCase();
+  if (CONTACT_COMPANY_BY_DOMAIN[domain]) return CONTACT_COMPANY_BY_DOMAIN[domain];
+  const base = domain.split(".")[0].replace(/[-_]+/g, " ").trim();
+  if (!base || ["gmail", "yahoo", "hotmail", "outlook", "icloud", "aol"].includes(base)) return "";
+  return base.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
 // ---------------------------------------------------------------------------
 // Sheet parsers. Column indexes are 1-based to match the workbook.
 // ---------------------------------------------------------------------------
@@ -383,6 +405,8 @@ async function main() {
     }
     // Avoid storing the same Spectrum line as both an internet and a spectrum account.
     if (details.internetAccount && details.internetAccount === details.spectrumAccount) details.internetAccount = "";
+    // Fill the landlord/company from the contact's organization when the sheet leaves it blank.
+    if (!details.landlordPayee && details.landlordContact) details.landlordPayee = companyFromContact(details.landlordContact);
     if (details.notes) {
       details.notes = [...new Set(details.notes.split(" · ").map((part) => part.trim()).filter(Boolean))].join(" · ");
     }
