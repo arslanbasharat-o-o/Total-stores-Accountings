@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Bell,
   LogOut,
@@ -40,7 +40,7 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { AuthUser } from "@/lib/auth/access";
 
-function SidebarContent({
+function SidebarNavLinks({
   collapsed = false,
   onNavigate,
 }: {
@@ -48,7 +48,9 @@ function SidebarContent({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { user } = useApp();
+  const categoryParam = searchParams.get("category");
 
   return (
     <div className="flex h-full flex-col overflow-x-hidden">
@@ -75,8 +77,11 @@ function SidebarContent({
               </p>
               <ul className="space-y-0.5">
                 {items.map((item) => {
-                  const active =
-                    pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
+                  const [itemPath, itemQuery] = item.href.split("?");
+                  const itemCategory = itemQuery ? new URLSearchParams(itemQuery).get("category") : null;
+                  const active = itemCategory
+                    ? pathname === itemPath && categoryParam?.toUpperCase() === itemCategory.toUpperCase()
+                    : pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
                   const Icon = item.icon;
                   const link = (
                     <Link
@@ -114,6 +119,20 @@ function SidebarContent({
         })}
       </nav>
     </div>
+  );
+}
+
+function SidebarContent({
+  collapsed = false,
+  onNavigate,
+}: {
+  collapsed?: boolean;
+  onNavigate?: () => void;
+}) {
+  return (
+    <React.Suspense fallback={<div className="h-full" />}>
+      <SidebarNavLinks collapsed={collapsed} onNavigate={onNavigate} />
+    </React.Suspense>
   );
 }
 

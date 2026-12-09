@@ -15,6 +15,9 @@ interface PayableOption {
   storeName: string;
   storeId: string;
   category: string;
+  categoryCode?: string;
+  landlordCompany?: string | null;
+  landlordBankAccount?: string | null;
   description: string;
   billingPeriod: string;
   outstandingCents: number;
@@ -22,6 +25,12 @@ interface PayableOption {
   paidCents: number;
   hasAmount: boolean;
   status: string;
+}
+
+interface CategoryOption {
+  id: string;
+  code: string;
+  name: string;
 }
 
 interface BankAccountOption {
@@ -62,7 +71,8 @@ export function PaymentForm({
   const canCreateExpense = hasPermission(user, PERMISSIONS.PAYABLE_CREATE);
   const canAttach = hasPermission(user, PERMISSIONS.ATTACHMENT_UPLOAD);
   const [stores, setStores] = React.useState<PaymentStoreOption[]>([]);
-  const [categories, setCategories] = React.useState<{ id: string; name: string }[]>([]);
+  const [categories, setCategories] = React.useState<CategoryOption[]>([]);
+  const [paymentCategoryCode, setPaymentCategoryCode] = React.useState("");
   const [expenseMode, setExpenseMode] = React.useState(false);
   const [storeId, setStoreId] = React.useState("");
   const [categoryId, setCategoryId] = React.useState("");
@@ -94,13 +104,13 @@ export function PaymentForm({
         api.get<{ rows: PayableOption[]; }>(`/api/payables${params}`),
         api.get<BankAccountOption[]>(`/api/bank-accounts${queryString({ companyId })}`).catch(() => []),
         api.get<PaymentStoreOption[]>(`/api/stores${queryString({ companyId })}`).catch(() => []),
-        canCreateExpense ? api.get<{ id: string; name: string }[]>("/api/categories?active=true") : Promise.resolve([]),
+        api.get<CategoryOption[]>("/api/categories?active=true").catch(() => []),
       ]);
       const openPayables = payableData.rows.filter(
         (row) => row.hasAmount && row.outstandingCents > 0 && row.status !== "CANCELLED" && row.status !== "BANK_VERIFIED",
       );
       if (preselectedPayableId && !openPayables.some((row) => row.id === preselectedPayableId)) {
-        const single = await api.get<Omit<PayableOption, "category"> & { store?: { name: string }; category?: string | { name: string }; billingYear?: number; billingMonth?: number }>(
+        const single = await api.get<Omit<PayableOption, "category"> & { store?: { name: string }; category?: string | { name: string; code?: string }; billingYear?: number; billingMonth?: number }>(
           `/api/payables/${encodeURIComponent(preselectedPayableId)}`,
         ).catch(() => null);
         if (single && single.hasAmount && single.outstandingCents > 0 && single.status !== "CANCELLED") {
@@ -109,6 +119,7 @@ export function PaymentForm({
             storeName: single.storeName ?? single.store?.name ?? "",
             storeId: single.storeId,
             category: typeof single.category === "string" ? single.category : single.category?.name ?? "",
+            categoryCode: single.categoryCode ?? (typeof single.category === "object" ? single.category?.code : undefined),
             description: single.description,
             billingPeriod: single.billingPeriod ?? (single.billingYear && single.billingMonth ? `${single.billingYear}-${String(single.billingMonth).padStart(2, "0")}` : ""),
             outstandingCents: single.outstandingCents,
@@ -135,10 +146,11 @@ export function PaymentForm({
     } finally {
       setLoadingOptions(false);
     }
-  }, [companyId, preselectedPayableId, canCreateExpense]);
+  }, [companyId, preselectedPayableId]);
 
   React.useEffect(() => {
     if (open) {
+      setPaymentCategoryCode("");
       setExpenseMode(false);
       setMethod("ACH");
       setPaymentDate(toDateInput(new Date()));
@@ -264,10 +276,25 @@ export function PaymentForm({
   };
 
   const filtered = payables.filter((row) => {
+    if (paymentCategoryCode && row.categoryCode !== paymentCategoryCode) return false;
     if (!search) return true;
-    const hay = `${row.storeName} ${row.category} ${row.description} ${row.billingPeriod}`.toLowerCase();
+    const hay = `${row.storeName} ${row.category} ${row.landlordCompany ?? ""} ${row.description} ${row.billingPeriod}`.toLowerCase();
     return hay.includes(search.toLowerCase());
   });
+
+  const activeCategoryCode = expenseMode
+    ? (categories.find((c) => c.id === categoryId)?.code ?? paymentCategoryCode)
+    : (chosen[0]?.categoryCode ?? paymentCategoryCode);
+
+  const selectPaymentCategory = (code: string) => {
+    setPaymentCategoryCode(code);
+    setSelected({});
+    const matched = categories.find((c) => c.code === code);
+    setCategoryId(matched?.id ?? "");
+    if (expenseMode && matched && !description.trim()) {
+      setDescription(`${matched.name} payment`);
+    }
+  };
 
   return (
     <Modal
@@ -280,9 +307,9 @@ export function PaymentForm({
           <span className="text-xs text-muted-foreground">
             {expenseMode
               ? (!storeId || !categoryId || !description.trim() || !newAmount.trim()
-                ? "Fill store, category, description, and amount to record."
+                ? "Select store, category, description, and amount."
                 : "")
-              : (!chosen.length ? "Select at least one bill to record payment." : "")}
+              : (!chosen.length ? "Select a bill to record payment." : "")}
           </span>
           <div className="flex items-center gap-2">
             <Button variant="secondary" onClick={onClose} disabled={loading}>
@@ -297,18 +324,41 @@ export function PaymentForm({
     >
       <div className="space-y-4">
         {error && <Alert tone="error">{error}</Alert>}
-        {canCreateExpense && !preselectedPayableId && (
-          <Field label="Apply payment to">
-            <Select value={expenseMode ? "expense" : "bills"} onChange={(event) => {
-              setExpenseMode(event.target.value === "expense");
-              setStoreId("");
-              setDetails({});
-              setBankAccountId("");
-            }}>
-              <option value="bills">Existing bills</option>
-              <option value="expense">New expense without an existing bill</option>
-            </Select>
-          </Field>
+        {!preselectedPayableId && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Payment for">
+              <Select value={paymentCategoryCode} onChange={(event) => selectPaymentCategory(event.target.value)}>
+                <option value="">All open bills</option>
+                {categories.map((entry) => (
+                  <option key={entry.id} value={entry.code}>
+                    {entry.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {canCreateExpense && (
+              <Field label="Method source">
+                <Select
+                  value={expenseMode ? "direct" : "bills"}
+                  onChange={(event) => {
+                    const isDirect = event.target.value === "direct";
+                    setExpenseMode(isDirect);
+                    setStoreId("");
+                    setDetails({});
+                    setBankAccountId("");
+                    if (isDirect && paymentCategoryCode) {
+                      const matched = categories.find((c) => c.code === paymentCategoryCode);
+                      setCategoryId(matched?.id ?? "");
+                      if (matched && !description.trim()) setDescription(`${matched.name} payment`);
+                    }
+                  }}
+                >
+                  <option value="bills">Existing bill</option>
+                  <option value="direct">New expense without an existing bill</option>
+                </Select>
+              </Field>
+            )}
+          </div>
         )}
         {!expenseMode && preselectedPayableId && (() => {
           const preselectedBill = payables.find((row) => row.id === preselectedPayableId);
@@ -342,7 +392,12 @@ export function PaymentForm({
           );
         })()}
         {(canEditDetails || expenseMode) && (
-          <StorePaymentDetailsForm stores={stores} storeId={selectedStore} enabled={canEditDetails}
+          <StorePaymentDetailsForm
+            stores={stores}
+            storeId={selectedStore}
+            enabled={canEditDetails}
+            categoryCode={activeCategoryCode}
+            hideStoreSelect={!expenseMode}
             onStoreChange={(id) => { setStoreId(id); setDetails({}); setBankAccountId(""); }}
             onEdit={(key, value) => setDetails((current) => ({ ...current, [key]: value }))}
           />

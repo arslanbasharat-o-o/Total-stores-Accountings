@@ -8,17 +8,19 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 | --- | --- | --- | --- |
 | Overview | **Dashboard** | `/dashboard` | Period totals, pending-by-category cards (`Rent`, `Electricity`, `Internet`, `Salaries`, active categories), payment progress, attention queue, and charts. |
 | Overview | **Reports** | `/reports` | Payables report, aging, expense matrix, store profile, comparison, and clean PDF/XLSX exports. |
-| Bills & payments | **Bills** | `/payables` | Category tabs (`All bills`, `Rent`, `Electricity`, `Internet`, `Salaries`) + `Schedules` tab (recurring templates & monthly generation). |
-| Bills & payments | **Payments** | `/payments` | Record manual/bill payments, upload proofs, edit, approve, and reverse payments. |
-| Bills & payments | **Salaries** | `/salaries` | Upload payroll spreadsheets (`.xlsx`/`.csv`) with AI-assisted parsing, auto-resolving stores/employees and creating salary bills. |
+| Bills | **Rent** | `/payables?category=RENT` | Rent bills with dedicated Store, Landlord, Landlord Contact, Landlord Bank, Bank Account, Routing, Other Info, Period, Due, Total, Paid, and Remaining columns. |
+| Bills | **Electricity** | `/payables?category=ELECTRICITY` | Electricity bills with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
+| Bills | **Internet** | `/payables?category=INTERNET` | Internet bills with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
+| Bills | **Salaries** | `/salaries` | Upload payroll spreadsheets (`.xlsx`/`.csv`) with AI-assisted parsing, auto-resolving stores/employees and creating salary bills. |
+| Bank activity | **Payments** | `/payments` | Record payments (selecting Rent, Electricity, Internet, Salaries, or Other to auto-load store/landlord details in plain text), upload proofs, edit, approve, and reverse payments. |
 | Bank activity | **Bank accounts** | `/bank-accounts` | Manage company bank and card accounts (`nickname`, `institution`, `last4`, `type`, `store`, `active`). Dedicated screen; never redirect to Statements. |
 | Bank activity | **Statements** | `/bank-statements` | Upload and inspect bank statements (`.csv`, `.xlsx`, `.pdf`). |
 | Bank activity | **Match payments** | `/reconciliation` | Match bank statement entries to recorded payments, inspect exceptions, and record missing debits. |
-| Stores & team | **Stores** | `/stores` | Manage stores, verified U.S. addresses, monthly rent, landlord details, and utility accounts. |
-| Stores & team | **Employees** | `/employees` | Manage employee profiles, store assignments, and pay rates. |
+| Stores & team | **Stores** | `/stores` | Manage stores, verified U.S. addresses, monthly rent, landlord details, bank details, and utility accounts in readable plain text for authorized roles. |
+| Stores & team | **Employees** | `/employees` | Manage employee profiles, store assignments, bank/routing details, and pay rates. |
 | System | **Settings** | `/settings` | Workspace rules, security controls, AI provider integration, user access, and data reset. |
 
-`/recurring` permanently redirects to `/payables?tab=schedules`.
+`/payables` also hosts **All bills** and **Schedules** tabs; `/recurring` permanently redirects to `/payables?tab=schedules`.
 
 ---
 
@@ -29,22 +31,15 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 - **Category pending cards**: Show `Rent`, `Electricity`, `Internet`, `Salaries`, plus any active category with bills in the selected period. Display pending (unpaid remaining) amount, pending vs total bill count, and link directly to `/payables?categoryId=...`.
 - **Payment progress & type breakdown**: Show `All bills`, `Rent`, `Electricity`, `Internet`, and `Salaries`.
 
-### Bills (`/payables`)
-- **Tabs**: `All bills`, `Rent`, `Electricity`, `Internet`, `Salaries`, and `Schedules` (managing recurring templates and "Create bills for month").
-- **Table columns (in order)**:
-  1. **Store** (clickable to view bill details)
-  2. **Category** (e.g., `Rent`, `Electricity`, `Internet`, `Salaries`)
-  3. **Landlord / Payee**:
-     - Rent: Landlord company/payee, landlord contact/name, and masked landlord bank (`Bank ••••1234`) when user has `store.details.manage` permission.
-     - Electricity / Internet / Alarm: Utility provider and account reference.
-     - Salaries / Vendor bills: Employee or vendor name.
-  4. **Period**
-  5. **Due**
-  6. **Total**
-  7. **Paid**
-  8. **Remaining**
-  9. **Status**
-  10. **Actions** (`Record payment` for unpaid priced bills, `Edit`, `View`)
+### Bills (`/payables` — Rent, Electricity, Internet, All bills, Schedules)
+- **Tabs**: `Rent`, `Electricity`, `Internet`, `Salaries`, `All bills`, and `Schedules` (managing recurring templates and "Create bills for month").
+- **Rent table columns**: `Store`, `Landlord`, `Landlord contact`, `Landlord bank`, `Landlord bank account`, `Routing`, `Other info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
+- **Electricity / Internet table columns**: `Store`, `Provider`, `Account #`, `Login / Info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
+- **All bills table columns**: `Store`, `Category`, `Landlord / Payee`, `Bank / Account`, `Other info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
+
+### Record Payment (`/payments` & Bills Actions)
+- Replace generic bill/expense mode switching with a clear **Payment for** category picker (`All open bills`, `Rent`, `Electricity`, `Internet`, `Salaries`, `Other`).
+- Selecting a bill or store automatically pulls up saved Landlord / Utility / Operating Bank details in clear readable text inputs (`type="text"`), never masked password dots for authorized users.
 
 ### Bank Accounts (`/bank-accounts`) vs Statements (`/bank-statements`) vs Match Payments (`/reconciliation`)
 - **Bank accounts**: Create, view, and update company bank accounts without uploading a statement first; provide a direct **Statements** link filtered to each account.
@@ -67,7 +62,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 ## 4. Security, Integrity & AI Parsing
 
 - Enforce authentication, company scoping, store scoping, and RBAC permission checks on every API route and server service.
-- Encrypted `StoreBusinessProfile` and sensitive employee fields require explicit permissions (`store.details.manage`, `employee.sensitive.manage`). List endpoints expose only masked bank identifiers (e.g., `••••1234`), never full unmasked account or routing numbers.
+- Encrypted `StoreBusinessProfile` and sensitive employee fields remain encrypted at rest in Postgres and gated by explicit permissions (`store.details.manage`, `employee.sensitive.manage`); authorized staff see plain readable values without masked dots, while unauthorized roles never receive protected details.
 - Redact SSNs, DOBs, PINs, and long numeric account/routing strings (`redactSensitiveText`) before sending free-text rows to OpenAI.
 - Money is always stored and computed in integer cents (`BigInt`/`number` minor units), never floating point.
 

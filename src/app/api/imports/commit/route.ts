@@ -27,7 +27,8 @@ export const POST = withApi(async (req) => {
   const defaultStoreId = formString(form, "defaultStoreId") ?? undefined;
   if (!mapping) throw new ApiError(400, "Review and confirm the sheet column mapping", "missing_mapping");
   const incompleteColumns = IMPORT_FIELDS[entity].some((field) => field.required && mapping[field.key] === undefined && !(field.key === "store" && defaultStoreId)) ||
-    (entity === "stores" && mapping.name === undefined && mapping.addressLine1 === undefined && mapping.code === undefined);
+    (entity === "stores" && mapping.name === undefined && mapping.addressLine1 === undefined && mapping.code === undefined) ||
+    (entity === "employees" && mapping.store === undefined && mapping.state === undefined && mapping.city === undefined && mapping.sourceSheet === undefined && !defaultStoreId);
   if (incompleteColumns) {
     const draft = await saveImportRows(user, companyId, entity, fileName, table.headers, table.rows);
     return NextResponse.json({ data: { fileName, created: 0, updated: 0, skipped: 0, errors: 0, results: [], savedForReview: draft ? table.rows.length : 0 } });

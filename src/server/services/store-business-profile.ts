@@ -26,10 +26,20 @@ export interface StoreBusinessDetails {
   securityAccount: string;
   electricityProvider: string;
   electricityAccount: string;
+  electricityLogin: string;
   internetProvider: string;
   internetAccount: string;
+  internetUsername: string;
+  internetPassword: string;
   spectrumAccount: string;
   spectrumPassword: string;
+  gasAccount: string;
+  b2bAccountId: string;
+  progressiveAccount: string;
+  networkIp: string;
+  networkDns: string;
+  networkNetmask: string;
+  networkGateway: string;
   intercomPin: string;
   notes: string;
 }
@@ -40,8 +50,11 @@ type ProfileDb = Pick<Prisma.TransactionClient, "storeBusinessProfile">;
 const DETAIL_FIELDS: (keyof EncryptedDetails)[] = [
   "taxId", "paymentProvider", "paymentProviderAccount", "operatingBankName", "operatingBankAccount",
   "operatingBankRouting", "landlordContact", "landlordInfo", "landlordPayee", "landlordBankName",
-  "landlordBankAccount", "landlordBankRouting", "securityProvider", "securityAccount", "electricityProvider",
-  "electricityAccount", "internetProvider", "internetAccount", "spectrumAccount", "spectrumPassword",
+  "landlordBankAccount", "landlordBankRouting", "securityProvider", "securityAccount",
+  "electricityProvider", "electricityAccount", "electricityLogin",
+  "internetProvider", "internetAccount", "internetUsername", "internetPassword",
+  "spectrumAccount", "spectrumPassword", "gasAccount", "b2bAccountId", "progressiveAccount",
+  "networkIp", "networkDns", "networkNetmask", "networkGateway",
   "intercomPin", "notes",
 ];
 
@@ -137,7 +150,7 @@ export async function registerStoreOperatingAccount(
   const created = await tx.bankAccount.create({
     data: {
       companyId: store.companyId, storeId: store.id, currency: store.currency,
-      nickname: `${store.name} operating account`, institution: details.operatingBankName,
+      nickname: `${store.name} operating account`, institution: details.operatingBankName || "Operating Bank",
       type: "OTHER", last4, maskedNumber: `••••${last4}`,
     },
   });

@@ -13,23 +13,33 @@ export const STORE_DETAIL_FIELDS: ImportField[] = [
   { key: "paymentProvider", label: "Payment provider", aliases: ["payment provider", "processor name"], sensitive: true },
   { key: "paymentProviderAccount", label: "Provider account ID", aliases: ["tsp id", "tspid", "vida pay", "vidapay", "vikpay", "provider account id", "processor id"], sensitive: true },
   { key: "operatingBankName", label: "Store bank name", aliases: ["operating bank name", "store bank name"], sensitive: true },
-  { key: "operatingBankAccount", label: "Store bank account", aliases: ["bank account", "operating bank account", "store bank account", "account number", "acc no", "bank acc nu"], sensitive: true },
-  { key: "operatingBankRouting", label: "Store bank routing", aliases: ["routing", "routing number", "routing no", "bank routing"], sensitive: true },
+  { key: "operatingBankAccount", label: "Store bank account", aliases: ["operating bank account", "store bank account", "bank acc nu", "bank account", "account number", "acc no"], sensitive: true },
+  { key: "operatingBankRouting", label: "Store bank routing", aliases: ["operating bank routing", "store bank routing", "routing number", "routing no", "bank routing", "routing"], sensitive: true },
   { key: "landlordContact", label: "Landlord contact", aliases: ["landlord contact", "ll contact", "ll poc"], sensitive: true },
-  { key: "landlordInfo", label: "Landlord contact details", aliases: ["landlord info", "ll info", "landlord contact info", "ll information"], sensitive: true },
-  { key: "landlordPayee", label: "Landlord or rent payee", aliases: ["landlord / rent payee", "landlord rent payee", "rent payee", "landlord", "company / landlord name", "company name", "ll rents"], sensitive: true },
-  { key: "landlordBankName", label: "Landlord bank name", aliases: ["ll bank", "landlord bank", "landlord bank name", "bank name"], sensitive: true },
-  { key: "landlordBankAccount", label: "Landlord bank account", aliases: ["ll acc", "landlord account", "landlord bank account", "ll bank acc"], sensitive: true },
-  { key: "landlordBankRouting", label: "Landlord bank routing", aliases: ["ll routing", "landlord routing", "landlord bank routing", "ll rounting"], sensitive: true },
+  { key: "landlordInfo", label: "Landlord info", aliases: ["landlord info", "ll info", "landlord contact info", "ll information"], sensitive: true },
+  { key: "landlordPayee", label: "Landlord or company name", aliases: ["landlord / rent payee", "landlord rent payee", "rent payee", "landlord", "company / landlord name", "company name", "ll rents"], sensitive: true },
+  { key: "landlordBankName", label: "Landlord bank name", aliases: ["landlord bank name", "ll bank name", "landlord bank", "ll bank", "bank name"], sensitive: true },
+  { key: "landlordBankAccount", label: "Landlord bank account", aliases: ["landlord bank account", "ll bank acc", "ll acc", "landlord account"], sensitive: true },
+  { key: "landlordBankRouting", label: "Landlord bank routing", aliases: ["landlord bank routing", "landlord routing", "ll routing", "ll rounting"], sensitive: true },
   { key: "rentAmount", label: "Monthly rent", aliases: ["rent", "monthly rent", "rent amount"] },
   { key: "securityProvider", label: "Security provider", aliases: ["security provider", "alarm provider"], sensitive: true },
   { key: "securityAccount", label: "Security account", aliases: ["adt", "adt account", "security account"], sensitive: true },
   { key: "electricityProvider", label: "Electricity provider", aliases: ["electricity provider", "electric provider", "power provider", "electricity provider portal", "electricity link"], sensitive: true },
   { key: "electricityAccount", label: "Electricity account", aliases: ["electricity account", "electric account", "power account", "tep account", "electricity acc", "pnm account elec"], sensitive: true },
+  { key: "electricityLogin", label: "Electricity login", aliases: ["electricity login", "electric login", "electricity portal login"], sensitive: true },
   { key: "internetProvider", label: "Internet provider", aliases: ["internet provider", "internet provider portal"], sensitive: true },
   { key: "internetAccount", label: "Internet account", aliases: ["internet account", "internet acc", "cox", "verizon wifi"], sensitive: true },
+  { key: "internetUsername", label: "Internet username", aliases: ["cox username", "internet username", "username"], sensitive: true },
+  { key: "internetPassword", label: "Internet password", aliases: ["cox password", "internet password"], sensitive: true },
   { key: "spectrumAccount", label: "Spectrum account", aliases: ["spectrum account", "spectrum acc no", "spectrum account number"], sensitive: true },
   { key: "spectrumPassword", label: "Spectrum password", aliases: ["spectrum password", "spectrum pass"], sensitive: true },
+  { key: "gasAccount", label: "Gas account", aliases: ["nmg account gas", "gas account", "nmg account", "gas acc"], sensitive: true },
+  { key: "b2bAccountId", label: "B2B account access ID", aliases: ["b2b account access id", "b2b account id", "b2b access id"], sensitive: true },
+  { key: "progressiveAccount", label: "Progressive account", aliases: ["progressive", "progressive account"], sensitive: true },
+  { key: "networkIp", label: "IP address", aliases: ["ip", "ip address"], sensitive: true },
+  { key: "networkDns", label: "DNS", aliases: ["dns"], sensitive: true },
+  { key: "networkNetmask", label: "Netmask", aliases: ["netmask", "subnet mask"], sensitive: true },
+  { key: "networkGateway", label: "Gateway", aliases: ["gateway"], sensitive: true },
   { key: "intercomPin", label: "Intercom PIN", aliases: ["intercom pin", "inter pin", "door pin"], sensitive: true },
   { key: "notes", label: "Notes", aliases: ["notes", "comments"], sensitive: true },
 ];
@@ -48,7 +58,7 @@ export const IMPORT_FIELDS: Record<ImportEntity, ImportField[]> = {
     { key: "name", label: "Store name", aliases: ["store", "store name", "location", "location name"] },
     { key: "code", label: "Store code", aliases: ["store code", "location code", "code", "store id"] },
     { key: "storeNumber", label: "Store number", aliases: ["store number", "store no", "location number"] },
-    { key: "addressLine1", label: "Address", aliases: ["address", "address line 1", "street address", "store address", "location address", "location addresss"] },
+    { key: "addressLine1", label: "Address", aliases: ["address", "address line 1", "street address", "store address", "location address", "location addresss", "store location"] },
     { key: "city", label: "City", aliases: ["city", "town"] },
     { key: "state", label: "State", aliases: ["state", "province", "region"] },
     { key: "postalCode", label: "Postal code", aliases: ["postal code", "zip", "zip code"] },
@@ -59,7 +69,7 @@ export const IMPORT_FIELDS: Record<ImportEntity, ImportField[]> = {
     { key: "openingDate", label: "Opening date", aliases: ["opening date", "opened", "start date"] },
     { key: "notes", label: "Notes", aliases: ["notes", "comments"] },
     ...STORE_DETAIL_FIELDS.map((field) => field.key === "notes"
-      ? { ...field, key: "privateNotes", label: "Memo", aliases: ["memo", "private notes"] }
+      ? { ...field, key: "privateNotes", label: "Memo", aliases: ["private notes", "memo"] }
       : field),
   ],
   storeDetails: [
@@ -69,14 +79,17 @@ export const IMPORT_FIELDS: Record<ImportEntity, ImportField[]> = {
   ],
   employees: [
     { key: "name", label: "Employee name", aliases: ["employee", "employee name", "emp name", "name", "full name"], required: true },
-    { key: "store", label: "Store", aliases: ["store", "store name", "location", "location name"], required: true },
+    { key: "store", label: "Store", aliases: ["store", "store name", "location", "location name"] },
+    { key: "state", label: "State", aliases: ["state", "province"] },
+    { key: "city", label: "City", aliases: ["city", "town"] },
+    { key: "sourceSheet", label: "Source sheet", aliases: ["source sheet", "sheet", "market", "region"] },
     { key: "employeeNumber", label: "Employee number", aliases: ["employee number", "employee id", "employee no", "staff id"] },
     { key: "email", label: "Email", aliases: ["email", "email address"] },
     { key: "phone", label: "Phone", aliases: ["phone", "phone number", "telephone"] },
     { key: "address", label: "Address", aliases: ["address", "home address", "street address"], sensitive: true },
     { key: "status", label: "Status", aliases: ["status", "employment status"] },
     { key: "salaryType", label: "Pay type", aliases: ["pay type", "salary type", "employment type", "hourly or salary"] },
-    { key: "fixedSalary", label: "Monthly salary", aliases: ["monthly salary", "salary", "fixed salary", "monthly pay"] },
+    { key: "fixedSalary", label: "Monthly salary", aliases: ["monthly salary", "fixed salary", "salary", "monthly pay", "total pay"] },
     { key: "hourlyRate", label: "Hourly rate", aliases: ["hourly rate", "rate per hour", "hourly pay", "hr rate"] },
     { key: "paymentMethod", label: "Payment method", aliases: ["payment method", "pay method"] },
     { key: "bankName", label: "Bank name", aliases: ["bank", "bank name"] },
@@ -87,7 +100,7 @@ export const IMPORT_FIELDS: Record<ImportEntity, ImportField[]> = {
     { key: "payrollRef", label: "Payroll reference", aliases: ["payroll reference", "payroll id", "payroll ref"] },
     { key: "bankAccountLast4", label: "Bank account last 4", aliases: ["bank account last 4", "account last 4", "last four digits"] },
     { key: "employmentStartDate", label: "Start date", aliases: ["start date", "hire date", "employment start", "employment start date"] },
-    { key: "notes", label: "Notes", aliases: ["notes", "comments"] },
+    { key: "notes", label: "Notes", aliases: ["notes", "comments", "location note"] },
   ],
   recurring: [
     { key: "name", label: "Expense name", aliases: ["expense", "expense name", "template name", "name", "description"], required: true },
@@ -142,11 +155,13 @@ export function suggestImportMapping(entity: ImportEntity, headers: string[]): R
   const used = new Set<number>();
   for (const field of IMPORT_FIELDS[entity]) {
     const aliases = field.aliases.map(normalize);
-    const exact = normalized.findIndex((header, index) => !used.has(index) && aliases.includes(header));
-    if (exact >= 0) {
-      used.add(exact);
-      mapping[field.key] = exact;
-      continue;
+    for (const alias of aliases) {
+      const exact = normalized.findIndex((header, index) => !used.has(index) && header === alias);
+      if (exact >= 0) {
+        used.add(exact);
+        mapping[field.key] = exact;
+        break;
+      }
     }
   }
   for (const field of IMPORT_FIELDS[entity]) {
@@ -156,6 +171,24 @@ export function suggestImportMapping(entity: ImportEntity, headers: string[]): R
     if (partialMatches.length === 1) {
       mapping[field.key] = partialMatches[0];
       used.add(partialMatches[0]);
+    }
+  }
+  if (entity === "stores" || entity === "storeDetails") {
+    // Disambiguate NM ("LL BANK" = account, "LL Bank name" = bank) and LA ("LL Rents" + "Bank Account" / "Routing" with no LL prefix).
+    const llBankIdx = normalized.findIndex((h) => h === "ll bank");
+    if (llBankIdx >= 0 && mapping.landlordBankName !== undefined && mapping.landlordBankName !== llBankIdx && mapping.landlordBankAccount === undefined) {
+      mapping.landlordBankAccount = llBankIdx;
+    }
+    const llRentsIdx = normalized.findIndex((h) => h === "ll rents");
+    const bankAccountIdx = normalized.findIndex((h) => h === "bank account");
+    const routingIdx = normalized.findIndex((h) => h === "routing");
+    if (llRentsIdx >= 0 && mapping.landlordBankAccount === undefined && bankAccountIdx >= 0) {
+      mapping.landlordBankAccount = bankAccountIdx;
+      if (mapping.operatingBankAccount === bankAccountIdx) delete mapping.operatingBankAccount;
+    }
+    if (llRentsIdx >= 0 && mapping.landlordBankRouting === undefined && routingIdx >= 0) {
+      mapping.landlordBankRouting = routingIdx;
+      if (mapping.operatingBankRouting === routingIdx) delete mapping.operatingBankRouting;
     }
   }
   return mapping;

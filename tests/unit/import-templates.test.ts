@@ -41,4 +41,28 @@ describe("downloadable import templates", () => {
     await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
     expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual(["Salary Upload", "Instructions"]);
   });
+
+  it("disambiguates regional LA and NM store headers without confusing store and landlord accounts", () => {
+    const laHeaders = [
+      "Location addresss", "VIdapay", "EIN", "Col3", "Col4",
+      "LL Rents", "Bank name", "Bank Account", "Routing", "LL Information", "Rent",
+      "Electricity LINK", "Electricity LOGIN", "Electricity ACC", "Internet Provider", "Internet Acc", "Store ID",
+    ];
+    const laMapping = suggestImportMapping("stores", laHeaders);
+    expect(laMapping.landlordPayee).toBe(laHeaders.indexOf("LL Rents"));
+    expect(laMapping.landlordBankName).toBe(laHeaders.indexOf("Bank name"));
+    expect(laMapping.landlordBankAccount).toBe(laHeaders.indexOf("Bank Account"));
+    expect(laMapping.landlordBankRouting).toBe(laHeaders.indexOf("Routing"));
+    expect(laMapping.operatingBankAccount).toBeUndefined();
+
+    const nmHeaders = [
+      "STORE ADDRESS", "EIN", "Company Name", "Bank acc nu", "Routing number",
+      "LL BANK", "LL Routing", "LL Bank name", "Rent", "Store ID", "PNM account ELEC", "NMG Account GAS",
+    ];
+    const nmMapping = suggestImportMapping("stores", nmHeaders);
+    expect(nmMapping.operatingBankAccount).toBe(nmHeaders.indexOf("Bank acc nu"));
+    expect(nmMapping.landlordBankName).toBe(nmHeaders.indexOf("LL Bank name"));
+    expect(nmMapping.landlordBankAccount).toBe(nmHeaders.indexOf("LL BANK"));
+    expect(nmMapping.gasAccount).toBe(nmHeaders.indexOf("NMG Account GAS"));
+  });
 });

@@ -598,22 +598,19 @@ export default function EmployeesPage() {
             </Field>
             {canManageSensitive && (
               <section className="space-y-3 border-t border-border pt-4 sm:col-span-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-foreground">Private payroll details</h3>
-                  <p className="mt-1 text-xs text-muted-foreground">SSNs, birth dates, and full bank details are encrypted and limited to finance roles.</p>
-                </div>
+                <h3 className="text-sm font-semibold text-foreground">Private payroll details</h3>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="SSN">
-                    <Input autoComplete="off" type="password" value={form.ssn} onChange={(event) => setForm({ ...form, ssn: event.target.value })} />
+                    <Input autoComplete="off" value={form.ssn} onChange={(event) => setForm({ ...form, ssn: event.target.value })} />
                   </Field>
                   <Field label="Date of birth">
                     <Input type="date" autoComplete="bday" value={form.dateOfBirth} onChange={(event) => setForm({ ...form, dateOfBirth: event.target.value })} />
                   </Field>
                   <Field label="Bank account number">
-                    <Input autoComplete="off" type="password" value={form.bankAccount} onChange={(event) => setForm({ ...form, bankAccount: event.target.value })} />
+                    <Input autoComplete="off" value={form.bankAccount} onChange={(event) => setForm({ ...form, bankAccount: event.target.value })} />
                   </Field>
                   <Field label="Bank routing number">
-                    <Input autoComplete="off" type="password" value={form.bankRouting} onChange={(event) => setForm({ ...form, bankRouting: event.target.value })} />
+                    <Input autoComplete="off" value={form.bankRouting} onChange={(event) => setForm({ ...form, bankRouting: event.target.value })} />
                   </Field>
                 </div>
               </section>

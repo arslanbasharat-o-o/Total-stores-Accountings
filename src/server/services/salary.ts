@@ -66,18 +66,21 @@ const SALARY_SYNONYMS: Record<string, string[]> = {
   employeeName: ["employee name", "employee", "emp name", "name", "full name"],
   storeName: ["store name", "store", "location", "location name", "store code"],
   storeCode: ["store name", "store code", "store", "storecode", "store number", "store no", "location", "location name"],
+  state: ["state", "province"],
+  city: ["city", "town"],
+  sourceSheet: ["source sheet", "sheet", "market", "region"],
   month: ["salary month", "month", "pay period month"],
   year: ["salary year", "year", "pay period year"],
   workingHours: ["working hours", "hours", "hours worked", "worked hours"],
   regular: ["regular salary", "regular", "basic salary", "base salary", "gross salary", "hour pay", "calculated base pay", "calculated base salary"],
   overtime: ["overtime", "ot", "overtime pay"],
-  bonus: ["bonus", "add bonus", "incentive"],
+  bonus: ["bonus", "additional bonus", "add bonus", "incentive"],
   commission: ["commission", "commission pay", "commission amount"],
   chargeback: ["chargeback", "charge back", "chargeback amount"],
   deductions: ["deductions", "deduction", "adjustments"],
   net: ["net salary payable", "net salary", "net pay", "salary payable", "net amount", "total pay", "total salary", "amount", "salary"],
   dueDate: ["due date", "duedate", "payment date"],
-  notes: ["notes", "note", "comments", "remark", "remarks"],
+  notes: ["notes", "note", "comments", "remark", "remarks", "location note"],
 };
 
 export const SALARY_HEADER_HINTS = Object.values(SALARY_SYNONYMS).flat();
@@ -103,7 +106,9 @@ function str(value: unknown): string {
 function num(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  const n = Number(String(value).replace(/[$,\s]/g, ""));
+  const raw = String(value).trim();
+  if (/^(fixed|salary|n\/?a)$/i.test(raw)) return null;
+  const n = Number(raw.replace(/[$,\s]/g, ""));
   return Number.isFinite(n) ? n : null;
 }
 
@@ -114,7 +119,7 @@ function amount(value: unknown): number | null {
     const cents = Math.round(value * 100);
     return Number.isSafeInteger(cents) && Math.abs(cents) <= MAX_AMOUNT_CENTS ? cents : null;
   }
-  let s = String(value).trim().replace(/[$,\s]/g, "");
+  let s = String(value).trim().replace(/\([^)]*\)/g, "").replace(/\bfixed\b|\bmonthly\b/gi, "").replace(/[$,\s]/g, "");
   if (!s) return null;
   let neg = false;
   if (s.startsWith("(") && s.endsWith(")")) {
@@ -390,7 +395,15 @@ export async function previewSalaryImport(
     const rowWarnings: string[] = [];
     const employeeNumber = str(get(raw, "employeeId"));
     const employeeNameRaw = str(get(raw, "employeeName"));
-    const storeCodeRaw = str(get(raw, "storeName"));
+    const explicitStoreRaw = str(get(raw, "storeName"));
+    const rowStateRaw = str(get(raw, "state"));
+    const rowCityRaw = str(get(raw, "city"));
+    const rowSourceSheetRaw = str(get(raw, "sourceSheet"));
+    const normalizedRowState = normalizeUSState(rowStateRaw);
+    const fallbackStoreLabel = [rowCityRaw, normalizedRowState && isUSState(normalizedRowState) ? normalizedRowState : rowStateRaw]
+      .filter(Boolean)
+      .join(", ") || rowSourceSheetRaw;
+    const storeCodeRaw = explicitStoreRaw || (enhance ? fallbackStoreLabel : "");
     const aiRow = aiEnhanced.get(i);
 
     // Period resolution.
@@ -421,10 +434,20 @@ export async function previewSalaryImport(
       );
     }
 
-    const namedStores = storeCodeRaw ? storesByName.get(storeCodeRaw.toLowerCase()) ?? [] : [];
-    let store = namedStores.length === 1 ? namedStores[0] : storeByCode.get(storeCodeRaw.toLowerCase());
-    if (!store && storeCodeRaw) {
-      store = findMatchingStore(stores, storeCodeRaw);
+    const namedStores = explicitStoreRaw ? storesByName.get(explicitStoreRaw.toLowerCase()) ?? [] : [];
+    let store = namedStores.length === 1 ? namedStores[0] : explicitStoreRaw ? storeByCode.get(explicitStoreRaw.toLowerCase()) : undefined;
+    if (!store && explicitStoreRaw) {
+      store = findMatchingStore(stores, explicitStoreRaw);
+    }
+    if (!store && !explicitStoreRaw && (rowCityRaw || rowStateRaw || rowSourceSheetRaw)) {
+      const stateStores = normalizedRowState && isUSState(normalizedRowState)
+        ? stores.filter((s) => normalizeUSState(s.state ?? "") === normalizedRowState)
+        : [];
+      const cityMatches = rowCityRaw
+        ? (stateStores.length ? stateStores : stores).filter((s) => (s.city ?? "").trim().toLowerCase() === rowCityRaw.toLowerCase())
+        : [];
+      store = cityMatches[0] ?? (stateStores.length === 1 ? stateStores[0] : undefined);
+      if (!store && rowSourceSheetRaw) store = findMatchingStore(stores, rowSourceSheetRaw);
     }
     if (!store && aiRow?.matchedStoreId) {
       store = storeById.get(aiRow.matchedStoreId);
@@ -571,6 +594,8 @@ export async function previewSalaryImport(
 
     if (net === null && !errors.some((error) => /Net salary payable|working hours|hourly rate/.test(error))) {
       errors.push("Enter a net salary or provide enough employee and hours data to calculate it");
+    } else if (net !== null && net === 0 && enhance) {
+      rowWarnings.push("Zero pay ($0.00) skipped.");
     } else if (net !== null && net <= 0) {
       errors.push("Net salary payable must be greater than zero");
     } else if (net !== null && net > 100_000_000) {
@@ -579,7 +604,9 @@ export async function previewSalaryImport(
 
     let pendingEmployee: PendingEmployeeDraft | null = null;
     if (!employee) {
-      if (!ambiguousEmployeeName && employeeNameRaw && canCreateEmployees && (store || pendingStore) && net !== null && net > 0) {
+      if (net === 0 && enhance) {
+        // Zero-pay row is skipped below without requiring an existing employee record.
+      } else if (!ambiguousEmployeeName && employeeNameRaw && canCreateEmployees && (store || pendingStore) && net !== null && net > 0) {
         const cleanEmployeeName = aiRow?.normalizedEmployeeName || titleCaseName(employeeNameRaw);
         const storeIdentity = store?.id ?? pendingStore?.code ?? storeCodeRaw;
         pendingEmployee = {
@@ -664,6 +691,10 @@ export async function previewSalaryImport(
   for (const row of rows) {
     if (row.errors.length > 0) {
       row.action = "ERROR";
+      continue;
+    }
+    if (enhance && row.netSalaryCents === 0) {
+      row.action = "SKIP_DUPLICATE";
       continue;
     }
     const match = row.employeeDbId && row.storeId
