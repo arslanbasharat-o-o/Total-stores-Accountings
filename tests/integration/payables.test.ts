@@ -373,20 +373,45 @@ describe("Scenario E — landlord details on bills and dashboard category pendin
       landlordContact: "Carlos Vega",
       landlordBankName: "Chase",
       landlordBankAccount: "998877664321",
+      internetProvider: "Spectrum Business",
+      internetAccount: "",
+      spectrumAccount: "826011223344",
       rentAmount: "2500.00",
     });
+    const internetCat = await prisma.expenseCategory.create({
+      data: { code: "INTERNET", name: "Internet", sortOrder: 4 },
+    });
     await makePayable(250_000);
+    await createPayable(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      storeId: fixture.storeA.id,
+      categoryId: internetCat.id,
+      billingYear: 2026,
+      billingMonth: 11,
+      dueDate: future(),
+      description: "November internet",
+      amountCents: 12_500,
+      source: "MANUAL",
+    });
 
     const adminList = await listPayables(fixture.users.admin.auth, { companyId: fixture.companyId });
-    expect(adminList.rows[0]).toMatchObject({
+    const rentRow = adminList.rows.find((row) => row.categoryCode === "RENT");
+    const internetRow = adminList.rows.find((row) => row.categoryCode === "INTERNET");
+    expect(rentRow).toMatchObject({
       categoryCode: "RENT",
       landlordCompany: "Mesa Properties LLC",
       landlordName: "Carlos Vega",
       landlordBank: "Chase ••••4321",
     });
+    expect(internetRow).toMatchObject({
+      categoryCode: "INTERNET",
+      payeeName: "Spectrum Business",
+      payeeAccount: "••••3344",
+    });
 
     const accountantList = await listPayables(fixture.users.accountant.auth, { companyId: fixture.companyId });
-    expect(accountantList.rows[0]).toMatchObject({
+    const accountantRent = accountantList.rows.find((row) => row.categoryCode === "RENT");
+    expect(accountantRent).toMatchObject({
       categoryCode: "RENT",
       landlordCompany: null,
       landlordName: null,

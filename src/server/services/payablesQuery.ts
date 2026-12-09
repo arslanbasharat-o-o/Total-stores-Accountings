@@ -47,17 +47,20 @@ function parseStorePayeeSummary(storeId: string, dataEncrypted: string | null | 
     const bankName = cleanStr(raw.landlordBankName);
     const bankAcc = maskAccountRef(raw.landlordBankAccount);
     const landlordBank = [bankName, bankAcc].filter(Boolean).join(" ") || null;
+    const electricityAccRaw = cleanStr(raw.electricityAccount);
+    const internetAccRaw = cleanStr(raw.internetAccount) ?? cleanStr(raw.spectrumAccount);
+    const securityAccRaw = cleanStr(raw.securityAccount);
     return {
       landlordCompany: cleanStr(raw.landlordPayee),
       landlordName: cleanStr(raw.landlordContact) ?? cleanStr(raw.landlordInfo),
       landlordInfo: cleanStr(raw.landlordInfo),
       landlordBank,
       electricityProvider: cleanStr(raw.electricityProvider),
-      electricityAccount: maskAccountRef(raw.electricityAccount) ?? cleanStr(raw.electricityAccount),
+      electricityAccount: maskAccountRef(electricityAccRaw) ?? electricityAccRaw,
       internetProvider: cleanStr(raw.internetProvider),
-      internetAccount: maskAccountRef(raw.internetAccount ?? raw.spectrumAccount) ?? cleanStr(raw.internetAccount ?? raw.spectrumAccount),
+      internetAccount: maskAccountRef(internetAccRaw) ?? internetAccRaw,
       securityProvider: cleanStr(raw.securityProvider),
-      securityAccount: maskAccountRef(raw.securityAccount) ?? cleanStr(raw.securityAccount),
+      securityAccount: maskAccountRef(securityAccRaw) ?? securityAccRaw,
     };
   } catch {
     return null;

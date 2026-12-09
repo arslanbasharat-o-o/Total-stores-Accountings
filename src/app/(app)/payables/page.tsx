@@ -137,6 +137,10 @@ export default function PayablesPage() {
     const tab = params.get("tab");
     const cat = params.get("categoryId");
     const st = params.get("status");
+    const ss = params.get("storeState");
+    const sid = params.get("storeId");
+    const fromParam = params.get("from");
+    const toParam = params.get("to");
     const y = Number(params.get("year"));
     const m = Number(params.get("month"));
     if (tab === "schedules") setActiveTab("schedules");
@@ -145,8 +149,15 @@ export default function PayablesPage() {
       setActiveTab("category");
     }
     if (st) setStatus(st);
-    if (Number.isInteger(y) && y >= 2000 && y <= 2100) setYear(y);
-    if (Number.isInteger(m) && m >= 1 && m <= 12) setMonth(m);
+    if (ss) setStoreState(ss);
+    if (sid) setStoreId(sid);
+    if (fromParam || toParam) {
+      if (fromParam) setDateFrom(fromParam);
+      if (toParam) setDateTo(toParam);
+    } else {
+      if (Number.isInteger(y) && y >= 2000 && y <= 2100) setYear(y);
+      if (Number.isInteger(m) && m >= 1 && m <= 12) setMonth(m);
+    }
   }, []);
 
   React.useEffect(() => {
@@ -879,6 +890,19 @@ function PayableDetailModal({
     allocations: { id: string; amountCents: number; payment: { id: string; reference: string; paymentDate: string; method: string; state: string; verifiedCents: number; }; }[];
   };
 
+  const detailPayee =
+    row.category.code === "RENT"
+      ? row.storeDetails?.landlordCompany ?? row.storeDetails?.landlordName ?? row.vendor?.name ?? "-"
+      : row.category.code === "ELECTRICITY"
+        ? row.storeDetails?.electricityProvider ?? row.vendor?.name ?? "-"
+        : row.category.code === "INTERNET"
+          ? row.storeDetails?.internetProvider ?? row.vendor?.name ?? "-"
+          : row.category.code === "ALARM"
+            ? row.storeDetails?.securityProvider ?? row.vendor?.name ?? "-"
+            : row.category.code === "SALARIES"
+              ? row.employee?.name ?? row.vendor?.name ?? "-"
+              : row.vendor?.name ?? row.employee?.name ?? "-";
+
   return (
     <Modal
       open
@@ -956,13 +980,7 @@ function PayableDetailModal({
           </div>
           <div>
             <p className="text-xs font-medium text-muted-foreground">Payee</p>
-            <p className="text-foreground">
-              {row.storeDetails?.landlordCompany ??
-                row.storeDetails?.landlordName ??
-                row.vendor?.name ??
-                row.employee?.name ??
-                "-"}
-            </p>
+            <p className="text-foreground">{detailPayee}</p>
           </div>
           <div>
             <p className="text-xs font-medium text-muted-foreground">Due date</p>
