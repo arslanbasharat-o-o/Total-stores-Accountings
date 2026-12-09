@@ -199,7 +199,8 @@ export function ManualSalaryModal({
       chargeback: next.chargeback ?? chargeback,
       deductions: next.deductions ?? deductions,
     });
-    if (computed) setNet(computed);
+    // Keep Net in sync with the breakdown, including when fields are cleared.
+    setNet(computed);
   };
 
   const onSelectEmployee = (nextEmployeeId: string) => {

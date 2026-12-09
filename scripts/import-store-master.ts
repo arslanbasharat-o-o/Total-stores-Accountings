@@ -339,17 +339,18 @@ async function main() {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(file);
 
-  const sheets: { name: string; state: string; parse: (row: ExcelJS.Row) => PartialStore | null }[] = [
-    { name: "Master-Rent", state: "", parse: (row) => parseMasterRow(row, cellText(row.getCell(1))) },
-    { name: "Master", state: "", parse: (row) => parseMasterRow(row, cellText(row.getCell(1))) },
-    { name: "Arizona", state: "AZ", parse: parseArizonaRow },
-    { name: "Louisiana", state: "LA", parse: parseLouisianaRow },
-    { name: "Alabama", state: "AL", parse: parseAlabamaRow },
-    { name: "New Mexico", state: "NM", parse: parseNewMexicoRow },
+  const sheets: { name: string; state: string; precedence: number; parse: (row: ExcelJS.Row) => PartialStore | null }[] = [
+    { name: "Master-Rent", state: "", precedence: 0, parse: (row) => parseMasterRow(row, cellText(row.getCell(1))) },
+    { name: "Master", state: "", precedence: 0, parse: (row) => parseMasterRow(row, cellText(row.getCell(1))) },
+    { name: "Arizona", state: "AZ", precedence: 1, parse: parseArizonaRow },
+    { name: "Louisiana", state: "LA", precedence: 1, parse: parseLouisianaRow },
+    { name: "Alabama", state: "AL", precedence: 1, parse: parseAlabamaRow },
+    { name: "New Mexico", state: "NM", precedence: 1, parse: parseNewMexicoRow },
   ];
 
   const merged = new Map<string, PartialStore>();
   const parsedByKey = new Map<string, ReturnType<typeof parseStoreAddress>>();
+  const precedenceByKey = new Map<string, number>();
 
   for (const spec of sheets) {
     const sheet = readSheetRows(workbook, [spec.name]);
@@ -374,14 +375,17 @@ async function main() {
       if (!previous) {
         merged.set(key, { ...record, address: JSON.stringify(store) });
         parsedByKey.set(key, parsed);
+        precedenceByKey.set(key, spec.precedence);
       } else {
-        // Regional detail wins over the consolidated tab; keep first explicit values otherwise.
+        // A regional sheet always replaces a consolidated-tab value for the same store.
+        const override = spec.precedence >= (precedenceByKey.get(key) ?? 0);
         for (const [field, value] of Object.entries(record.details)) {
-          if (value && !previous.details[field]) previous.details[field] = value;
+          if (value && (override || !previous.details[field])) previous.details[field] = value;
         }
-        if (record.storeNumber && !previous.storeNumber) previous.storeNumber = record.storeNumber;
-        if (record.phone && !previous.phone) previous.phone = record.phone;
-        if (record.memo && !previous.memo) previous.memo = record.memo;
+        if (record.storeNumber && (override || !previous.storeNumber)) previous.storeNumber = record.storeNumber;
+        if (record.phone && (override || !previous.phone)) previous.phone = record.phone;
+        if (record.memo && (override || !previous.memo)) previous.memo = record.memo;
+        precedenceByKey.set(key, Math.max(precedenceByKey.get(key) ?? 0, spec.precedence));
       }
     }
   }

@@ -270,11 +270,13 @@ async function main() {
       address: record.address || undefined,
       bankName: record.bankName || undefined,
       salaryType: record.salaryType,
-      hourlyRateCents: record.hourlyRateCents,
-      fixedSalaryCents: record.fixedSalaryCents,
       paymentMethod: record.paymentMethod ?? undefined,
       notes: record.notes || undefined,
     };
+    // Only send a rate when the workbook actually supplied one, so an incomplete
+    // row cannot wipe an existing employee's saved pay settings on re-import.
+    if (record.hourlyRateCents !== null) payload.hourlyRateCents = record.hourlyRateCents;
+    if (record.fixedSalaryCents !== null) payload.fixedSalaryCents = record.fixedSalaryCents;
     if (record.dateOfBirth) payload.dateOfBirth = record.dateOfBirth;
     if (record.account) payload.bankAccount = record.account;
     if (record.routing) payload.bankRouting = record.routing;
