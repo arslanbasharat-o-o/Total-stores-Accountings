@@ -206,9 +206,9 @@ export function ManualSalaryModal({
   const onSelectEmployee = (nextEmployeeId: string) => {
     setEmployeeId(nextEmployeeId);
     const emp = employees.find((e) => e.id === nextEmployeeId);
+    setNetEditedManually(false);
     if (!emp) return;
     if (!storeId) setStoreId(emp.storeId);
-    setNetEditedManually(false);
     if (emp.salaryType === "FIXED" && emp.fixedSalaryCents) {
       const reg = centsToInput(emp.fixedSalaryCents);
       setRegular(reg);
@@ -219,7 +219,14 @@ export function ManualSalaryModal({
         const reg = centsToInput(Math.round(parsedHours * emp.hourlyRateCents));
         setRegular(reg);
         setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
+      } else {
+        setRegular("");
+        setNet("");
       }
+    } else {
+      // Never carry a previous employee's pay into the newly selected one.
+      setRegular("");
+      setNet("");
     }
   };
 
