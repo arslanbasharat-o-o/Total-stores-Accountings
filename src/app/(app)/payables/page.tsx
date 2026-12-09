@@ -4,6 +4,7 @@ import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/component
 import { StateStoreFilter, type StoreFilterOption } from "@/components/state-store-filter";
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Plus } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
@@ -50,9 +51,14 @@ interface PayableRow {
   employee: string | null;
   landlordCompany: string | null;
   landlordName: string | null;
+  landlordInfo: string | null;
+  landlordBankName: string | null;
+  landlordBankAccount: string | null;
+  landlordBankRouting: string | null;
   landlordBank: string | null;
   payeeName: string | null;
   payeeAccount: string | null;
+  payeeOtherInfo: string | null;
   description: string;
   billingPeriod: string;
   dueDate: string;
@@ -101,7 +107,16 @@ const STATUS_OPTIONS = [
 ];
 
 export default function PayablesPage() {
+  return (
+    <React.Suspense fallback={<LoadingBlock />}>
+      <PayablesPageInner />
+    </React.Suspense>
+  );
+}
+
+function PayablesPageInner() {
   const { companyId, user, refreshKey } = useApp();
+  const searchParams = useSearchParams();
   const [data, setData] = React.useState<ListResponse | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -132,33 +147,54 @@ export default function PayablesPage() {
   const canPay = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
   const canViewSchedules = hasPermission(user, PERMISSIONS.RECURRING_VIEW);
 
+  const coreCategoryMap = React.useMemo(() => {
+    const map = new Map<string, Option>();
+    for (const c of categories) {
+      if (c.code) map.set(c.code, c);
+    }
+    return map;
+  }, [categories]);
+
   React.useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const tab = params.get("tab");
-    const cat = params.get("categoryId");
-    const st = params.get("status");
-    const ss = params.get("storeState");
-    const sid = params.get("storeId");
-    const fromParam = params.get("from");
-    const toParam = params.get("to");
-    const y = Number(params.get("year"));
-    const m = Number(params.get("month"));
-    if (tab === "schedules") setActiveTab("schedules");
-    if (cat) {
+    const tab = searchParams.get("tab");
+    const catCode = searchParams.get("category")?.toUpperCase();
+    const cat = searchParams.get("categoryId");
+    const st = searchParams.get("status");
+    const ss = searchParams.get("storeState");
+    const sid = searchParams.get("storeId");
+    const fromParam = searchParams.get("from");
+    const toParam = searchParams.get("to");
+    const y = Number(searchParams.get("year"));
+    const m = Number(searchParams.get("month"));
+
+    if (tab === "schedules") {
+      setActiveTab("schedules");
+    } else if (catCode) {
+      setActiveTab("all");
+      const matched = coreCategoryMap.get(catCode);
+      if (matched) setCategoryId(matched.id);
+    } else if (cat) {
+      setActiveTab("all");
       setCategoryId(cat);
-      setActiveTab("category");
-    }
-    if (st) setStatus(st);
-    if (ss) setStoreState(ss);
-    if (sid) setStoreId(sid);
-    if (fromParam || toParam) {
-      if (fromParam) setDateFrom(fromParam);
-      if (toParam) setDateTo(toParam);
     } else {
-      if (Number.isInteger(y) && y >= 2000 && y <= 2100) setYear(y);
-      if (Number.isInteger(m) && m >= 1 && m <= 12) setMonth(m);
+      setActiveTab("all");
+      setCategoryId("");
     }
-  }, []);
+    setStatus(st ?? "");
+    setStoreState(ss ?? "");
+    setStoreId(sid ?? "");
+    if (fromParam || toParam) {
+      setDateFrom(fromParam ?? "");
+      setDateTo(toParam ?? "");
+      setYear("");
+      setMonth("");
+    } else {
+      setDateFrom("");
+      setDateTo("");
+      setYear(Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : "");
+      setMonth(Number.isInteger(m) && m >= 1 && m <= 12 ? m : "");
+    }
+  }, [searchParams, coreCategoryMap]);
 
   React.useEffect(() => {
     if (!companyId) return;
@@ -177,15 +213,19 @@ export default function PayablesPage() {
       .catch(() => undefined);
   }, [companyId]);
 
+  const urlCategoryCode = searchParams.get("category")?.toUpperCase() ?? "";
+  const effectiveCategoryId = categoryId || (urlCategoryCode ? coreCategoryMap.get(urlCategoryCode)?.id ?? "" : "");
+
   const load = React.useCallback(async () => {
     if (!companyId) return;
+    if (urlCategoryCode && categories.length === 0) return;
     setLoading(true);
     try {
       const q = queryString({
         companyId,
         storeState,
         storeId,
-        categoryId,
+        categoryId: effectiveCategoryId,
         status,
         search,
         year: year || undefined,
@@ -206,7 +246,7 @@ export default function PayablesPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, storeState, storeId, categoryId, status, search, year, month, dateFrom, dateTo, page]);
+  }, [companyId, urlCategoryCode, categories.length, storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo, page]);
 
   React.useEffect(() => {
     void load();
@@ -218,27 +258,19 @@ export default function PayablesPage() {
 
   React.useEffect(() => {
     setPage(1);
-  }, [storeState, storeId, categoryId, status, search, year, month, dateFrom, dateTo]);
-
-  const coreCategoryMap = React.useMemo(() => {
-    const map = new Map<string, Option>();
-    for (const c of categories) {
-      if (c.code) map.set(c.code, c);
-    }
-    return map;
-  }, [categories]);
+  }, [storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo]);
 
   const resolvedTabKey = React.useMemo(() => {
     if (activeTab === "schedules" && canViewSchedules) return "schedules";
-    if (!categoryId) return "all";
+    if (!effectiveCategoryId) return "all";
     for (const code of ["RENT", "ELECTRICITY", "INTERNET", "SALARIES"] as const) {
-      if (coreCategoryMap.get(code)?.id === categoryId) return code;
+      if (coreCategoryMap.get(code)?.id === effectiveCategoryId) return code;
     }
     return "all";
-  }, [activeTab, canViewSchedules, categoryId, coreCategoryMap]);
+  }, [activeTab, canViewSchedules, effectiveCategoryId, coreCategoryMap]);
 
   const billTabs = React.useMemo(() => {
-    const items: { key: string; label: string }[] = [{ key: "all", label: "All bills" }];
+    const items: { key: string; label: string }[] = [];
     for (const [code, label] of [
       ["RENT", "Rent"],
       ["ELECTRICITY", "Electricity"],
@@ -247,13 +279,25 @@ export default function PayablesPage() {
     ] as const) {
       if (coreCategoryMap.has(code)) items.push({ key: code, label });
     }
+    items.push({ key: "all", label: "All bills" });
     if (canViewSchedules) items.push({ key: "schedules", label: "Schedules" });
     return items;
   }, [coreCategoryMap, canViewSchedules]);
 
   if (!companyId) return <LoadingBlock />;
 
-  const hasFilters = Boolean(search || storeState || storeId || categoryId || status || month || dateFrom);
+  const pageTitle =
+    resolvedTabKey === "RENT"
+      ? "Rent"
+      : resolvedTabKey === "ELECTRICITY"
+        ? "Electricity"
+        : resolvedTabKey === "INTERNET"
+          ? "Internet"
+          : resolvedTabKey === "SALARIES"
+            ? "Salaries"
+            : "Bills";
+
+  const hasFilters = Boolean(search || storeState || storeId || effectiveCategoryId || status || month || dateFrom);
   const clearFilters = () => {
     setSearch("");
     setStoreState("");
@@ -269,75 +313,40 @@ export default function PayablesPage() {
   const selectTab = (key: string) => {
     if (key === "schedules") {
       setActiveTab("schedules");
+      window.history.replaceState(null, "", "/payables?tab=schedules");
       return;
     }
     setActiveTab("all");
     if (key === "all") {
       setCategoryId("");
+      window.history.replaceState(null, "", "/payables");
       return;
     }
     const cat = coreCategoryMap.get(key);
-    if (cat) setCategoryId(cat.id);
+    if (cat) {
+      setCategoryId(cat.id);
+      window.history.replaceState(null, "", `/payables?category=${encodeURIComponent(key)}`);
+    }
   };
 
-  const columns: ColumnDef<PayableRow, unknown>[] = [
-    {
-      accessorKey: "storeName",
-      header: "Store",
-      cell: ({ row }) => (
-        <button
-          type="button"
-          onClick={() => setDetailTarget({ id: row.original.id })}
-          className="block text-left focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`View bill for ${row.original.storeName}`}
-        >
-          <span className="block whitespace-nowrap text-xs font-medium text-foreground hover:underline">
-            {row.original.storeName}
-          </span>
-        </button>
-      ),
-    },
-    {
-      accessorKey: "category",
-      header: "Category",
-      cell: ({ row }) => (
-        <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.original.category}</span>
-      ),
-    },
-    {
-      id: "payeeDetails",
-      accessorFn: (r) =>
-        [r.landlordCompany, r.landlordName, r.landlordBank, r.payeeName, r.payeeAccount, r.vendor, r.employee, r.description]
-          .filter(Boolean)
-          .join(" "),
-      header: "Landlord / Payee",
-      cell: ({ row }) => {
-        const r = row.original;
-        if (r.categoryCode === "RENT") {
-          const primary = r.landlordCompany ?? r.landlordName ?? r.vendor ?? "-";
-          const secondaryParts = [
-            r.landlordCompany && r.landlordName ? r.landlordName : null,
-            r.landlordBank,
-          ].filter(Boolean);
-          return (
-            <div className="min-w-[180px] max-w-[280px]">
-              <p className="truncate text-xs font-medium text-foreground">{primary}</p>
-              {secondaryParts.length > 0 && (
-                <p className="truncate text-xs text-muted-foreground">{secondaryParts.join(" · ")}</p>
-              )}
-            </div>
-          );
-        }
-        const primary = r.payeeName ?? r.vendor ?? r.employee ?? r.description ?? "-";
-        const secondary = r.payeeAccount ?? (r.payeeName && r.description !== r.payeeName ? r.description : null);
-        return (
-          <div className="min-w-[160px] max-w-[260px]">
-            <p className="truncate text-xs font-medium text-foreground">{primary}</p>
-            {secondary && <p className="truncate text-xs text-muted-foreground">{secondary}</p>}
-          </div>
-        );
-      },
-    },
+  const storeCol: ColumnDef<PayableRow, unknown> = {
+    accessorKey: "storeName",
+    header: "Store",
+    cell: ({ row }) => (
+      <button
+        type="button"
+        onClick={() => setDetailTarget({ id: row.original.id })}
+        className="block text-left focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={`View bill for ${row.original.storeName}`}
+      >
+        <span className="block whitespace-nowrap text-xs font-medium text-foreground hover:underline">
+          {row.original.storeName}
+        </span>
+      </button>
+    ),
+  };
+
+  const periodAndMoneyCols: ColumnDef<PayableRow, unknown>[] = [
     {
       accessorKey: "billingPeriod",
       header: "Period",
@@ -404,10 +413,158 @@ export default function PayablesPage() {
     },
   ];
 
+  const columns: ColumnDef<PayableRow, unknown>[] =
+    resolvedTabKey === "RENT"
+      ? [
+          storeCol,
+          {
+            id: "landlordCompany",
+            accessorFn: (r) => r.landlordCompany ?? r.vendor ?? "",
+            header: "Landlord",
+            cell: ({ row }) => (
+              <span className="block max-w-[220px] truncate text-xs font-medium text-foreground">
+                {row.original.landlordCompany ?? row.original.vendor ?? "-"}
+              </span>
+            ),
+          },
+          {
+            id: "landlordName",
+            accessorFn: (r) => r.landlordName ?? "",
+            header: "Landlord contact",
+            cell: ({ row }) => (
+              <span className="block max-w-[220px] truncate text-xs text-muted-foreground">
+                {row.original.landlordName ?? "-"}
+              </span>
+            ),
+          },
+          {
+            id: "landlordBankName",
+            accessorFn: (r) => r.landlordBankName ?? "",
+            header: "Landlord bank",
+            cell: ({ row }) => (
+              <span className="whitespace-nowrap text-xs text-foreground">
+                {row.original.landlordBankName ?? "-"}
+              </span>
+            ),
+          },
+          {
+            id: "landlordBankAccount",
+            accessorFn: (r) => r.landlordBankAccount ?? "",
+            header: "Landlord bank account",
+            cell: ({ row }) => (
+              <span className="whitespace-nowrap text-xs text-foreground tabular-nums">
+                {row.original.landlordBankAccount ?? "-"}
+              </span>
+            ),
+          },
+          {
+            id: "landlordBankRouting",
+            accessorFn: (r) => r.landlordBankRouting ?? "",
+            header: "Routing",
+            cell: ({ row }) => (
+              <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                {row.original.landlordBankRouting ?? "-"}
+              </span>
+            ),
+          },
+          {
+            id: "landlordOtherInfo",
+            accessorFn: (r) => r.payeeOtherInfo ?? r.description ?? "",
+            header: "Other info",
+            cell: ({ row }) => (
+              <span className="block max-w-[200px] truncate text-xs text-muted-foreground">
+                {row.original.payeeOtherInfo ?? "-"}
+              </span>
+            ),
+          },
+          ...periodAndMoneyCols,
+        ]
+      : resolvedTabKey === "ELECTRICITY" || resolvedTabKey === "INTERNET"
+        ? [
+            storeCol,
+            {
+              id: "provider",
+              accessorFn: (r) => r.payeeName ?? r.vendor ?? "",
+              header: "Provider",
+              cell: ({ row }) => (
+                <span className="block max-w-[220px] truncate text-xs font-medium text-foreground">
+                  {row.original.payeeName ?? row.original.vendor ?? "-"}
+                </span>
+              ),
+            },
+            {
+              id: "accountNumber",
+              accessorFn: (r) => r.payeeAccount ?? "",
+              header: "Account #",
+              cell: ({ row }) => (
+                <span className="whitespace-nowrap text-xs text-foreground tabular-nums">
+                  {row.original.payeeAccount ?? "-"}
+                </span>
+              ),
+            },
+            {
+              id: "otherInfo",
+              accessorFn: (r) => r.payeeOtherInfo ?? r.description ?? "",
+              header: "Login / Info",
+              cell: ({ row }) => (
+                <span className="block max-w-[220px] truncate text-xs text-muted-foreground">
+                  {row.original.payeeOtherInfo ?? "-"}
+                </span>
+              ),
+            },
+            ...periodAndMoneyCols,
+          ]
+        : [
+            storeCol,
+            {
+              accessorKey: "category",
+              header: "Category",
+              cell: ({ row }) => (
+                <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.original.category}</span>
+              ),
+            },
+            {
+              id: "payeeName",
+              accessorFn: (r) => r.payeeName ?? r.vendor ?? r.employee ?? "",
+              header: "Landlord / Payee",
+              cell: ({ row }) => (
+                <div className="min-w-[160px] max-w-[240px]">
+                  <p className="truncate text-xs font-medium text-foreground">
+                    {row.original.payeeName ?? row.original.vendor ?? row.original.employee ?? "-"}
+                  </p>
+                  {row.original.categoryCode === "RENT" && row.original.landlordCompany && row.original.landlordName && (
+                    <p className="truncate text-xs text-muted-foreground">{row.original.landlordName}</p>
+                  )}
+                </div>
+              ),
+            },
+            {
+              id: "payeeAccount",
+              accessorFn: (r) => r.payeeAccount ?? "",
+              header: "Bank / Account",
+              cell: ({ row }) => (
+                <span className="block max-w-[200px] truncate text-xs text-foreground tabular-nums">
+                  {row.original.payeeAccount ?? "-"}
+                </span>
+              ),
+            },
+            {
+              id: "otherInfo",
+              accessorFn: (r) => r.payeeOtherInfo ?? "",
+              header: "Other info",
+              cell: ({ row }) => (
+                <span className="block max-w-[200px] truncate text-xs text-muted-foreground">
+                  {row.original.payeeOtherInfo ?? "-"}
+                </span>
+              ),
+            },
+            ...periodAndMoneyCols,
+          ];
+
   return (
     <div>
       <PageHeader
-        title="Bills"
+        title={pageTitle}
         actions={
           canCreate && resolvedTabKey !== "schedules" ? (
             <div className="flex flex-wrap items-center gap-2">
@@ -878,13 +1035,21 @@ function PayableDetailModal({
       landlordCompany: string | null;
       landlordName: string | null;
       landlordInfo: string | null;
+      landlordBankName: string | null;
+      landlordBankAccount: string | null;
+      landlordBankRouting: string | null;
       landlordBank: string | null;
       electricityProvider: string | null;
       electricityAccount: string | null;
+      electricityLogin: string | null;
       internetProvider: string | null;
       internetAccount: string | null;
+      internetUsername: string | null;
       securityProvider: string | null;
       securityAccount: string | null;
+      operatingBankName: string | null;
+      operatingBankAccount: string | null;
+      operatingBankRouting: string | null;
     } | null;
     adjustments: { id: string; amountCents: number; reason: string; createdAt: string; }[];
     allocations: { id: string; amountCents: number; payment: { id: string; reference: string; paymentDate: string; method: string; state: string; verifiedCents: number; }; }[];
@@ -989,7 +1154,7 @@ function PayableDetailModal({
           {row.category.code === "RENT" && row.storeDetails && (
             <>
               <div>
-                <p className="text-xs font-medium text-muted-foreground">Landlord company</p>
+                <p className="text-xs font-medium text-muted-foreground">Landlord</p>
                 <p className="text-foreground">{row.storeDetails.landlordCompany ?? "-"}</p>
               </div>
               <div>
@@ -998,7 +1163,51 @@ function PayableDetailModal({
               </div>
               <div>
                 <p className="text-xs font-medium text-muted-foreground">Landlord bank</p>
-                <p className="text-foreground">{row.storeDetails.landlordBank ?? "-"}</p>
+                <p className="text-foreground">{row.storeDetails.landlordBankName ?? "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Landlord bank account</p>
+                <p className="text-foreground tabular-nums">{row.storeDetails.landlordBankAccount ?? "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Landlord routing</p>
+                <p className="text-foreground tabular-nums">{row.storeDetails.landlordBankRouting ?? "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Other info</p>
+                <p className="text-foreground">{row.storeDetails.landlordInfo ?? "-"}</p>
+              </div>
+            </>
+          )}
+          {row.category.code === "ELECTRICITY" && row.storeDetails && (
+            <>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Electricity provider</p>
+                <p className="text-foreground">{row.storeDetails.electricityProvider ?? "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Account number</p>
+                <p className="text-foreground tabular-nums">{row.storeDetails.electricityAccount ?? "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Portal login</p>
+                <p className="text-foreground">{row.storeDetails.electricityLogin ?? "-"}</p>
+              </div>
+            </>
+          )}
+          {row.category.code === "INTERNET" && row.storeDetails && (
+            <>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Internet provider</p>
+                <p className="text-foreground">{row.storeDetails.internetProvider ?? "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Account number</p>
+                <p className="text-foreground tabular-nums">{row.storeDetails.internetAccount ?? "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Username</p>
+                <p className="text-foreground">{row.storeDetails.internetUsername ?? "-"}</p>
               </div>
             </>
           )}

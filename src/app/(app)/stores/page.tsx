@@ -86,10 +86,20 @@ interface StoreBusinessDetailsForm {
   securityAccount: string;
   electricityProvider: string;
   electricityAccount: string;
+  electricityLogin: string;
   internetProvider: string;
   internetAccount: string;
+  internetUsername: string;
+  internetPassword: string;
   spectrumAccount: string;
   spectrumPassword: string;
+  gasAccount: string;
+  b2bAccountId: string;
+  progressiveAccount: string;
+  networkIp: string;
+  networkDns: string;
+  networkNetmask: string;
+  networkGateway: string;
   intercomPin: string;
   notes: string;
 }
@@ -117,10 +127,20 @@ const EMPTY_BUSINESS_DETAILS: StoreBusinessDetailsForm = {
   securityAccount: "",
   electricityProvider: "",
   electricityAccount: "",
+  electricityLogin: "",
   internetProvider: "",
   internetAccount: "",
+  internetUsername: "",
+  internetPassword: "",
   spectrumAccount: "",
   spectrumPassword: "",
+  gasAccount: "",
+  b2bAccountId: "",
+  progressiveAccount: "",
+  networkIp: "",
+  networkDns: "",
+  networkNetmask: "",
+  networkGateway: "",
   intercomPin: "",
   notes: "",
 };
@@ -637,47 +657,44 @@ export default function StoresPage() {
           </div>
           {canManageDetails && (
             <section className="space-y-4 border-t border-border pt-4">
-              <div>
-                <h3 className="text-sm font-semibold text-foreground">Bank, landlord and service details</h3>
-                <p className="mt-1 text-xs text-muted-foreground">Private values are encrypted and limited to finance and payroll roles.</p>
-              </div>
+              <h3 className="text-sm font-semibold text-foreground">Bank, landlord and service details</h3>
               {businessDetails === "ready" ? (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="EIN">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.taxId} onChange={(event) => setBusinessDetail("taxId", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.taxId} onChange={(event) => setBusinessDetail("taxId", event.target.value)} />
                   </Field>
                   <Field label="Payment provider">
                     <Input value={form.businessDetails.paymentProvider} onChange={(event) => setBusinessDetail("paymentProvider", event.target.value)} />
                   </Field>
                   <Field label="Provider account ID">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.paymentProviderAccount} onChange={(event) => setBusinessDetail("paymentProviderAccount", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.paymentProviderAccount} onChange={(event) => setBusinessDetail("paymentProviderAccount", event.target.value)} />
                   </Field>
                   <Field label="Store bank name">
                     <Input value={form.businessDetails.operatingBankName} onChange={(event) => setBusinessDetail("operatingBankName", event.target.value)} />
                   </Field>
                   <Field label="Store bank account">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.operatingBankAccount} onChange={(event) => setBusinessDetail("operatingBankAccount", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.operatingBankAccount} onChange={(event) => setBusinessDetail("operatingBankAccount", event.target.value)} />
                   </Field>
                   <Field label="Store bank routing">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.operatingBankRouting} onChange={(event) => setBusinessDetail("operatingBankRouting", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.operatingBankRouting} onChange={(event) => setBusinessDetail("operatingBankRouting", event.target.value)} />
                   </Field>
-                  <Field label="Landlord or rent payee">
+                  <Field label="Landlord / company name">
                     <Input value={form.businessDetails.landlordPayee} onChange={(event) => setBusinessDetail("landlordPayee", event.target.value)} />
                   </Field>
                   <Field label="Landlord contact">
                     <Input value={form.businessDetails.landlordContact} onChange={(event) => setBusinessDetail("landlordContact", event.target.value)} />
                   </Field>
-                  <Field label="Landlord details" className="sm:col-span-2">
+                  <Field label="Landlord info" className="sm:col-span-2">
                     <Textarea value={form.businessDetails.landlordInfo} onChange={(event) => setBusinessDetail("landlordInfo", event.target.value)} />
                   </Field>
                   <Field label="Landlord bank name">
                     <Input value={form.businessDetails.landlordBankName} onChange={(event) => setBusinessDetail("landlordBankName", event.target.value)} />
                   </Field>
                   <Field label="Landlord bank account">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.landlordBankAccount} onChange={(event) => setBusinessDetail("landlordBankAccount", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.landlordBankAccount} onChange={(event) => setBusinessDetail("landlordBankAccount", event.target.value)} />
                   </Field>
                   <Field label="Landlord bank routing">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.landlordBankRouting} onChange={(event) => setBusinessDetail("landlordBankRouting", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.landlordBankRouting} onChange={(event) => setBusinessDetail("landlordBankRouting", event.target.value)} />
                   </Field>
                   <Field label="Monthly rent">
                     <Input inputMode="decimal" value={form.businessDetails.rentAmount} onChange={(event) => setBusinessDetail("rentAmount", event.target.value)} />
@@ -685,29 +702,59 @@ export default function StoresPage() {
                   <Field label="Security provider">
                     <Input value={form.businessDetails.securityProvider} onChange={(event) => setBusinessDetail("securityProvider", event.target.value)} />
                   </Field>
-                  <Field label="Security account">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.securityAccount} onChange={(event) => setBusinessDetail("securityAccount", event.target.value)} />
+                  <Field label="Security / ADT account">
+                    <Input autoComplete="off" value={form.businessDetails.securityAccount} onChange={(event) => setBusinessDetail("securityAccount", event.target.value)} />
                   </Field>
                   <Field label="Electricity provider">
                     <Input value={form.businessDetails.electricityProvider} onChange={(event) => setBusinessDetail("electricityProvider", event.target.value)} />
                   </Field>
                   <Field label="Electricity account">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.electricityAccount} onChange={(event) => setBusinessDetail("electricityAccount", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.electricityAccount} onChange={(event) => setBusinessDetail("electricityAccount", event.target.value)} />
+                  </Field>
+                  <Field label="Electricity login">
+                    <Input autoComplete="off" value={form.businessDetails.electricityLogin} onChange={(event) => setBusinessDetail("electricityLogin", event.target.value)} />
                   </Field>
                   <Field label="Internet provider">
                     <Input value={form.businessDetails.internetProvider} onChange={(event) => setBusinessDetail("internetProvider", event.target.value)} />
                   </Field>
                   <Field label="Internet account">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.internetAccount} onChange={(event) => setBusinessDetail("internetAccount", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.internetAccount} onChange={(event) => setBusinessDetail("internetAccount", event.target.value)} />
+                  </Field>
+                  <Field label="Internet username">
+                    <Input autoComplete="off" value={form.businessDetails.internetUsername} onChange={(event) => setBusinessDetail("internetUsername", event.target.value)} />
+                  </Field>
+                  <Field label="Internet password">
+                    <Input autoComplete="off" value={form.businessDetails.internetPassword} onChange={(event) => setBusinessDetail("internetPassword", event.target.value)} />
                   </Field>
                   <Field label="Spectrum account">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.spectrumAccount} onChange={(event) => setBusinessDetail("spectrumAccount", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.spectrumAccount} onChange={(event) => setBusinessDetail("spectrumAccount", event.target.value)} />
                   </Field>
                   <Field label="Spectrum password">
-                    <Input autoComplete="new-password" type="password" value={form.businessDetails.spectrumPassword} onChange={(event) => setBusinessDetail("spectrumPassword", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.spectrumPassword} onChange={(event) => setBusinessDetail("spectrumPassword", event.target.value)} />
+                  </Field>
+                  <Field label="Gas account">
+                    <Input autoComplete="off" value={form.businessDetails.gasAccount} onChange={(event) => setBusinessDetail("gasAccount", event.target.value)} />
+                  </Field>
+                  <Field label="B2B account access ID">
+                    <Input autoComplete="off" value={form.businessDetails.b2bAccountId} onChange={(event) => setBusinessDetail("b2bAccountId", event.target.value)} />
+                  </Field>
+                  <Field label="Progressive account">
+                    <Input autoComplete="off" value={form.businessDetails.progressiveAccount} onChange={(event) => setBusinessDetail("progressiveAccount", event.target.value)} />
+                  </Field>
+                  <Field label="IP address">
+                    <Input autoComplete="off" value={form.businessDetails.networkIp} onChange={(event) => setBusinessDetail("networkIp", event.target.value)} />
+                  </Field>
+                  <Field label="DNS">
+                    <Input autoComplete="off" value={form.businessDetails.networkDns} onChange={(event) => setBusinessDetail("networkDns", event.target.value)} />
+                  </Field>
+                  <Field label="Netmask">
+                    <Input autoComplete="off" value={form.businessDetails.networkNetmask} onChange={(event) => setBusinessDetail("networkNetmask", event.target.value)} />
+                  </Field>
+                  <Field label="Gateway">
+                    <Input autoComplete="off" value={form.businessDetails.networkGateway} onChange={(event) => setBusinessDetail("networkGateway", event.target.value)} />
                   </Field>
                   <Field label="Intercom PIN">
-                    <Input autoComplete="off" type="password" value={form.businessDetails.intercomPin} onChange={(event) => setBusinessDetail("intercomPin", event.target.value)} />
+                    <Input autoComplete="off" value={form.businessDetails.intercomPin} onChange={(event) => setBusinessDetail("intercomPin", event.target.value)} />
                   </Field>
                   <Field label="Private notes" className="sm:col-span-2">
                     <Textarea value={form.businessDetails.notes} onChange={(event) => setBusinessDetail("notes", event.target.value)} />

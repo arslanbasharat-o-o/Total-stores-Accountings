@@ -3,15 +3,17 @@ import {
   Banknote,
   FileBarChart,
   FileText,
+  Home,
   Landmark,
   LayoutDashboard,
-  Receipt,
   Scale,
   Settings,
   ShieldCheck,
   Store,
   Upload,
   Users,
+  Wifi,
+  Zap,
 } from "lucide-react";
 import { PERMISSIONS } from "@/lib/constants";
 
@@ -31,16 +33,18 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
     ],
   },
   {
-    title: "Bills & payments",
+    title: "Bills",
     items: [
-      { href: "/payables", label: "Bills", icon: Receipt, permission: PERMISSIONS.PAYABLE_VIEW },
-      { href: "/payments", label: "Payments", icon: Banknote, permission: PERMISSIONS.PAYMENT_VIEW },
+      { href: "/payables?category=RENT", label: "Rent", icon: Home, permission: PERMISSIONS.PAYABLE_VIEW },
+      { href: "/payables?category=ELECTRICITY", label: "Electricity", icon: Zap, permission: PERMISSIONS.PAYABLE_VIEW },
+      { href: "/payables?category=INTERNET", label: "Internet", icon: Wifi, permission: PERMISSIONS.PAYABLE_VIEW },
       { href: "/salaries", label: "Salaries", icon: Upload, permission: PERMISSIONS.SALARY_VIEW },
     ],
   },
   {
     title: "Bank activity",
     items: [
+      { href: "/payments", label: "Payments", icon: Banknote, permission: PERMISSIONS.PAYMENT_VIEW },
       { href: "/bank-accounts", label: "Bank accounts", icon: Landmark, permission: PERMISSIONS.BANKACCOUNT_VIEW },
       { href: "/bank-statements", label: "Statements", icon: FileText, permission: PERMISSIONS.STATEMENT_VIEW },
       { href: "/reconciliation", label: "Match payments", icon: Scale, permission: PERMISSIONS.RECONCILIATION_VIEW },

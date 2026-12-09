@@ -5,7 +5,8 @@ import { suggestImportMapping } from "@/lib/imports";
 import { getStoreBusinessDetails } from "@/server/services/store-business-profile";
 import { prisma } from "@/lib/db";
 import { createPayable } from "@/server/services/payables";
-import { listStores } from "@/server/services/masterData";
+import { listEmployees, listStores } from "@/server/services/masterData";
+import { previewSalaryImport, suggestSalaryMapping } from "@/server/services/salary";
 import { importSheetRows } from "@/server/services/sheet-import";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
 
@@ -248,6 +249,115 @@ describe("spreadsheet imports", () => {
       city: "Tucson",
       state: "AZ",
       postalCode: "85745",
+    });
+  });
+
+  it("imports real regional Stores Master rows while skipping notes and preserving plain details", async () => {
+    const alHeaders = ["Store Location", "City", "State", "Zip Code", "Rent", "LL INfo", "LL Contact", "LL Bank", "LL Acc", "LL Rounting", "Electricity LOGIN", "Internet Provider", "Cox Username", "COX Password", "NMG Account GAS"];
+    const alMapping = suggestImportMapping("stores", alHeaders);
+    const alResult = await importSheetRows(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      entity: "stores",
+      headers: alHeaders,
+      rows: [
+        ["Home", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+        ["2616 Springhill Ave", "Mobile", "AL", "36607", "3010 GETS QB INV", "Springhill Plaza LLC", "251-555-0199", "Regions Bank", "8899001122", "062005690", "alpower@store.com", "Cox", "cox_spring", "CoxPass123", "GAS-991"],
+      ],
+      mapping: alMapping,
+      enhance: true,
+    });
+
+    expect(alResult).toMatchObject({ created: 1, skipped: 1, errors: 0 });
+
+    const alStores = await listStores(fixture.users.admin.auth, fixture.companyId);
+    const springhill = alStores.find((s) => s.name === "2616 Springhill Ave");
+    expect(springhill).toBeDefined();
+
+    const details = await getStoreBusinessDetails(fixture.users.admin.auth, springhill!.id);
+    expect(details).toMatchObject({
+      landlordPayee: "Springhill Plaza LLC",
+      landlordInfo: "Springhill Plaza LLC",
+      landlordContact: "251-555-0199",
+      landlordBankName: "Regions Bank",
+      landlordBankAccount: "8899001122",
+      landlordBankRouting: "062005690",
+      electricityLogin: "alpower@store.com",
+      internetProvider: "Cox",
+      internetUsername: "cox_spring",
+      internetPassword: "CoxPass123",
+      gasAccount: "GAS-991",
+    });
+    expect(details.notes).toContain("3010 GETS QB INV");
+  });
+
+  it("imports real Employee Master rows without a Store column and handles fixed salaries and salary sheet zero-pay skips", async () => {
+    const storeHeaders = ["Store Location", "City", "State", "Zip Code"];
+    await importSheetRows(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      entity: "stores",
+      headers: storeHeaders,
+      rows: [["1505 W St Marys Rd", "Tucson", "AZ", "85745"]],
+      mapping: suggestImportMapping("stores", storeHeaders),
+    });
+
+    const empHeaders = ["Name", "State", "City", "Date of Birth", "Email", "Address", "Hourly Rate", "Bank Account #", "Routing #"];
+    const empMapping = suggestImportMapping("employees", empHeaders);
+    const empResult = await importSheetRows(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      entity: "employees",
+      headers: empHeaders,
+      rows: [
+        ["Carlos Vega", "AZ", "Tucson", "15/21/1975", "carlos@example.com", "Cash", "3500(FIXED)", "11223344", "122100024"],
+        ["Dana Patel", "Arizona", "Tucson", "1992-06-14", "dana@example.com", "100 Main St", "$20", "55667788", "122100024"],
+      ],
+      mapping: empMapping,
+      enhance: true,
+    });
+
+    expect(empResult).toMatchObject({ created: 2, errors: 0 });
+    const employees = await listEmployees(fixture.users.admin.auth, { companyId: fixture.companyId });
+    const carlos = employees.find((e) => e.name === "Carlos Vega");
+    const dana = employees.find((e) => e.name === "Dana Patel");
+    expect(carlos).toMatchObject({
+      salaryType: "FIXED",
+      fixedSalaryCents: 350_000,
+      paymentMethod: "CASH",
+    });
+    expect(dana).toMatchObject({
+      salaryType: "HOURLY",
+      hourlyRateCents: 2000,
+    });
+
+    const salaryHeaders = ["Name", "State", "City", "Working Hours", "Additional Bonus", "Total Pay"];
+    const salaryMapping = suggestSalaryMapping(salaryHeaders);
+    const salaryPreview = await previewSalaryImport(
+      fixture.users.admin.auth,
+      {
+        companyId: fixture.companyId,
+        periodYear: 2026,
+        periodMonth: 11,
+        headers: salaryHeaders,
+        rows: [
+          ["Carlos Vega", "AZ", "Tucson", "fixed", "250", "3750"],
+          ["Dana Patel", "AZ", "Tucson", "0", "0", "0"],
+        ],
+        mapping: salaryMapping,
+      },
+      { enhance: true },
+    );
+
+    expect(salaryPreview.createCount).toBe(1);
+    expect(salaryPreview.duplicateCount).toBe(1);
+    expect(salaryPreview.errorCount).toBe(0);
+    expect(salaryPreview.rows[0]).toMatchObject({
+      action: "CREATE",
+      employeeName: "Carlos Vega",
+      bonusCents: 25_000,
+      netSalaryCents: 375_000,
+    });
+    expect(salaryPreview.rows[1]).toMatchObject({
+      action: "SKIP_DUPLICATE",
+      employeeName: "Dana Patel",
     });
   });
 });

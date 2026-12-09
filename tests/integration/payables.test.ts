@@ -401,12 +401,14 @@ describe("Scenario E — landlord details on bills and dashboard category pendin
       categoryCode: "RENT",
       landlordCompany: "Mesa Properties LLC",
       landlordName: "Carlos Vega",
-      landlordBank: "Chase ••••4321",
+      landlordBankName: "Chase",
+      landlordBankAccount: "998877664321",
+      landlordBank: "Chase 998877664321",
     });
     expect(internetRow).toMatchObject({
       categoryCode: "INTERNET",
       payeeName: "Spectrum Business",
-      payeeAccount: "••••3344",
+      payeeAccount: "826011223344",
     });
 
     const accountantList = await listPayables(fixture.users.accountant.auth, { companyId: fixture.companyId });

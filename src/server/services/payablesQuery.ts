@@ -13,23 +13,21 @@ interface StorePayeeSummary {
   landlordCompany: string | null;
   landlordName: string | null;
   landlordInfo: string | null;
+  landlordBankName: string | null;
+  landlordBankAccount: string | null;
+  landlordBankRouting: string | null;
   landlordBank: string | null;
   electricityProvider: string | null;
   electricityAccount: string | null;
+  electricityLogin: string | null;
   internetProvider: string | null;
   internetAccount: string | null;
+  internetUsername: string | null;
   securityProvider: string | null;
   securityAccount: string | null;
-}
-
-function maskAccountRef(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const digits = trimmed.replace(/\D/g, "");
-  if (digits.length >= 4) return `••••${digits.slice(-4)}`;
-  if (trimmed.length > 4) return `••••${trimmed.slice(-4)}`;
-  return "••••";
+  operatingBankName: string | null;
+  operatingBankAccount: string | null;
+  operatingBankRouting: string | null;
 }
 
 function cleanStr(value: unknown): string | null {
@@ -45,22 +43,31 @@ function parseStorePayeeSummary(storeId: string, dataEncrypted: string | null | 
     if (!json) return null;
     const raw = JSON.parse(json) as Record<string, unknown>;
     const bankName = cleanStr(raw.landlordBankName);
-    const bankAcc = maskAccountRef(raw.landlordBankAccount);
+    const bankAcc = cleanStr(raw.landlordBankAccount);
+    const bankRouting = cleanStr(raw.landlordBankRouting);
     const landlordBank = [bankName, bankAcc].filter(Boolean).join(" ") || null;
-    const electricityAccRaw = cleanStr(raw.electricityAccount);
-    const internetAccRaw = cleanStr(raw.internetAccount) ?? cleanStr(raw.spectrumAccount);
-    const securityAccRaw = cleanStr(raw.securityAccount);
+    const electricityAccount = cleanStr(raw.electricityAccount);
+    const internetAccount = cleanStr(raw.internetAccount) ?? cleanStr(raw.spectrumAccount);
+    const securityAccount = cleanStr(raw.securityAccount);
     return {
       landlordCompany: cleanStr(raw.landlordPayee),
       landlordName: cleanStr(raw.landlordContact) ?? cleanStr(raw.landlordInfo),
       landlordInfo: cleanStr(raw.landlordInfo),
+      landlordBankName: bankName,
+      landlordBankAccount: bankAcc,
+      landlordBankRouting: bankRouting,
       landlordBank,
       electricityProvider: cleanStr(raw.electricityProvider),
-      electricityAccount: maskAccountRef(electricityAccRaw) ?? electricityAccRaw,
+      electricityAccount,
+      electricityLogin: cleanStr(raw.electricityLogin),
       internetProvider: cleanStr(raw.internetProvider),
-      internetAccount: maskAccountRef(internetAccRaw) ?? internetAccRaw,
+      internetAccount,
+      internetUsername: cleanStr(raw.internetUsername),
       securityProvider: cleanStr(raw.securityProvider),
-      securityAccount: maskAccountRef(securityAccRaw) ?? securityAccRaw,
+      securityAccount,
+      operatingBankName: cleanStr(raw.operatingBankName),
+      operatingBankAccount: cleanStr(raw.operatingBankAccount),
+      operatingBankRouting: cleanStr(raw.operatingBankRouting),
     };
   } catch {
     return null;
@@ -171,6 +178,10 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
     const code = p.category.code;
     const landlordCompany = code === "RENT" ? storePayee?.landlordCompany ?? null : null;
     const landlordName = code === "RENT" ? storePayee?.landlordName ?? null : null;
+    const landlordInfo = code === "RENT" ? storePayee?.landlordInfo ?? null : null;
+    const landlordBankName = code === "RENT" ? storePayee?.landlordBankName ?? null : null;
+    const landlordBankAccount = code === "RENT" ? storePayee?.landlordBankAccount ?? null : null;
+    const landlordBankRouting = code === "RENT" ? storePayee?.landlordBankRouting ?? null : null;
     const landlordBank = code === "RENT" ? storePayee?.landlordBank ?? null : null;
     const payeeName =
       code === "RENT"
@@ -194,6 +205,14 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
             : code === "ALARM"
               ? storePayee?.securityAccount ?? null
               : null;
+    const payeeOtherInfo =
+      code === "RENT"
+        ? (landlordInfo && landlordInfo !== landlordName ? landlordInfo : p.notes ?? null)
+        : code === "ELECTRICITY"
+          ? storePayee?.electricityLogin ?? p.notes ?? null
+          : code === "INTERNET"
+            ? storePayee?.internetUsername ?? p.notes ?? null
+            : p.notes ?? null;
 
     return {
       id: p.id,
@@ -206,9 +225,14 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
       employee: p.employee?.name ?? null,
       landlordCompany,
       landlordName,
+      landlordInfo,
+      landlordBankName,
+      landlordBankAccount,
+      landlordBankRouting,
       landlordBank,
       payeeName,
       payeeAccount,
+      payeeOtherInfo,
       description: p.description,
       billingPeriod: periodLabel(p.billingYear, p.billingMonth),
       billingYear: p.billingYear,

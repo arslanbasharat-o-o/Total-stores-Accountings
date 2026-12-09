@@ -73,10 +73,22 @@ function validateInput(input: SheetImportInput) {
   if (input.entity === "stores" && input.mapping.name === undefined && input.mapping.addressLine1 === undefined && input.mapping.code === undefined) {
     throw new ApiError(400, "Match a store address, name, or code before importing", "missing_mapping");
   }
+  if (input.entity === "employees" && input.mapping.store === undefined && input.mapping.state === undefined && input.mapping.city === undefined && input.mapping.sourceSheet === undefined && !input.defaultStoreId) {
+    throw new ApiError(400, "Choose a column for Store (or State / City)", "missing_mapping");
+  }
   const missing = IMPORT_FIELDS[input.entity].filter((field) =>
     field.required && input.mapping[field.key] === undefined && !(field.key === "store" && input.defaultStoreId),
   );
   if (missing.length) throw new ApiError(400, `Choose a column for ${missing.map(({ label }) => label).join(", ")}`, "missing_mapping");
+}
+
+function parseEmployeePayCell(value: unknown): { cents: number | null; fixed: boolean } {
+  const raw = text(value);
+  if (!raw) return { cents: null, fixed: false };
+  const isFixed = /\bfixed\b|\bmonthly\b/i.test(raw);
+  const cleaned = raw.replace(/\([^)]*\)/g, "").replace(/[a-z]+/gi, "").replace(/[$,\s]/g, "").trim();
+  const parsed = parseAmountCell(isFixed ? cleaned : raw);
+  return { cents: parsed !== null && parsed > 0 && parsed <= MAX_AMOUNT_CENTS ? parsed : null, fixed: isFixed };
 }
 
 function selected(row: unknown[], mapping: Record<string, number>, field: string): unknown {
@@ -299,8 +311,18 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
       const get = (field: string) => selected(row, input.mapping, field);
       if (input.entity === "stores") {
         const address = text(get("addressLine1"));
+        const rawStoreName = text(get("name"));
+        const suppliedIdRaw = text(get("code")) || text(get("storeNumber"));
         const explicitStateRaw = text(get("state"));
         const explicitState = normalizeUSState(explicitStateRaw);
+        if (!address && !suppliedIdRaw && (!rawStoreName || /^(home|put\s+|add\s+|total\b|note\b)/i.test(rawStoreName))) {
+          results.push({ rowNumber, status: "skipped", message: "Skipped non-store summary or note row" });
+          continue;
+        }
+        if (/^(home|put\s+|add\s+)/i.test(address) && !explicitState && !suppliedIdRaw) {
+          results.push({ rowNumber, status: "skipped", message: "Skipped note row" });
+          continue;
+        }
         if (explicitStateRaw && !isUSState(explicitState)) throw new ApiError(400, "Check the state in this row", "invalid_state");
         const deterministic = parseStoreAddress({ rawAddress: address });
         if (explicitState && deterministic.state && deterministic.state !== explicitState) {
@@ -341,6 +363,10 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         missingStoreId = !suppliedId && !match?.storeNumber;
         if (missingStoreId) warnings.push(`Add the store ID for ${name} in Stores.`);
         const details = storeDetailsFromRow(input, get);
+        // AL regional sheet puts company name in LL Info when LL Rents/Company Name is blank.
+        if (!details.landlordPayee && details.landlordContact && details.landlordInfo && /\b(llc|inc|ltd|corp|holdings|group|properties|investments|partners|trust|realty)\b/i.test(details.landlordInfo)) {
+          details.landlordPayee = details.landlordInfo;
+        }
         const verification = verifyStoreAddressFields({
           addressLine1: classified.addressLine1 || match?.addressLine1,
           city: classified.city || match?.city,
@@ -351,11 +377,17 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
         else if (address && !verification.verified) warnings.push(`Address needs review: missing ${verification.issues.join(", ")}.`);
         if (!match && input.mapping.rentAmount !== undefined && !details.rentAmount) warnings.push("Add monthly rent before setting up a rent bill.");
         if (details.rentAmount) {
-          try {
-            parseStoreRent(details.rentAmount);
-          } catch {
-            warnings.push("Monthly rent needs review. The sheet did not contain a single positive amount.");
+          const rentNumeric = Number(details.rentAmount.replace(/[$,\s]/g, ""));
+          if (details.rentAmount === "0" || rentNumeric === 0) {
             details.rentAmount = "";
+          } else {
+            try {
+              parseStoreRent(details.rentAmount);
+            } catch {
+              warnings.push(`Monthly rent “${details.rentAmount}” saved to notes for review.`);
+              details.notes = [details.notes, `Rent note: ${details.rentAmount}`].filter(Boolean).join(" · ");
+              details.rentAmount = "";
+            }
           }
         }
         const hasDetails = Object.values(details).some(Boolean);
@@ -414,30 +446,92 @@ export async function importSheetRows(user: AuthUser, input: SheetImportInput) {
       } else if (input.entity === "employees") {
         const name = text(get("name"));
         if (!name) throw new ApiError(400, "Employee name is required", "invalid");
-        const hourlyRateCents = amountValue(get("hourlyRate"), "Hourly rate");
-        const fixedSalaryCents = amountValue(get("fixedSalary"), "Monthly salary");
-        const inferredSalaryType = text(get("salaryType")) || (hourlyRateCents !== null ? "HOURLY" : "FIXED");
+        const parsedRate = parseEmployeePayCell(get("hourlyRate"));
+        const rawFixed = amountValue(get("fixedSalary"), "Monthly salary");
+        const hourlyRateCents = parsedRate.fixed ? null : parsedRate.cents;
+        const fixedSalaryCents = parsedRate.fixed ? (parsedRate.cents ?? rawFixed) : rawFixed;
+        const rawSalaryType = text(get("salaryType"));
+        const inferredSalaryType = rawSalaryType || (parsedRate.fixed ? "FIXED" : hourlyRateCents !== null ? "HOURLY" : "FIXED");
         const status = enumChoice(get("status"), { active: "ACTIVE", leave: "ON_LEAVE", onleave: "ON_LEAVE", terminated: "TERMINATED", inactive: "TERMINATED" }, "ACTIVE");
         const salaryType = enumChoice(inferredSalaryType, { hourly: "HOURLY", hourlybased: "HOURLY", fixed: "FIXED", salary: "FIXED", monthly: "FIXED" }, "FIXED");
-        const paymentMethod = text(get("paymentMethod")) ? enumChoice(get("paymentMethod"), paymentMethods, "ACH") : null;
+        const rawAddress = text(get("address"));
+        const addressIsCash = /^cash$/i.test(rawAddress);
+        const paymentMethod = text(get("paymentMethod"))
+          ? enumChoice(get("paymentMethod"), paymentMethods, "ACH")
+          : addressIsCash
+            ? "CASH"
+            : null;
         const employmentStartDate = dateValue(get("employmentStartDate"), "Employment start date");
-        const privateEmployeeFields = Object.fromEntries(
-          (["ssn", "dateOfBirth", "bankAccount", "bankRouting"] as const).flatMap((field) => {
-            const value = text(get(field));
-            return input.mapping[field] === undefined || !value ? [] : [[field, value]];
-          }),
-        );
-        const store = text(get("store"))
-          ? await resolveOrEnhanceStore(get("store"), warnings)
-          : input.defaultStoreId
-            ? findNamed(stores, input.defaultStoreId, "Store")
-            : findNamed(stores, get("store"), "Store");
+        const privateEmployeeFields: Record<string, string> = {};
+        for (const field of ["ssn", "dateOfBirth", "bankAccount", "bankRouting"] as const) {
+          let value = text(get(field));
+          if (input.mapping[field] === undefined || !value) continue;
+          if (field === "dateOfBirth") {
+            const parsedDob = parseFlexibleDate(value);
+            if (!parsedDob) {
+              if (input.enhance) {
+                warnings.push(`Birth date “${value}” skipped for review.`);
+                continue;
+              }
+              throw new ApiError(400, "Date of birth is not a valid date", "invalid_date");
+            }
+            value = `${parsedDob.getFullYear()}-${String(parsedDob.getMonth() + 1).padStart(2, "0")}-${String(parsedDob.getDate()).padStart(2, "0")}`;
+          }
+          if (field === "bankRouting") {
+            const digits = value.replace(/\D/g, "");
+            if (input.enhance && digits.length === 8) value = `0${digits}`;
+            else if (input.enhance && digits.length !== 9) {
+              warnings.push(`Routing number “${value}” skipped for review.`);
+              continue;
+            }
+          }
+          if (field === "bankAccount") {
+            const digits = value.replace(/\D/g, "");
+            if (input.enhance && (digits.length < 4 || digits.length > 34)) {
+              warnings.push(`Bank account “${value}” skipped for review.`);
+              continue;
+            }
+          }
+          if (field === "ssn") {
+            const digits = value.replace(/\D/g, "");
+            if (input.enhance && digits.length !== 9) {
+              warnings.push(`SSN skipped for review.`);
+              continue;
+            }
+          }
+          privateEmployeeFields[field] = value;
+        }
+        const empStateRaw = text(get("state"));
+        const empState = normalizeUSState(empStateRaw);
+        const empCity = text(get("city"));
+        const empSourceSheet = text(get("sourceSheet"));
+        let store: (typeof stores)[number] | undefined;
+        if (text(get("store"))) {
+          store = await resolveOrEnhanceStore(get("store"), warnings);
+        } else if (empCity || empState || empSourceSheet) {
+          const stateStores = empState && isUSState(empState)
+            ? stores.filter((s) => normalizeUSState(s.state ?? "") === empState)
+            : [];
+          const cityMatch = empCity
+            ? (stateStores.length ? stateStores : stores).filter((s) => (s.city ?? "").trim().toLowerCase() === empCity.toLowerCase())
+            : [];
+          store = cityMatch[0] ?? (stateStores.length ? stateStores[0] : undefined);
+          if (!store && empSourceSheet) store = findMatchingStore(stores, empSourceSheet);
+          if (!store && input.defaultStoreId) store = findNamed(stores, input.defaultStoreId, "Store");
+          if (!store) {
+            const fallbackLabel = [empCity, empState && isUSState(empState) ? empState : empStateRaw].filter(Boolean).join(", ") || empSourceSheet;
+            if (fallbackLabel) store = await resolveOrEnhanceStore(fallbackLabel, warnings);
+          }
+        }
+        if (!store) {
+          store = input.defaultStoreId ? findNamed(stores, input.defaultStoreId, "Store") : findNamed(stores, get("store"), "Store");
+        }
         const employeeNumber = text(get("employeeNumber")) || stableImportCode(input.companyId, `${store.id}|${text(get("email")) || name}`, "SHEET-EMP");
         const duplicate = await prisma.employee.findUnique({ where: { employeeNumber }, select: { id: true } });
         if (duplicate) { results.push({ rowNumber, status: "skipped", message: `Employee number ${employeeNumber} already exists` }); continue; }
         await createEmployee(user, {
           name, storeId: store.id, employeeNumber, email: text(get("email")), phone: text(get("phone")),
-          address: text(get("address")),
+          address: addressIsCash ? "" : rawAddress,
           status,
           salaryType,
           fixedSalaryCents, hourlyRateCents, paymentMethod,
