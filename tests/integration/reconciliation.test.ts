@@ -431,3 +431,105 @@ describe("Store accounts and month-end matching", () => {
     expect(await prisma.reconciliationMatch.count({ where: { paymentId: payment.id } })).toBe(0);
   });
 });
+
+describe("Exception cleanup, statement summary filtering, and payments totals", () => {
+  it("resolves bank-side exceptions on manual match, filters statement summaries by period, and totals cash payments", async () => {
+    const { verifyCashPayment, reversePayment } = await import("@/server/services/payments");
+    const { listPayments } = await import("@/server/services/paymentsQuery");
+    const { listStatements, statementSummary } = await import("@/server/services/statementsQuery");
+    const { periodStart, periodEnd } = await import("@/lib/dates");
+
+    const { payment } = await makePayableWithPayment({ amountCents: 25_000, method: "ACH" });
+    await createStatementWithTransactions({
+      bankAccountId: fixture.bankAccountId,
+      periodStart: new Date("2026-12-01T00:00:00.000Z"),
+      periodEnd: new Date("2026-12-31T23:59:59.999Z"),
+      transactions: [
+        { date: new Date("2026-12-31T12:00:00.000Z"), description: "UNKNOWN BANK DEBIT", debitCents: 25_000 },
+      ],
+    });
+    const txRow = await prisma.bankTransaction.findFirstOrThrow();
+
+    await prisma.reconciliationException.create({
+      data: {
+        dedupeKey: `unidentified:${txRow.id}`,
+        companyId: fixture.companyId,
+        type: "UNIDENTIFIED_BANK_TRANSACTION",
+        severity: "MEDIUM",
+        status: "OPEN",
+        bankTransactionId: txRow.id,
+        title: "Unidentified bank transaction",
+        description: "Test exception",
+      },
+    });
+
+    await manualMatch(fixture.users.admin.auth, {
+      paymentId: payment.id,
+      bankTransactionId: txRow.id,
+      notes: "Manual confirmation",
+    });
+
+    const openBankExceptions = await prisma.reconciliationException.count({
+      where: { bankTransactionId: txRow.id, status: { in: ["OPEN", "IN_REVIEW", "REOPENED"] } },
+    });
+    expect(openBankExceptions).toBe(0);
+
+    const [decStatements, janStatements, decSummary] = await Promise.all([
+      listStatements(fixture.users.admin.auth, fixture.companyId, periodStart(2026, 12), periodEnd(2026, 12)),
+      listStatements(fixture.users.admin.auth, fixture.companyId, periodStart(2027, 1), periodEnd(2027, 1)),
+      statementSummary(fixture.users.admin.auth, fixture.companyId, periodStart(2026, 12), periodEnd(2026, 12)),
+    ]);
+    expect(decStatements).toHaveLength(1);
+    expect(janStatements).toHaveLength(0);
+    expect(decSummary).toMatchObject({ statements: 1, transactions: 1, reconciled: 1, unreconciled: 0 });
+
+    const cashPayable = await createPayable(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      storeId: fixture.storeB.id,
+      categoryId: fixture.categories.RENT,
+      billingYear: 2026,
+      billingMonth: 12,
+      dueDate: future(),
+      description: "Cash rent",
+      amountCents: 10_000,
+      source: "MANUAL",
+    });
+    const cashPayment = await recordPayment(fixture.users.admin.auth, {
+      payableIds: [cashPayable.id],
+      amountCents: 10_000,
+      paymentDate: new Date("2026-12-10T12:00:00.000Z"),
+      method: "CASH",
+    });
+    await verifyCashPayment(fixture.users.admin.auth, cashPayment.id, "Receipt checked");
+
+    const reversedPayable = await createPayable(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      storeId: fixture.storeB.id,
+      categoryId: fixture.categories.ELECTRICITY,
+      billingYear: 2026,
+      billingMonth: 12,
+      dueDate: future(),
+      description: "Reversed electric",
+      amountCents: 5_000,
+      source: "MANUAL",
+    });
+    const badPayment = await recordPayment(fixture.users.admin.auth, {
+      payableIds: [reversedPayable.id],
+      amountCents: 5_000,
+      paymentDate: new Date("2026-12-10T12:00:00.000Z"),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+    await reversePayment(fixture.users.admin.auth, badPayment.id, "Duplicate entry");
+
+    const paymentList = await listPayments(fixture.users.admin.auth, { companyId: fixture.companyId, pageSize: 1 });
+    expect(paymentList.totals).toMatchObject({
+      activeCount: 2,
+      recordedCents: 35_000,
+      verifiedCents: 35_000,
+      waitingCents: 0,
+    });
+    const unreconciled = await listPayments(fixture.users.admin.auth, { companyId: fixture.companyId, unreconciledOnly: true });
+    expect(unreconciled.rows).toHaveLength(0);
+  });
+});

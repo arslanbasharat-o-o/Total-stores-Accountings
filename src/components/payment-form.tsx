@@ -99,7 +99,7 @@ export function PaymentForm({
     if (!companyId) return;
     setLoadingOptions(true);
     try {
-      const params = queryString({ companyId, pageSize: 200 });
+      const params = queryString({ companyId, openOnly: "true", readyToPayOnly: "true", pageSize: 500 });
       const [payableData, accountData, storeData, categoryData] = await Promise.all([
         api.get<{ rows: PayableOption[]; }>(`/api/payables${params}`),
         api.get<BankAccountOption[]>(`/api/bank-accounts${queryString({ companyId })}`).catch(() => []),
@@ -201,7 +201,7 @@ export function PaymentForm({
   const submit = async () => {
     setError(null);
     if (!expenseMode && !chosen.length) {
-      setError("Select at least one bill to pay.");
+      setError("Select at least one expense to pay.");
       return;
     }
     let allocations: { payableId: string; amountCents: number; }[];
@@ -227,11 +227,11 @@ export function PaymentForm({
       return;
     }
     if (!expenseMode && enterDetails && selectedStore !== matchedStore) {
-      setError("Choose the store address for the selected bills before saving its details.");
+      setError("Choose the store address for the selected expenses before saving its details.");
       return;
     }
     if (allocations.some((a) => !Number.isInteger(a.amountCents) || a.amountCents <= 0)) {
-      setError("Each selected bill needs a positive amount.");
+      setError("Each selected expense needs a positive amount.");
       return;
     }
     setLoading(true);
@@ -309,7 +309,7 @@ export function PaymentForm({
               ? (!storeId || !categoryId || !description.trim() || !newAmount.trim()
                 ? "Select store, category, description, and amount."
                 : "")
-              : (!chosen.length ? "Select a bill to record payment." : "")}
+              : (!chosen.length ? "Select an expense to record payment." : "")}
           </span>
           <div className="flex items-center gap-2">
             <Button variant="secondary" onClick={onClose} disabled={loading}>
@@ -328,7 +328,7 @@ export function PaymentForm({
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Payment for">
               <Select value={paymentCategoryCode} onChange={(event) => selectPaymentCategory(event.target.value)}>
-                <option value="">All open bills</option>
+                <option value="">All open expenses</option>
                 {categories.map((entry) => (
                   <option key={entry.id} value={entry.code}>
                     {entry.name}
@@ -353,8 +353,8 @@ export function PaymentForm({
                     }
                   }}
                 >
-                  <option value="bills">Existing bill</option>
-                  <option value="direct">New expense without an existing bill</option>
+                  <option value="bills">Existing expense</option>
+                  <option value="direct">New expense not yet recorded</option>
                 </Select>
               </Field>
             )}
@@ -363,14 +363,14 @@ export function PaymentForm({
         {!expenseMode && preselectedPayableId && (() => {
           const preselectedBill = payables.find((row) => row.id === preselectedPayableId);
           if (loadingOptions && !preselectedBill) {
-            return <p className="text-sm text-muted-foreground">Loading bill…</p>;
+            return <p className="text-sm text-muted-foreground">Loading expense…</p>;
           }
           if (!preselectedBill) return null;
           return (
             <div className="grid gap-3 rounded-lg border border-border bg-muted/20 p-3.5 sm:grid-cols-[minmax(0,1fr)_160px] sm:items-end">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-muted-foreground">
-                  Paying bill · {preselectedBill.storeName}{preselectedBill.billingPeriod ? ` · ${preselectedBill.billingPeriod}` : ""}
+                  Paying · {preselectedBill.storeName}{preselectedBill.billingPeriod ? ` · ${preselectedBill.billingPeriod}` : ""}
                 </p>
                 <p className="mt-0.5 truncate text-sm font-medium text-foreground">{preselectedBill.description}</p>
                 <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
@@ -405,21 +405,21 @@ export function PaymentForm({
         {!expenseMode && !preselectedPayableId && <div>
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-muted-foreground">
-              Select bills{chosen.length ? ` · ${chosen.length} selected` : ""}
+              Select expenses{chosen.length ? ` · ${chosen.length} selected` : ""}
             </p>
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search bills"
+              placeholder="Search expenses"
               className="h-10 w-56 text-sm"
             />
           </div>
           <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
             {loadingOptions ? (
-              <p className="p-4 text-sm text-muted-foreground">Loading bills…</p>
+              <p className="p-4 text-sm text-muted-foreground">Loading expenses…</p>
             ) : filtered.length === 0 ? (
               <EmptyState
-                title={search ? "No bills match that search" : "No bills ready for payment"}
+                title={search ? "No expenses match that search" : "No expenses ready for payment"}
                 action={search ? <Button size="sm" variant="secondary" onClick={() => setSearch("")}>Clear search</Button> : undefined}
               />
             ) : (
@@ -429,7 +429,7 @@ export function PaymentForm({
                     <th scope="col" className="w-8 px-3 py-2"><span className="sr-only">Select payable</span></th>
                     <th scope="col" className="whitespace-nowrap px-3 py-2">Store</th>
                     <th scope="col" className="whitespace-nowrap px-3 py-2">Period</th>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2">Bill</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2">Expense</th>
                     <th scope="col" className="whitespace-nowrap px-3 py-2">Category</th>
                     <th scope="col" className="whitespace-nowrap px-3 py-2 text-right">Outstanding</th>
                     <th scope="col" className="whitespace-nowrap px-3 py-2 text-right">Pay now</th>

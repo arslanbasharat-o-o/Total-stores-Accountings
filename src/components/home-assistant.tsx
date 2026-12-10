@@ -80,7 +80,7 @@ const DEPTHS: { value: ChatDepth; description: string; level: 1 | 2 | 3 }[] = [
 const EMOJIS = ["👍", "🎉", "🙏", "🔥", "✨", "👀", "🚀", "💡"];
 
 const STARTER_PROMPTS: { prompt: string; permission?: string }[] = [
-  { prompt: "Show overdue bills", permission: PERMISSIONS.PAYABLE_VIEW },
+  { prompt: "Show overdue expenses", permission: PERMISSIONS.PAYABLE_VIEW },
   { prompt: "Show open supply orders", permission: PERMISSIONS.SUPPLY_VIEW },
   { prompt: "How do I place a supply order?", permission: PERMISSIONS.SUPPLY_ORDER },
   { prompt: "Find bank matches", permission: PERMISSIONS.RECONCILIATION_RUN },
@@ -481,7 +481,7 @@ export function HomeAssistant() {
             {messages.length === 0 ? (
               <div className="space-y-3 py-1">
                 <p className="text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-300">
-                  Ask about bills, payments, stores, employees, or supplies. I can create or fix records after you confirm them.
+                  Ask about rent, utilities, salaries, payments, stores, employees, or supplies. I can create or fix records after you confirm them.
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {STARTER_PROMPTS

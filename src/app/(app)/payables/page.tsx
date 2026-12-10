@@ -8,7 +8,7 @@ import { useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAdjustmentToCents, parseAmountToCents } from "@/lib/money";
-import { formatDate, toDateInput } from "@/lib/dates";
+import { formatDate, MONTH_NAMES, toDateInput } from "@/lib/dates";
 import { formatStoreAddress, verifyStoreAddressFields } from "@/lib/address";
 import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
@@ -174,7 +174,7 @@ function PayablesPageInner() {
       setCategoryId(cat);
     } else {
       setActiveTab("all");
-      // No generic "All bills" view: default to the first dedicated module.
+      // Default to Rent when landing on /payables with no category filter.
       setCategoryId(coreCategoryMap.get("RENT")?.id ?? "");
     }
     setStatus(st ?? "");
@@ -255,10 +255,11 @@ function PayablesPageInner() {
 
   const resolvedTabKey = React.useMemo(() => {
     if (activeTab === "schedules" && canViewSchedules) return "schedules";
+    if (!effectiveCategoryId && coreCategoryMap.size === 0) return "RENT";
     for (const code of ["RENT", "ELECTRICITY", "INTERNET", "SALARIES"] as const) {
       if (coreCategoryMap.get(code)?.id === effectiveCategoryId) return code;
     }
-    return "RENT";
+    return "ALL";
   }, [activeTab, canViewSchedules, effectiveCategoryId, coreCategoryMap]);
 
   const billTabs = React.useMemo(() => {
@@ -277,6 +278,9 @@ function PayablesPageInner() {
 
   if (!companyId) return <LoadingBlock />;
 
+  const activeCategoryName = effectiveCategoryId
+    ? categories.find((c) => c.id === effectiveCategoryId)?.name ?? "Expenses"
+    : "All expenses";
   const pageTitle =
     resolvedTabKey === "RENT"
       ? "Rent"
@@ -286,17 +290,19 @@ function PayablesPageInner() {
           ? "Internet"
           : resolvedTabKey === "SALARIES"
             ? "Salaries"
-            : "Rent";
+            : resolvedTabKey === "schedules"
+              ? "Schedules"
+              : activeCategoryName;
 
   const createLabel =
     resolvedTabKey === "RENT"
       ? "Add Rent"
       : resolvedTabKey === "ELECTRICITY"
-        ? "Add Electricity Bill"
+        ? "Add Electricity"
         : resolvedTabKey === "INTERNET"
-          ? "Add Internet Bill"
-          : "Add bill";
-  const canCreateHere = canCreate && ["RENT", "ELECTRICITY", "INTERNET"].includes(resolvedTabKey);
+          ? "Add Internet"
+          : "Add expense";
+  const canCreateHere = canCreate && ["RENT", "ELECTRICITY", "INTERNET", "ALL"].includes(resolvedTabKey);
 
   const hasFilters = Boolean(search || storeState || storeId || status || month || dateFrom);
   const clearFilters = () => {
@@ -332,7 +338,7 @@ function PayablesPageInner() {
         type="button"
         onClick={() => setDetailTarget({ id: row.original.id })}
         className="block text-left focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={`View bill for ${row.original.storeName}`}
+        aria-label={`View record for ${row.original.storeName}`}
       >
         <span className="block whitespace-nowrap text-xs font-medium text-foreground hover:underline">
           {row.original.storeName}
@@ -610,7 +616,7 @@ function PayablesPageInner() {
 
           {data && (
             <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
-              <StatCard label="Total bills" value={<Money cents={data.totals.total} />} />
+              <StatCard label={`Total ${pageTitle.toLowerCase()}`} value={<Money cents={data.totals.total} />} />
               <StatCard label="Recorded paid" value={<Money cents={data.totals.paid} />} />
               <StatCard label="Confirmed in bank" value={<Money cents={data.totals.verified} />} tone="success" />
               <StatCard label="Waiting for bank" value={<Money cents={data.totals.awaiting} />} tone="warning" />
@@ -624,11 +630,11 @@ function PayablesPageInner() {
         ) : (
           <>
             <DataTable
-              ariaLabel="Bills"
+              ariaLabel={pageTitle}
               data={data?.rows ?? []}
               columns={columns}
               stickyHeader
-              emptyTitle={hasFilters ? "No bills match these filters" : "No bills yet"}
+              emptyTitle={hasFilters ? "No records match these filters" : "No records yet"}
               emptyAction={
                 hasFilters ? (
                   <Button variant="secondary" onClick={clearFilters}>
@@ -643,8 +649,8 @@ function PayablesPageInner() {
                   <FilterSearch
                     value={search}
                     onChange={setSearch}
-                    placeholder="Search bills"
-                    ariaLabel="Search bills"
+                    placeholder="Search expenses"
+                    ariaLabel="Search expenses"
                   />
                   <FilterDivider />
                   <StateStoreFilter
@@ -768,7 +774,17 @@ function CreatePayableModal({
   const [storeDetails, setStoreDetails] = React.useState<Record<string, string> | null>(null);
   React.useEffect(() => {
     if (!open || !companyId) return;
-    setForm((current) => ({ ...current, categoryId: defaultCategoryId ?? "" }));
+    setError(null);
+    setStoreDetails(null);
+    setForm({
+      storeId: "",
+      categoryId: defaultCategoryId ?? "",
+      billingYear: now.getFullYear(),
+      billingMonth: now.getMonth() + 1,
+      dueDate: toDateInput(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 30)),
+      description: "",
+      amount: "",
+    });
     api.get<{ defaultDueDays: number }>(`/api/settings/defaults${queryString({ companyId })}`)
       .then(({ defaultDueDays }) => setForm((current) => ({
         ...current,
@@ -789,8 +805,8 @@ function CreatePayableModal({
       .then((details) => {
         if (!active) return;
         setStoreDetails(details);
-        if (categoryCode === "RENT" && details.rentAmount) {
-          setForm((current) => (current.amount.trim() ? current : { ...current, amount: details.rentAmount }));
+        if (categoryCode === "RENT") {
+          setForm((current) => ({ ...current, amount: details.rentAmount ?? "" }));
         }
       })
       .catch(() => {
@@ -853,10 +869,10 @@ function CreatePayableModal({
     categoryCode === "RENT"
       ? "Add Rent"
       : categoryCode === "ELECTRICITY"
-        ? "Add Electricity Bill"
+        ? "Add Electricity"
         : categoryCode === "INTERNET"
-          ? "Add Internet Bill"
-          : "Add bill";
+          ? "Add Internet"
+          : "Add expense";
   const detailRows: [string, string | undefined][] = storeDetails
     ? categoryCode === "ELECTRICITY"
       ? [["Provider", storeDetails.electricityProvider], ["Account #", storeDetails.electricityAccount], ["Login / info", storeDetails.electricityLogin]]
@@ -867,6 +883,8 @@ function CreatePayableModal({
             ["Contact", storeDetails.landlordContact],
             ["Landlord bank", storeDetails.landlordBankName],
             ["Landlord account", storeDetails.landlordBankAccount],
+            ["Routing", storeDetails.landlordBankRouting],
+            ["Other info", storeDetails.landlordInfo],
             ["Standard rent", storeDetails.rentAmount],
           ]
     : [];
@@ -883,7 +901,7 @@ function CreatePayableModal({
             Cancel
           </Button>
           <Button onClick={submit} loading={loading}>
-            Create payable
+            Save record
           </Button>
         </>
       }
@@ -1012,7 +1030,7 @@ function PayableDetailModal({
     try {
       await fn();
       await after();
-      toast.success("Bill updated");
+      toast.success("Record updated");
     } catch (err) {
       const msg = formatApiError(err);
       setFormError(msg);
@@ -1024,14 +1042,14 @@ function PayableDetailModal({
 
   if (error && !detail) {
     return (
-      <Modal open onClose={onClose} title="Bill" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+      <Modal open onClose={onClose} title="Expense details" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
         <Alert tone="error">{error}</Alert>
       </Modal>
     );
   }
   if (!detail) {
     return (
-      <Modal open onClose={onClose} title="Bill" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+      <Modal open onClose={onClose} title="Expense details" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
         <LoadingBlock />
       </Modal>
     );
@@ -1082,7 +1100,7 @@ function PayableDetailModal({
       operatingBankRouting: string | null;
     } | null;
     adjustments: { id: string; amountCents: number; reason: string; createdAt: string; }[];
-    allocations: { id: string; amountCents: number; payment: { id: string; reference: string; paymentDate: string; method: string; state: string; verifiedCents: number; }; }[];
+    allocations: { id: string; amountCents: number; payment: { id: string; reference: string; paymentDate: string; method: string; state: string; verifiedCents: number; cashVerifiedCents?: number; }; }[];
   };
 
   const detailPayee =
@@ -1108,17 +1126,17 @@ function PayableDetailModal({
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <StatusBadge status={row.status} />
           <div className="flex flex-wrap gap-2">
-            {hasPermission(user, PERMISSIONS.PAYMENT_CREATE) && row.hasAmount && row.outstandingCents > 0 && (
+            {hasPermission(user, PERMISSIONS.PAYMENT_CREATE) && row.hasAmount && row.outstandingCents > 0 && row.status !== "CANCELLED" && (
               <Button size="sm" onClick={() => onRecordPayment(row.id)}>
                 Record payment
               </Button>
             )}
-            {hasPermission(user, PERMISSIONS.PAYABLE_EDIT) && !row.hasAmount && (
+            {hasPermission(user, PERMISSIONS.PAYABLE_EDIT) && !row.hasAmount && row.status !== "CANCELLED" && (
               <Button size="sm" variant="secondary" onClick={() => setMode("amount")}>
                 Set amount
               </Button>
             )}
-            {hasPermission(user, PERMISSIONS.PAYABLE_EDIT) && (
+            {hasPermission(user, PERMISSIONS.PAYABLE_EDIT) && row.status !== "CANCELLED" && row.verifiedCents === 0 && (
               <>
                 <Button size="sm" variant="secondary" onClick={() => setMode("edit")}>
                   Edit
@@ -1178,9 +1196,23 @@ function PayableDetailModal({
             <p className="text-foreground">{detailPayee}</p>
           </div>
           <div>
+            <p className="text-xs font-medium text-muted-foreground">Period</p>
+            <p className="text-foreground">
+              {MONTH_NAMES[row.billingMonth - 1] ?? row.billingMonth} {row.billingYear}
+            </p>
+          </div>
+          <div>
             <p className="text-xs font-medium text-muted-foreground">Due date</p>
             <p className="text-foreground">{formatDate(row.dueDate)}</p>
           </div>
+          {row.storeDetails?.operatingBankAccount && (
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Store bank</p>
+              <p className="text-foreground tabular-nums">
+                {[row.storeDetails.operatingBankName, row.storeDetails.operatingBankAccount].filter(Boolean).join(" · ")}
+              </p>
+            </div>
+          )}
           {row.category.code === "RENT" && row.storeDetails && (
             <>
               <div>
@@ -1252,14 +1284,14 @@ function PayableDetailModal({
           <div>
             <p className="text-xs font-medium text-muted-foreground">Stages</p>
             <p className="text-xs text-muted-foreground">
-              Bill {row.obligationStatus} · Payment {row.paymentStatus} · Bank {row.bankStatus}
+              Obligation {row.obligationStatus} · Payment {row.paymentStatus} · Bank {row.bankStatus}
             </p>
           </div>
         </div>
 
         {mode === "amount" && (
           <Card className="p-3">
-            <p className="mb-2 text-xs font-medium text-muted-foreground">Set bill amount</p>
+            <p className="mb-2 text-xs font-medium text-muted-foreground">Set amount</p>
             <div className="flex items-end gap-2">
               <Field label="Amount" className="flex-1">
                 <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" inputMode="decimal" />
@@ -1310,7 +1342,7 @@ function PayableDetailModal({
 
         {mode === "cancel" && (
           <Card className="p-3">
-            <p className="mb-2 text-xs font-medium text-muted-foreground">Cancel this bill</p>
+            <p className="mb-2 text-xs font-medium text-muted-foreground">Cancel this record</p>
             <div className="flex items-end gap-2">
               <Field label="Reason" className="flex-1">
                 <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Duplicate / entered in error" />
@@ -1325,7 +1357,7 @@ function PayableDetailModal({
                   })
                 }
               >
-                Cancel bill
+                Cancel record
               </Button>
             </div>
           </Card>
@@ -1355,6 +1387,9 @@ function PayableDetailModal({
               <Field label="Amount">
                 <Input value={edit.amount} onChange={(e) => setEdit((v) => ({ ...v, amount: e.target.value }))} inputMode="decimal" />
               </Field>
+              <Field label="Notes">
+                <Input value={edit.notes} onChange={(e) => setEdit((v) => ({ ...v, notes: e.target.value }))} placeholder="Optional notes" />
+              </Field>
               <Field label="Reason for change" className="sm:col-span-2">
                 <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for update" />
               </Field>
@@ -1371,6 +1406,7 @@ function PayableDetailModal({
                       billingMonth: edit.billingMonth,
                       dueDate: edit.dueDate,
                       invoiceNumber: edit.invoiceNumber || null,
+                      notes: edit.notes.trim() || null,
                       reason,
                     };
                     if (edit.amount.trim()) payload.amountCents = parseAmountToCents(edit.amount);
@@ -1412,7 +1448,9 @@ function PayableDetailModal({
                         <Td className="text-xs">{formatDate(a.payment.paymentDate)}</Td>
                         <Td className="text-xs">{PAYMENT_METHOD_LABELS[a.payment.method] ?? a.payment.method}</Td>
                         <Td align="right">{formatCents(a.amountCents)}</Td>
-                        <Td align="right">{formatCents(a.payment.verifiedCents)}</Td>
+                        <Td align="right">
+                          {formatCents(a.payment.method === "CASH" ? (a.payment.cashVerifiedCents ?? 0) : a.payment.verifiedCents)}
+                        </Td>
                       </tr>
                     ))}
                   </tbody>

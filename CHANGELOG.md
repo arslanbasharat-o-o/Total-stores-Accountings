@@ -30,9 +30,20 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Redesign Settings tabs and profile access views into compact sections, standardize active roles (`Accountant`, `Admin`, `Developer`, `Store supply user`), and remove the wide role permissions matrix table.
 - Standardize page toolbars into unified pill filter bars with **All states**, **All stores**, date/period pickers, search, secondary **Filters**, and empty-state **Clear filters** actions across Dashboard, Reports, Store supplies, Bills, Payments, Salaries, Stores, Employees, Regular bills, Bank statements, and Match payments.
 
+### Removed
+
+- Remove unused bulk-entry API routes (`/api/payables/bulk`, `/api/stores/bulk`, `/api/employees/bulk`), unused `BulkSalaryModal` UI component, and dead `canManageStoreBusinessDetails` and `approvedChargebackCents` helpers.
+
+### Changed
+
+- Replace remaining `"Bills"` / `"bills"` copy across **Dashboard**, navigation, **Expenses** (`/payables`), **Payments**, **Salaries**, **Reports**, **Match payments**, **Stores**, and **Settings** with expense-category terminology (`Expenses`, `Rent`, `Electricity`, `Internet`, `Salaries`).
+
 ### Fixed
 
-- Fix the **Dashboard** status legend and breakdown chart so Unpaid uses warning amber and Paid uses green with stronger track contrast, replace the single-month monthly bar chart with a 6-month trend area/line chart, and replace the stacked type bars with a horizontal stacked bar chart for **Payment status by type**.
+- Fix **Dashboard** and **Payments** KPI cards to include payments recorded and cash/bank confirmed within the selected period across all pages rather than truncating at page 1 or showing `$0` when payments settle prior-period items, and add filtered **Paid** / **Remaining** cards on **Salaries**.
+- Fix store monthly rent updates (`Stores` / `updateStore` / `updateStoreBusinessDetails`) to automatically sync active fixed rent templates and open unpaid current/future rent records, fix **Add Rent** amount prefilling when switching stores, fix category table switching for non-core categories, and save `notes` cleanly in **Expense details**.
+- Fix **Statements** import date bounds (`resolveDateBounds`) so end-of-period transactions are accepted, filter statement lists and summary KPIs by the selected period (excluding internal transfers from unmatched counts), support `OptionalPeriodPicker` (`All periods`), fix reversed-match references in statement details, and use valid statement status filter labels.
+- Fix **Match payments** (`confirmMatch` / `manualMatch` / `runReconciliation`) to automatically resolve bank-side exceptions and retire stale competing suggestions, scope `Needs review` filters/actions by bank account, and exclude reversed/failed/cash payments from manual bank match lists.
 - Remove the irrelevant **Vendor** and **Employee** fields from the **New bill** form and even out its two-column layout by dropping the Category hint that pushed rows out of alignment.
 - Keep the **Add salary** form's Net salary payable in sync with the pay breakdown, including when a field is cleared.
 - Fill the Rent table's **Landlord** column from the contact's property manager when a store has no landlord/company name, and wrap long bill text (landlord, contact, provider, account, and other info) instead of clipping it with an ellipsis.

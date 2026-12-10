@@ -90,10 +90,10 @@ export async function listSalaryRecords(
     include: {
       employee: { select: { id: true, name: true, status: true } },
       store: { select: { id: true, name: true } },
-      payable: { select: { id: true, paymentStatus: true, bankStatus: true, totalAmountCents: true, paidCents: true, verifiedCents: true } },
+      payable: { select: { id: true, paymentStatus: true, bankStatus: true, totalAmountCents: true, paidCents: true, verifiedCents: true, cashVerifiedCents: true } },
     },
     orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { employee: { name: "asc" } }],
-    take: 1000,
+    take: 2000,
   });
   return records.map(({ workingHours, workingHoursHundredths, ...record }) => ({
     ...record,
@@ -101,29 +101,4 @@ export async function listSalaryRecords(
       ? workingHours
       : workingHoursHundredths / 100,
   }));
-}
-
-export async function salaryOverview(user: AuthUser, companyId: string) {
-  assertCompanyAccess(user, companyId);
-  const scope = accessibleStoreFilter(user);
-  const storeScope = scope.id ? { id: scope.id } : {};
-  const salaryStoreWhere = { companyId, ...storeScope };
-  const [imports, records, totals] = await Promise.all([
-    prisma.salaryImport.count({
-      where: {
-        companyId,
-        ...(scope.id
-          ? {
-              OR: [
-                { storeId: { in: scope.id.in } },
-                { salaryRecords: { some: { storeId: { in: scope.id.in } } } },
-              ],
-            }
-          : {}),
-      },
-    }),
-    prisma.salaryRecord.count({ where: { store: salaryStoreWhere } }),
-    prisma.salaryRecord.aggregate({ where: { store: salaryStoreWhere }, _sum: { netSalaryCents: true } }),
-  ]);
-  return { imports, records, totalNetSalaryCents: totals._sum.netSalaryCents ?? 0 };
 }

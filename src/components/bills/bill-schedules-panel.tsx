@@ -340,7 +340,7 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
       setGenResult(result);
       await load();
       onGenerated?.();
-      toast.success(`Created ${result.created} bills`);
+      toast.success(`Created ${result.created} expense${result.created === 1 ? "" : "s"}`);
     } catch (err) {
       const msg = formatApiError(err);
       setGenError(msg);
@@ -352,7 +352,7 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
 
   if (!companyId) return <LoadingBlock />;
   if (loading && rows.length === 0 && !error) {
-    return <LoadingBlock label="Loading bill schedules…" />;
+    return <LoadingBlock label="Loading schedules…" />;
   }
 
   const q = search.trim().toLowerCase();
@@ -385,13 +385,13 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-4 p-5">
             <div className="min-w-48 flex-1">
-              <p className="text-sm font-medium text-foreground">Create bills for month</p>
+              <p className="text-sm font-medium text-foreground">Create monthly expenses</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <SpreadsheetImportButton entity="recurring" companyId={companyId} onDone={load} />
               <PeriodPicker year={genPeriod.year} month={genPeriod.month} onChange={setGenPeriod} allowRange={false} compact />
               <Button onClick={generate} loading={genLoading} disabled={genLoading}>
-                Create bills
+                Generate
               </Button>
               <Button variant="secondary" onClick={openCreate}>
                 New schedule
@@ -423,14 +423,14 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
       )}
 
       <Card className="overflow-hidden">
-        <CardHeader title="Recurring bill schedules" />
+        <CardHeader title="Recurring schedules" />
         <div className="border-b border-border px-5 py-3">
           <FilterBar active={hasFilters} onClear={clearFilters}>
             <FilterSearch
               value={search}
               onChange={setSearch}
               placeholder="Search schedules"
-              ariaLabel="Search bill schedules"
+              ariaLabel="Search schedules"
             />
             <FilterDivider />
             <StateStoreFilter
@@ -457,7 +457,7 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
         </div>
         {filteredRows.length === 0 ? (
           <EmptyState
-            title={hasFilters ? "No schedules match these filters" : "No recurring bill schedules"}
+            title={hasFilters ? "No schedules match these filters" : "No recurring schedules"}
             action={
               hasFilters ? (
                 <Button variant="secondary" onClick={clearFilters}>
@@ -525,7 +525,7 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
       <Modal
         open={modalOpen}
         onClose={closeModal}
-        title={editing ? "Edit bill schedule" : "New bill schedule"}
+        title={editing ? "Edit schedule" : "New schedule"}
         width="lg"
         footer={
           <>
@@ -711,7 +711,7 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
                 onChange={(event) => update("active", event.target.checked)}
                 className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
-              Active (include when creating bills)
+              Active (include when generating monthly expenses)
             </label>
           )}
         </form>

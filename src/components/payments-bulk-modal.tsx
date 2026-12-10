@@ -90,7 +90,7 @@ export function BulkPaymentsModal({
     Promise.all([
       api.get<CategoryItem[]>("/api/categories"),
       api.get<BankAccountItem[]>(`/api/bank-accounts${queryString({ companyId })}`),
-      api.get<{ rows: OpenPayableItem[] }>(`/api/payables${queryString({ companyId, pageSize: 100 })}`),
+      api.get<{ rows: OpenPayableItem[] }>(`/api/payables${queryString({ companyId, openOnly: "true", readyToPayOnly: "true", pageSize: 500 })}`),
     ])
       .then(([cats, accts, payRes]) => {
         setCategories(cats);
@@ -124,7 +124,7 @@ export function BulkPaymentsModal({
   const submit = async () => {
     setError(null);
     if (selectedIds.length === 0) {
-      setError("Select at least one bill to pay.");
+      setError("Select at least one expense to pay.");
       return;
     }
     const items = [];
@@ -195,7 +195,7 @@ export function BulkPaymentsModal({
         <div className="grid gap-3 sm:grid-cols-5">
           <Field label="Payment for">
             <Select value={categoryCode} onChange={(e) => setCategoryCode(e.target.value)}>
-              <option value="">All open bills</option>
+              <option value="">All open expenses</option>
               {["RENT", "ELECTRICITY", "INTERNET", "SALARIES"].map((code) => {
                 const match = categories.find((c) => c.code === code);
                 if (!match) return null;
@@ -244,14 +244,14 @@ export function BulkPaymentsModal({
         {loading ? (
           <LoadingBlock />
         ) : visiblePayables.length === 0 ? (
-          <EmptyState title="No open unpaid bills for this filter" />
+          <EmptyState title="No open unpaid expenses for this filter" />
         ) : (
           <div className="max-h-[52vh] overflow-auto rounded-lg border border-border">
             <Table>
               <thead>
                 <tr>
                   <Th>
-                    <input type="checkbox" checked={allVisibleSelected} onChange={toggleAll} aria-label="Select all bills" />
+                    <input type="checkbox" checked={allVisibleSelected} onChange={toggleAll} aria-label="Select all expenses" />
                   </Th>
                   <Th>Store</Th>
                   <Th>Category</Th>

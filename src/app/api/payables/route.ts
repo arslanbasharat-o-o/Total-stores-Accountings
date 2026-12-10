@@ -28,6 +28,8 @@ export const GET = withApi(async (req: NextRequest) => {
     to,
     status: params.status,
     search: params.search,
+    openOnly: params.openOnly === "true",
+    readyToPayOnly: params.readyToPayOnly === "true",
     page: intParam(params.page, 1),
     pageSize: intParam(params.pageSize, 50),
     sort: params.sort,

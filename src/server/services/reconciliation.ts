@@ -559,7 +559,41 @@ export async function confirmMatch(
           resolutionNotes: `Automatically resolved by bank match ${match.id}.`,
         },
       });
+      await txClient.reconciliationMatch.updateMany({
+        where: {
+          paymentId: freshPayment.id,
+          id: { not: match.id },
+          status: "SUGGESTED",
+        },
+        data: { status: "REJECTED" },
+      });
       await resolvePaymentNotInBankNotifications(txClient, freshPayment.companyId, freshPayment.id);
+    }
+
+    // Auto-resolve bank-side exceptions and retire stale competing suggestions once the debit is matched.
+    if (newReconciled >= freshTx.debitCents) {
+      await txClient.reconciliationException.updateMany({
+        where: {
+          bankTransactionId: freshTx.id,
+          status: { in: ["OPEN", "IN_REVIEW", "REOPENED"] },
+          type: { in: ["BANK_PAYMENT_NOT_RECORDED", "UNIDENTIFIED_BANK_TRANSACTION"] },
+        },
+        data: {
+          status: "RESOLVED",
+          resolvedAt: new Date(),
+          resolvedById: user.id,
+          resolutionAction: `Matched payment ${freshPayment.reference}`,
+          resolutionNotes: `Automatically resolved by bank match ${match.id}.`,
+        },
+      });
+      await txClient.reconciliationMatch.updateMany({
+        where: {
+          bankTransactionId: freshTx.id,
+          id: { not: match.id },
+          status: "SUGGESTED",
+        },
+        data: { status: "REJECTED" },
+      });
     }
 
     return confirmed;
@@ -1074,6 +1108,19 @@ export async function runReconciliation(
     if (account.companyId !== options.companyId) throw new ApiError(400, "Bank account belongs to a different company", "wrong_company");
     assertBankAccountAccess(user, account);
   }
+  // Retire stale suggestions whose bank transaction is already reconciled/excluded or whose payment was reversed/failed.
+  await prisma.reconciliationMatch.updateMany({
+    where: {
+      status: "SUGGESTED",
+      bankTransaction: { bankAccount: { companyId: options.companyId } },
+      OR: [
+        { bankTransaction: { status: { in: ["RECONCILED", "EXCLUDED"] } } },
+        { payment: { state: { in: ["REVERSED", "FAILED"] } } },
+      ],
+    },
+    data: { status: "REJECTED" },
+  });
+
   const toleranceDays = await getNumberSetting("reconciliation.paymentToPostingToleranceDays");
   const high = await getNumberSetting("reconciliation.highConfidence");
   const medium = await getNumberSetting("reconciliation.mediumConfidence");

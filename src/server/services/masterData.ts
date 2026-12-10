@@ -12,7 +12,13 @@ import { isUSState, normalizeUSState } from "@/lib/us-states";
 import { parseStoreAddress, verifyStoreAddressFields } from "@/lib/address";
 import { classifyAndVerifyStoreAddressesWithAI } from "@/server/ai/address";
 import { decryptPrivateField, encryptPrivateField } from "@/server/security/private-fields";
-import { hasStoreBusinessDetails, normalizeStoreBusinessDetails, registerStoreOperatingAccount, saveStoreBusinessDetails } from "@/server/services/store-business-profile";
+import {
+  hasStoreBusinessDetails,
+  normalizeStoreBusinessDetails,
+  registerStoreOperatingAccount,
+  saveStoreBusinessDetails,
+  syncOpenRentWithStoreRent,
+} from "@/server/services/store-business-profile";
 
 function actor(auth: AuthUser, permission: string) {
   if (!hasPermission(auth, permission)) {
@@ -419,7 +425,8 @@ export async function updateStore(auth: AuthUser, storeId: string, input: Record
     if (input.businessDetails !== undefined) {
       actor(auth, PERMISSIONS.STORE_DETAILS_MANAGE);
       const details = normalizeStoreBusinessDetails(input.businessDetails);
-      await saveStoreBusinessDetails(tx, storeId, details);
+      const saved = await saveStoreBusinessDetails(tx, storeId, details);
+      await syncOpenRentWithStoreRent(tx, auth, storeId, saved.rentAmountCents);
       if (options?.registerOperatingAccount) await registerStoreOperatingAccount(tx, auth, result, details);
     }
     await writeAudit({ userId: auth.id, userEmail: auth.email, action: "STORE_UPDATED", entityType: "Store", entityId: storeId, before, after: result }, tx);

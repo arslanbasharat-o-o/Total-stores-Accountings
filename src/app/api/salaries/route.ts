@@ -3,7 +3,7 @@ import { withApi, requireApiUser, readJson, searchParams, intParam, ApiError } f
 import { PERMISSIONS } from "@/lib/constants";
 import { resolveDateBounds } from "@/lib/dates";
 import { createManualSalaries, type ManualSalaryItemInput } from "@/server/services/salary";
-import { listSalaryImports, listSalaryRecords, salaryOverview } from "@/server/services/salaryQuery";
+import { listSalaryImports, listSalaryRecords } from "@/server/services/salaryQuery";
 
 export const runtime = "nodejs";
 
@@ -12,7 +12,7 @@ export const GET = withApi(async (req: NextRequest) => {
   const params = searchParams(req);
   if (!params.companyId) throw new ApiError(400, "companyId is required", "invalid");
   const { from, to } = resolveDateBounds(params.from, params.to);
-  const [imports, records, overview] = await Promise.all([
+  const [imports, records] = await Promise.all([
     listSalaryImports(user, params.companyId),
     listSalaryRecords(user, {
       companyId: params.companyId,
@@ -25,8 +25,18 @@ export const GET = withApi(async (req: NextRequest) => {
       status: params.status,
       search: params.search,
     }),
-    salaryOverview(user, params.companyId),
   ]);
+  const activeRecords = records.filter((row) => row.status !== "CANCELLED");
+  const overview = {
+    imports: imports.length,
+    records: records.length,
+    totalNetSalaryCents: activeRecords.reduce((sum, row) => sum + row.netSalaryCents, 0),
+    paidCents: activeRecords.reduce((sum, row) => sum + (row.payable?.paidCents ?? 0), 0),
+    remainingCents: activeRecords.reduce(
+      (sum, row) => sum + Math.max(0, (row.payable?.totalAmountCents ?? row.netSalaryCents) - (row.payable?.paidCents ?? 0)),
+      0,
+    ),
+  };
   return NextResponse.json({ data: { imports, records, overview } });
 });
 

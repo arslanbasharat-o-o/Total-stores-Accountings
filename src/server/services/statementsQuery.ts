@@ -91,20 +91,47 @@ export async function statementCoverage(
   return accounts.map((a) => ({ ...a, covered: a.statements.length > 0 }));
 }
 
-export async function statementSummary(user: AuthUser, companyId: string) {
+export async function statementSummary(user: AuthUser, companyId: string, from?: Date, to?: Date) {
   assertCompanyAccess(user, companyId);
   const accountFilter = { companyId, ...bankAccountScope(user) };
-  const [statements, transactions, reconciled, accounts] = await Promise.all([
-    prisma.bankStatement.count({ where: { bankAccount: accountFilter } }),
-    prisma.bankTransaction.count({ where: { bankAccount: accountFilter } }),
-    prisma.bankTransaction.count({ where: { bankAccount: accountFilter, status: "RECONCILED" } }),
+  const hasRange = Boolean(from || to);
+  const statementWhere = {
+    bankAccount: accountFilter,
+    ...(hasRange
+      ? {
+          ...(to ? { periodStart: { lte: to } } : {}),
+          ...(from ? { periodEnd: { gte: from } } : {}),
+        }
+      : {}),
+  };
+  const txRangeFilter = hasRange
+    ? {
+        transactionDate: {
+          ...(from ? { gte: from } : {}),
+          ...(to ? { lte: to } : {}),
+        },
+      }
+    : {};
+  const [statements, transactions, reconciled, unreconciled, accounts] = await Promise.all([
+    prisma.bankStatement.count({ where: statementWhere }),
+    prisma.bankTransaction.count({ where: { bankAccount: accountFilter, ...txRangeFilter } }),
+    prisma.bankTransaction.count({ where: { bankAccount: accountFilter, status: "RECONCILED", ...txRangeFilter } }),
+    prisma.bankTransaction.count({
+      where: { bankAccount: accountFilter, status: { in: ["UNRECONCILED", "PARTIALLY_RECONCILED"] }, ...txRangeFilter },
+    }),
     prisma.bankAccount.count({
       where: {
         ...accountFilter,
         active: true,
-        OR: [{ statements: { some: {} } }, { transactions: { some: {} } }, { payments: { some: {} } }],
+        OR: hasRange
+          ? [
+              { statements: { some: { ...(to ? { periodStart: { lte: to } } : {}), ...(from ? { periodEnd: { gte: from } } : {}) } } },
+              { transactions: { some: txRangeFilter } },
+              { payments: { some: { paymentDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } } },
+            ]
+          : [{ statements: { some: {} } }, { transactions: { some: {} } }, { payments: { some: {} } }],
       },
     }),
   ]);
-  return { statements, transactions, reconciled, unreconciled: transactions - reconciled, accounts };
+  return { statements, transactions, reconciled, unreconciled, accounts };
 }

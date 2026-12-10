@@ -6,7 +6,8 @@ import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/component
 import * as React from "react";
 import { api, formatApiError } from "@/lib/client";
 import { useApp } from "@/components/providers";
-import { PeriodPicker, usePeriod } from "@/components/period-picker";
+import { OptionalPeriodPicker, type OptionalPeriodValue } from "@/components/period-picker";
+import { STATUS_STYLES } from "@/lib/status";
 import { ManualStatementModal } from "@/components/manual-statement-modal";
 import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
@@ -172,8 +173,10 @@ function mappingsMatch(a: Record<string, number>, b: Record<string, number>) {
 }
 
 function matchedReference(tx: TransactionRow): string {
-  const confirmed = tx.matches.find((match) => match.status === "CONFIRMED") ?? tx.matches[0];
-  return confirmed?.payment?.reference ?? "-";
+  const active =
+    tx.matches.find((match) => match.status === "CONFIRMED") ??
+    tx.matches.find((match) => match.status === "SUGGESTED");
+  return active?.payment?.reference ?? "-";
 }
 
 function amountCell(cents: number) {
@@ -196,7 +199,11 @@ export default function BankStatementsPage() {
   const { companyId, user, refreshKey } = useApp();
   const canUpload = hasPermission(user, PERMISSIONS.STATEMENT_UPLOAD);
   const canAddSource = hasPermission(user, PERMISSIONS.BANKACCOUNT_MANAGE);
-  const [period, setPeriod] = usePeriod();
+  const now = React.useMemo(() => new Date(), []);
+  const [period, setPeriod] = React.useState<OptionalPeriodValue>(() => ({
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+  }));
 
   const [bankAccounts, setBankAccounts] = React.useState<BankAccountOption[]>([]);
   const [data, setData] = React.useState<StatementsResponse | null>(null);
@@ -283,11 +290,9 @@ export default function BankStatementsPage() {
     if (!companyId) return;
     setLoading(true);
     try {
-      const q = new URLSearchParams({
-        companyId,
-        year: String(period.year),
-        month: String(period.month),
-      });
+      const q = new URLSearchParams({ companyId });
+      if (period.year) q.set("year", String(period.year));
+      if (period.month) q.set("month", String(period.month));
       if (period.from) q.set("from", period.from);
       if (period.to) q.set("to", period.to);
       setData(await api.get<StatementsResponse>(`/api/statements?${q.toString()}`));
@@ -308,14 +313,16 @@ export default function BankStatementsPage() {
   }, [refreshKey, load]);
 
   const openUpload = () => {
+    const fallbackYear = typeof period.year === "number" ? period.year : now.getFullYear();
+    const fallbackMonth = typeof period.month === "number" ? period.month : now.getMonth() + 1;
     setStep("form");
     setBankAccountId(bankAccounts[0]?.id ?? "");
     setAddSource(false);
     setSourceInstitution("");
     setSourceNickname("");
     setSourceLast4("");
-    setPeriodStart(toDateInput(new Date(period.year, period.month - 1, 1)));
-    setPeriodEnd(toDateInput(new Date(period.year, period.month, 0)));
+    setPeriodStart(toDateInput(new Date(fallbackYear, fallbackMonth - 1, 1)));
+    setPeriodEnd(toDateInput(new Date(fallbackYear, fallbackMonth, 0)));
     setOpening("");
     setClosing("");
     setNotes("");
@@ -551,7 +558,6 @@ export default function BankStatementsPage() {
       (statement.uploadedBy?.name ?? "").toLowerCase().includes(q)
     );
   });
-  const now = new Date();
   const hasFilters = Boolean(
     search ||
       filterBankAccountId ||
@@ -601,15 +607,13 @@ export default function BankStatementsPage() {
             ariaLabel="Search bank statements"
           />
           <FilterDivider />
-          <PeriodPicker
+          <OptionalPeriodPicker
             variant="pill"
             year={period.year}
             month={period.month}
             from={period.from}
             to={period.to}
             onChange={setPeriod}
-            compact
-            size="compact"
           />
           <FilterDivider />
           <FilterPanel
@@ -639,9 +643,9 @@ export default function BankStatementsPage() {
               aria-label="Filter statements by status"
             >
               <option value="">All statuses</option>
-              {(statusOptions.length > 0 ? statusOptions : ["PROCESSING", "IMPORTED", "PARTIALLY_RECONCILED", "RECONCILED", "FAILED"]).map((st) => (
+              {(statusOptions.length > 0 ? statusOptions : ["IMPORTED", "NEEDS_REVIEW", "PROCESSING", "UPLOADED", "FAILED"]).map((st) => (
                 <option key={st} value={st}>
-                  {st.replaceAll("_", " ")}
+                  {STATUS_STYLES[st]?.label ?? st.replaceAll("_", " ")}
                 </option>
               ))}
             </Select>

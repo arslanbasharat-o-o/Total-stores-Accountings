@@ -130,12 +130,3 @@ export async function updateChargebackStatus(
   });
   return updated;
 }
-
-/** Approved chargeback total for an employee/period, used to keep salary deductions exact. */
-export async function approvedChargebackCents(companyId: string, employeeId: string, year: number, month: number): Promise<number> {
-  const result = await prisma.employeeChargeback.aggregate({
-    where: { companyId, employeeId, deductionYear: year, deductionMonth: month, status: "APPROVED" },
-    _sum: { amountCents: true },
-  });
-  return result._sum.amountCents ?? 0;
-}

@@ -78,8 +78,8 @@ export function SpreadsheetImportButton({
     stores: "stores",
     storeDetails: "store details",
     employees: "employees",
-    recurring: "regular bills",
-    payables: "bills",
+    recurring: "recurring schedules",
+    payables: "expenses",
     payments: "payments",
     paymentDetails: "store payment details",
   }[entity];

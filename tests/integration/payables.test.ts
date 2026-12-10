@@ -463,4 +463,52 @@ describe("Scenario E — landlord details on bills and dashboard category pendin
     expect(dash.stageCounts.electricity.total).toBe(1);
     expect(dash.stageCounts.internet.total).toBe(1);
   });
+
+  it("syncs updated store monthly rent to active rent templates and open unpaid current-period rent", async () => {
+    const { updateStoreBusinessDetails } = await import("@/server/services/store-business-profile");
+    const { listPayables } = await import("@/server/services/payablesQuery");
+    const { currentPeriod } = await import("@/lib/dates");
+    const nowPeriod = currentPeriod();
+
+    const rentTemplate = await prisma.recurringExpenseTemplate.create({
+      data: {
+        companyId: fixture.companyId,
+        storeId: fixture.storeA.id,
+        categoryId: fixture.categories.RENT,
+        name: "Store A Monthly Rent",
+        expenseType: "FIXED",
+        defaultAmountCents: 200_000,
+        frequency: "MONTHLY",
+        dueDay: 1,
+        startDate: new Date(2026, 0, 1),
+        active: true,
+      },
+    });
+    const openRent = await createPayable(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      storeId: fixture.storeA.id,
+      categoryId: fixture.categories.RENT,
+      billingYear: nowPeriod.year,
+      billingMonth: nowPeriod.month,
+      dueDate: new Date(nowPeriod.year, nowPeriod.month - 1, 28, 12),
+      description: "Current rent",
+      amountCents: 200_000,
+      source: "MANUAL",
+    });
+
+    await updateStoreBusinessDetails(fixture.users.admin.auth, fixture.storeA.id, {
+      rentAmount: "2450.00",
+      landlordPayee: "Updated Landlord LLC",
+    });
+
+    const [updatedTemplate, updatedPayable, openList] = await Promise.all([
+      prisma.recurringExpenseTemplate.findUniqueOrThrow({ where: { id: rentTemplate.id } }),
+      prisma.payable.findUniqueOrThrow({ where: { id: openRent.id } }),
+      listPayables(fixture.users.admin.auth, { companyId: fixture.companyId, openOnly: true, readyToPayOnly: true }),
+    ]);
+
+    expect(updatedTemplate.defaultAmountCents).toBe(245_000);
+    expect(updatedPayable.totalAmountCents).toBe(245_000);
+    expect(openList.rows.some((r) => r.id === openRent.id && r.totalAmountCents === 245_000)).toBe(true);
+  });
 });

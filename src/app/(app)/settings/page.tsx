@@ -43,8 +43,8 @@ const COUNT_LABELS: Record<string, string> = {
   stores: "Stores",
   employees: "Employees",
   vendors: "Vendors",
-  recurring: "Bill schedules",
-  payables: "Bills",
+  recurring: "Recurring schedules",
+  payables: "Expenses",
   payments: "Payments",
   bankAccounts: "Bank accounts",
   statements: "Statements",
@@ -179,7 +179,7 @@ export default function SettingsPage() {
         { companyId, confirmation },
       );
       toast.success(
-        `Cleared ${result.counts.stores} stores, ${result.counts.employees} employees, and ${result.counts.payables} bills`,
+        `Cleared ${result.counts.stores} stores, ${result.counts.employees} employees, and ${result.counts.payables} expenses`,
       );
       setCleanOpen(false);
       setConfirmation("");
@@ -263,9 +263,9 @@ export default function SettingsPage() {
             <CardHeader title="Workspace rules" />
             <div className="divide-y divide-border">
               <div className="space-y-3 p-4">
-                <p className="text-xs font-medium text-muted-foreground">Bills & approvals</p>
+                <p className="text-xs font-medium text-muted-foreground">Expenses & approvals</p>
                 <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
-                  {numberField("payable.defaultDueDays", "Default bill due days", 0, 365)}
+                  {numberField("payable.defaultDueDays", "Default expense due days", 0, 365)}
                   {toggle("approvals.paymentsRequired", "Require approval for payments")}
                 </div>
               </div>
@@ -372,7 +372,7 @@ export default function SettingsPage() {
                 <div>
                   <p className="text-sm font-medium text-foreground">Clear business data</p>
                   <p className="text-xs text-muted-foreground">
-                    Removes stores, bills, payments, statements, and imports. This cannot be undone.
+                    Removes stores, expenses, payments, statements, and imports. This cannot be undone.
                   </p>
                 </div>
               </div>

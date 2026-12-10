@@ -7,6 +7,8 @@ import { hasPermission, type AuthUser } from "@/lib/auth/access";
 import { assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { decryptPrivateField, encryptPrivateField } from "@/server/security/private-fields";
 import { writeAudit } from "@/lib/audit";
+import { currentPeriod } from "@/lib/dates";
+import { recalcPayable } from "@/server/services/payables";
 
 export interface StoreBusinessDetails {
   taxId: string;
@@ -160,6 +162,85 @@ export async function registerStoreOperatingAccount(
   }, tx);
 }
 
+export async function syncOpenRentWithStoreRent(
+  tx: Prisma.TransactionClient,
+  auth: AuthUser,
+  storeId: string,
+  rentAmountCents: number | null,
+) {
+  if (!rentAmountCents || rentAmountCents <= 0) return;
+  const rentCategory = await tx.expenseCategory.findUnique({
+    where: { code: "RENT" },
+    select: { id: true },
+  });
+  if (!rentCategory) return;
+
+  await tx.recurringExpenseTemplate.updateMany({
+    where: {
+      storeId,
+      categoryId: rentCategory.id,
+      expenseType: "FIXED",
+      active: true,
+      defaultAmountCents: { not: rentAmountCents },
+    },
+    data: { defaultAmountCents: rentAmountCents },
+  });
+
+  const { year: cy, month: cm } = currentPeriod();
+  const candidates = await tx.payable.findMany({
+    where: {
+      storeId,
+      categoryId: rentCategory.id,
+      cancelledAt: null,
+      paidCents: 0,
+      verifiedCents: 0,
+      cashVerifiedCents: 0,
+      adjustmentCents: 0,
+      OR: [
+        { billingYear: { gt: cy } },
+        { billingYear: cy, billingMonth: { gte: cm } },
+      ],
+    },
+    select: {
+      id: true,
+      originalAmountCents: true,
+      totalAmountCents: true,
+      hasAmount: true,
+    },
+  });
+
+  for (const candidate of candidates) {
+    if (candidate.hasAmount && candidate.originalAmountCents === rentAmountCents) continue;
+    await tx.payable.update({
+      where: { id: candidate.id },
+      data: {
+        originalAmountCents: rentAmountCents,
+        totalAmountCents: rentAmountCents,
+        hasAmount: true,
+        version: { increment: 1 },
+      },
+    });
+    const updated = await recalcPayable(tx, candidate.id);
+    await writeAudit(
+      {
+        userId: auth.id,
+        userEmail: auth.email,
+        action: "PAYABLE_UPDATED",
+        entityType: "Payable",
+        entityId: candidate.id,
+        before: candidate,
+        after: {
+          originalAmountCents: updated.originalAmountCents,
+          totalAmountCents: updated.totalAmountCents,
+          hasAmount: updated.hasAmount,
+        },
+        reason: "Synced from updated store monthly rent",
+      },
+      tx,
+    );
+  }
+}
+
 export async function updateStoreBusinessDetails(auth: AuthUser, storeId: string, value: unknown, options?: { registerOperatingAccount?: boolean; transaction?: Prisma.TransactionClient }): Promise<StoreBusinessDetails> {
   if (!hasPermission(auth, PERMISSIONS.STORE_DETAILS_MANAGE)) {
     throw new ApiError(403, "You do not have permission to edit private store details", "forbidden");
@@ -172,6 +253,7 @@ export async function updateStoreBusinessDetails(auth: AuthUser, storeId: string
   const save = async (tx: Prisma.TransactionClient) => {
     const saved = await saveStoreBusinessDetails(tx, storeId, details);
     if (options?.registerOperatingAccount) await registerStoreOperatingAccount(tx, auth, store, details);
+    await syncOpenRentWithStoreRent(tx, auth, storeId, saved.rentAmountCents);
     await writeAudit({
       userId: auth.id,
       userEmail: auth.email,
@@ -197,8 +279,4 @@ export async function mergeStoreBusinessDetails(auth: AuthUser, storeId: string,
     [...DETAIL_FIELDS, "rentAmount" as const].map((field) => [field, incoming[field] || current[field]]),
   ) as unknown as StoreBusinessDetails;
   return updateStoreBusinessDetails(auth, storeId, merged, options);
-}
-
-export function canManageStoreBusinessDetails(auth: AuthUser): boolean {
-  return hasPermission(auth, PERMISSIONS.STORE_DETAILS_MANAGE);
 }

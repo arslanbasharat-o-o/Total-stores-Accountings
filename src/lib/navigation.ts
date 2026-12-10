@@ -34,7 +34,7 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
     ],
   },
   {
-    title: "Bills",
+    title: "Expenses",
     items: [
       { href: "/payables?category=RENT", label: "Rent", icon: Home, permission: PERMISSIONS.PAYABLE_VIEW },
       { href: "/payables?category=ELECTRICITY", label: "Electricity", icon: Zap, permission: PERMISSIONS.PAYABLE_VIEW },

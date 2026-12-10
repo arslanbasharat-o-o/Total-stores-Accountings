@@ -72,7 +72,7 @@ interface SalaryImport {
 interface SalaryData {
   imports: SalaryImport[];
   records: SalaryRecord[];
-  overview: { imports: number; records: number; totalNetSalaryCents: number; };
+  overview: { imports: number; records: number; totalNetSalaryCents: number; paidCents?: number; remainingCents?: number; };
 }
 
 interface PreviewRow {
@@ -266,10 +266,12 @@ export default function SalariesPage() {
       {error && <Alert tone="error" className="mb-4">{error}</Alert>}
 
       {data && (
-        <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3">
+        <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
           <StatCard label="Salary records" value={data.overview.records} />
           <StatCard label="Import batches" value={data.overview.imports} />
-          <StatCard label="Total net salary" value={<Money cents={data.overview.totalNetSalaryCents} />} tone="success" />
+          <StatCard label="Total net salary" value={<Money cents={data.overview.totalNetSalaryCents} />} />
+          <StatCard label="Recorded paid" value={<Money cents={data.overview.paidCents ?? 0} />} tone="success" />
+          <StatCard label="Remaining" value={<Money cents={data.overview.remainingCents ?? 0} />} tone="warning" />
         </div>
       )}
 
@@ -392,7 +394,7 @@ export default function SalariesPage() {
                 <Th align="right">Net salary</Th>
                 <Th>Record</Th>
                 <Th align="right">Paid</Th>
-                <Th align="right">Bill total</Th>
+                <Th align="right">Total</Th>
                 <Th>Payment status</Th>
                 <Th>Bank status</Th>
                 {(canPay || canEdit) && <Th align="right">Actions</Th>}

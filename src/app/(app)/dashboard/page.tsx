@@ -47,6 +47,10 @@ interface DashboardData {
     partiallyPaidCents: number;
     unmatchedBankCount: number;
     unmatchedBankValue: number;
+    recordedPaymentsCents: number;
+    recordedPaymentCount: number;
+    confirmedRecordedCents: number;
+    confirmedRecordedCount: number;
     storesCount: number;
     employeesCount: number;
     awaitingAmountCount: number;
@@ -140,7 +144,7 @@ function CountTooltip({
       <div className="mb-2 flex items-center justify-between gap-4">
         <p className="font-medium text-foreground">{label}</p>
         {typeof total === "number" && (
-          <span className="text-muted-foreground tabular-nums">{plural(total, "bill")}</span>
+          <span className="text-muted-foreground tabular-nums">{plural(total, "expense")}</span>
         )}
       </div>
       {payload.map((entry) => (
@@ -372,21 +376,41 @@ function AccountingDashboard() {
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard
           href={buildPayablesHref()}
-          label="Bills this period"
+          label="Expenses this period"
           amount={metrics.totalPayablesCents}
-          detail={plural(metrics.payableCount, "bill")}
+          detail={plural(metrics.payableCount, "record")}
         />
         <SummaryCard
           href="/payments"
           label="Payments recorded"
-          amount={metrics.totalPaidCents}
-          detail={`${plural(metrics.paidCount, "bill")} paid`}
+          amount={metrics.recordedPaymentCount > 0 ? metrics.recordedPaymentsCents : metrics.totalPaidCents}
+          detail={
+            metrics.recordedPaymentCount > 0 && metrics.paidCount > 0 && metrics.recordedPaymentsCents !== metrics.totalPaidCents
+              ? `${plural(metrics.recordedPaymentCount, "payment")} · ${formatCents(metrics.totalPaidCents)} for period`
+              : metrics.recordedPaymentCount > 0
+                ? `${plural(metrics.recordedPaymentCount, "payment")} recorded`
+                : metrics.paidCount > 0
+                  ? `${plural(metrics.paidCount, "expense")} paid`
+                  : "No payments recorded"
+          }
         />
         <SummaryCard
           href="/reconciliation"
           label="Payments confirmed"
-          amount={metrics.confirmedPaymentsCents}
-          detail={`${plural(metrics.verifiedCount, "bill")} confirmed`}
+          amount={
+            metrics.confirmedRecordedCents > 0 || (metrics.recordedPaymentCount > 0 && metrics.confirmedPaymentsCents === 0)
+              ? metrics.confirmedRecordedCents
+              : metrics.confirmedPaymentsCents
+          }
+          detail={
+            metrics.confirmedRecordedCents > 0 || (metrics.recordedPaymentCount > 0 && metrics.confirmedPaymentsCents === 0)
+              ? metrics.confirmedRecordedCount > 0
+                ? `${plural(metrics.confirmedRecordedCount, "payment")} confirmed`
+                : "None confirmed yet"
+              : metrics.verifiedCount > 0
+                ? `${plural(metrics.verifiedCount, "expense")} confirmed`
+                : "None confirmed yet"
+          }
         />
         <SummaryCard
           href={buildPayablesHref(metrics.overdueCount > 0 ? { status: "OVERDUE" } : {})}
@@ -396,7 +420,7 @@ function AccountingDashboard() {
             metrics.overdueCents > 0 ? (
               <span className="font-medium text-danger">{formatCents(metrics.overdueCents)} past due</span>
             ) : (
-              "No bills past due"
+              "Nothing past due"
             )
           }
           tone={metrics.overdueCents > 0 ? "warning" : "default"}
@@ -416,9 +440,9 @@ function AccountingDashboard() {
                 tone={category.pendingCents > 0 || category.awaitingAmountCount > 0 ? "warning" : "default"}
                 detail={
                   category.totalCount === 0
-                    ? "No bills in period"
+                    ? "No records in period"
                     : category.pendingCount > 0
-                      ? `${plural(category.pendingCount, "pending bill")} of ${category.totalCount} · Total ${formatCents(category.totalCents)}`
+                      ? `${category.pendingCount} pending of ${category.totalCount} · Total ${formatCents(category.totalCents)}`
                       : `All ${category.totalCount} paid · Total ${formatCents(category.totalCents)}`
                 }
               />
@@ -480,7 +504,7 @@ function AccountingDashboard() {
           {metrics.overdueCount > 0 && (
             <AttentionItem
               href={buildPayablesHref({ status: "OVERDUE" })}
-              title="Overdue bills"
+              title="Overdue expenses"
               detail={`${formatCents(metrics.overdueCents)} still unpaid`}
               count={metrics.overdueCount}
             />
@@ -488,8 +512,8 @@ function AccountingDashboard() {
           {metrics.awaitingAmountCount > 0 && (
             <AttentionItem
               href={buildPayablesHref({ status: "AWAITING_AMOUNT" })}
-              title="Bills missing an amount"
-              detail="Add the bill total before recording payment"
+              title="Expenses missing an amount"
+              detail="Enter the amount before recording payment"
               count={metrics.awaitingAmountCount}
             />
           )}
@@ -519,9 +543,9 @@ function AccountingDashboard() {
 
       <div className="mt-6 grid gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(340px,1fr)]">
         <Card className="flex min-w-0 flex-col">
-          <CardHeader title="Bills and payments by month" />
+          <CardHeader title="Expenses and payments by month" />
           {!hasMonthlyActivity ? (
-            <p className="px-5 py-16 text-center text-sm text-muted-foreground">No bill activity in these months yet.</p>
+            <p className="px-5 py-16 text-center text-sm text-muted-foreground">No expense activity in these months yet.</p>
           ) : (
             <div className="h-[320px] w-full min-w-0 px-3 py-4 sm:px-4">
               <ResponsiveContainer width="100%" height="100%">
@@ -560,7 +584,7 @@ function AccountingDashboard() {
                   <Area
                     type="monotone"
                     dataKey="total"
-                    name="Bills"
+                    name="Expenses"
                     stroke="var(--chart-1)"
                     strokeWidth={2.25}
                     fill="url(#billsAreaGradient)"
@@ -598,12 +622,12 @@ function AccountingDashboard() {
             title="Payment status by type"
             action={
               <Link href={buildPayablesHref()} className="text-xs font-medium text-primary hover:underline">
-                View bills
+                View expenses
               </Link>
             }
           />
           {!hasTypeStatusActivity ? (
-            <p className="px-5 py-16 text-center text-sm text-muted-foreground">No bills in this period yet.</p>
+            <p className="px-5 py-16 text-center text-sm text-muted-foreground">No records in this period yet.</p>
           ) : (
             <div className="h-[320px] w-full min-w-0 px-3 py-4 sm:px-4">
               <ResponsiveContainer width="100%" height="100%">
@@ -637,10 +661,10 @@ function AccountingDashboard() {
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <Card className="min-w-0">
-          <CardHeader title="Bills by category" />
+          <CardHeader title="Expenses by category" />
           <div className="p-4 sm:p-5">
             {data.charts.categorySeries.length === 0 ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">No bills in this period yet.</p>
+              <p className="py-12 text-center text-sm text-muted-foreground">No records in this period yet.</p>
             ) : (
               <div className="space-y-3">
                 {data.charts.categorySeries.slice(0, 7).map((category) => (
@@ -663,7 +687,7 @@ function AccountingDashboard() {
         </Card>
 
         <Card className="flex min-w-0 flex-col">
-          <CardHeader title="How late are unpaid bills?" />
+          <CardHeader title="How late are unpaid balances?" />
           <div className="min-h-[260px] w-full min-w-0 flex-1 px-3 py-4 sm:px-4">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
@@ -691,7 +715,7 @@ function AccountingDashboard() {
       {data.overdue.length > 0 && (
         <Card className="mt-6 overflow-hidden">
           <CardHeader
-            title="Overdue bills"
+            title="Overdue expenses"
             action={
               <Link href={buildPayablesHref({ status: "OVERDUE" })} className="text-xs font-medium text-primary hover:underline">
                 View all
@@ -703,7 +727,7 @@ function AccountingDashboard() {
               <thead>
                 <tr>
                   <Th>Store</Th>
-                  <Th>Bill</Th>
+                  <Th>Description</Th>
                   <Th>Category</Th>
                   <Th align="right">Still to pay</Th>
                   <Th align="right">Days late</Th>

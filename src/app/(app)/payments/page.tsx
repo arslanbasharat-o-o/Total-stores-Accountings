@@ -69,6 +69,14 @@ interface ListResponse {
   total: number;
   page: number;
   pageCount: number;
+  totals?: {
+    activeCount: number;
+    recordedCents: number;
+    verifiedCents: number;
+    cashVerifiedCents: number;
+    bankVerifiedCents: number;
+    waitingCents: number;
+  };
 }
 
 interface BankAccountOption {
@@ -167,7 +175,8 @@ export default function PaymentsPage() {
         month: month || undefined,
         from: dateFrom || undefined,
         to: dateTo || undefined,
-        pageSize: 100,
+        openOnly: "true",
+        pageSize: 500,
       });
       const [res, billsRes] = await Promise.all([
         api.get<ListResponse>(`/api/payments${q}`),
@@ -204,8 +213,9 @@ export default function PaymentsPage() {
     setPage(1);
   }, [storeState, storeId, method, state, bankAccountId, search, unreconciled, year, month, dateFrom, dateTo]);
 
-  const totalRecorded = data?.rows.reduce((s, r) => s + r.amountCents, 0) ?? 0;
-  const totalVerified = data?.rows.reduce((s, r) => s + r.verifiedCents, 0) ?? 0;
+  const totalRecorded = data?.totals?.recordedCents ?? data?.rows.filter((r) => r.state !== "REVERSED" && r.state !== "FAILED").reduce((s, r) => s + r.amountCents, 0) ?? 0;
+  const totalVerified = data?.totals?.verifiedCents ?? data?.rows.filter((r) => r.state !== "REVERSED" && r.state !== "FAILED").reduce((s, r) => s + r.verifiedCents + r.cashVerifiedCents, 0) ?? 0;
+  const totalWaiting = data?.totals?.waitingCents ?? Math.max(0, totalRecorded - totalVerified);
 
   if (!companyId) return <LoadingBlock />;
 
@@ -265,14 +275,14 @@ export default function PaymentsPage() {
     {
       id: "bill",
       accessorFn: (r) => r.allocations.map((a) => a.description).join(", "),
-      header: "Bill",
+      header: "Expense",
       cell: ({ row }) => (
         <span className="line-clamp-2 max-w-[240px] break-words hyphens-auto text-pretty text-xs text-muted-foreground">
           {row.original.allocations.length === 0
             ? "-"
             : row.original.allocations.length === 1
               ? row.original.allocations[0].description
-              : `${row.original.allocations.length} bills`}
+              : `${row.original.allocations.length} expenses`}
         </span>
       ),
     },
@@ -435,18 +445,18 @@ export default function PaymentsPage() {
         <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
           <StatCard label="Payments in view" value={data.total} />
           <StatCard label="Recorded value" value={<Money cents={totalRecorded} />} />
-          <StatCard label="Confirmed in bank" value={<Money cents={totalVerified} />} tone="success" />
-          <StatCard label="Waiting for bank" value={<Money cents={Math.max(0, totalRecorded - totalVerified)} />} tone="warning" />
+          <StatCard label="Confirmed" value={<Money cents={totalVerified} />} tone="success" />
+          <StatCard label="Waiting for bank" value={<Money cents={totalWaiting} />} tone="warning" />
         </div>
       )}
 
       {openBills.length > 0 && (
         <Card className="mb-6 overflow-hidden">
           <CardHeader
-            title="Bills to pay"
+            title="Expenses to pay"
             action={
               <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                {openBills.length} {openBills.length === 1 ? "bill" : "bills"}
+                {openBills.length} {openBills.length === 1 ? "expense" : "expenses"}
               </span>
             }
           />
@@ -454,7 +464,7 @@ export default function PaymentsPage() {
             <thead>
               <tr>
                 <Th>Store</Th>
-                <Th>Bill</Th>
+                <Th>Expense</Th>
                 <Th>Category</Th>
                 <Th>Due</Th>
                 <Th align="right">Total</Th>
@@ -803,13 +813,13 @@ function PaymentActionModal({
             </div>
           </div>
           <div>
-            <p className="mb-1 text-xs font-medium text-muted-foreground">Applied to bills</p>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">Applied to expenses</p>
             <div className="overflow-hidden rounded-lg border border-border">
               <Table>
                 <thead>
                   <tr>
                     <Th>Store</Th>
-                    <Th>Bill</Th>
+                    <Th>Expense</Th>
                     <Th>Category</Th>
                     <Th align="right">Amount</Th>
                   </tr>
@@ -846,7 +856,7 @@ function PaymentActionModal({
     cash: "Confirm cash payment",
   };
   const warningHints: Record<string, string> = {
-    reverse: "Reversing a payment reopens its bill and removes its bank match.",
+    reverse: "Reversing a payment reopens its expense and removes its bank match.",
   };
 
   return (
