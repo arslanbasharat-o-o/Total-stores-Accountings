@@ -1370,16 +1370,17 @@ export async function createManualSalaries(
   const [stores, employees] = await Promise.all([
     prisma.store.findMany({
       where: { companyId: input.companyId, ...(storeScope.id ? { id: storeScope.id } : {}) },
-      select: { id: true, companyId: true, name: true },
+      select: { id: true, companyId: true, name: true, state: true },
     }),
     prisma.employee.findMany({
       where: {
         OR: [
+          { companyId: input.companyId },
           { store: { companyId: input.companyId } },
           { storeAssignments: { some: { store: { companyId: input.companyId } } } },
         ],
       },
-      include: { storeAssignments: { select: { storeId: true } } },
+      include: { storeAssignments: { select: { storeId: true } }, store: { select: { state: true } } },
     }),
   ]);
   const storeMap = new Map(stores.map((s) => [s.id, s]));
@@ -1394,15 +1395,23 @@ export async function createManualSalaries(
     if (!Number.isInteger(periodYear) || periodYear < 2000 || periodYear > 2100 || !Number.isInteger(periodMonth) || periodMonth < 1 || periodMonth > 12) {
       throw new ApiError(400, `${rowLabel}Choose a valid billing month and year`, "invalid_period");
     }
-    const store = storeMap.get(String(item.storeId ?? ""));
-    if (!store || !canAccessStore(user, store.id)) {
-      throw new ApiError(403, `${rowLabel}Choose an accessible store`, "store_forbidden");
-    }
     const employee = employeeMap.get(String(item.employeeId ?? ""));
     if (!employee) {
       throw new ApiError(404, `${rowLabel}Employee not found in this company`, "not_found");
     }
-    const isAssigned = employee.storeId === store.id || employee.storeAssignments.some((a) => a.storeId === store.id);
+    let store = storeMap.get(String(item.storeId ?? ""));
+    if (!store) {
+      // State-based employees are not bound to one store; use a store in their state for the obligation.
+      const employeeState = employee.state ?? employee.store?.state ?? null;
+      if (employeeState) store = [...storeMap.values()].find((candidate) => candidate.state === employeeState);
+    }
+    if (!store || !canAccessStore(user, store.id)) {
+      throw new ApiError(403, `${rowLabel}Choose an accessible store`, "store_forbidden");
+    }
+    const isAssigned =
+      employee.storeId === store.id ||
+      employee.storeAssignments.some((a) => a.storeId === store.id) ||
+      (!employee.storeId && Boolean(employee.state) && employee.state === store.state);
     if (!isAssigned && !canManageEmployees) {
       throw new ApiError(403, `${rowLabel}${employee.name} is not assigned to ${store.name}`, "forbidden");
     }
@@ -1459,6 +1468,40 @@ export async function createManualSalaries(
       notes: item.notes?.trim() ? item.notes.trim().slice(0, 1000) : null,
     };
   });
+
+  // Approved employee chargebacks must always reduce pay, even if a form or
+  // imported sheet omitted them. Only the shortfall is applied to avoid double counting.
+  const approved = await prisma.employeeChargeback.groupBy({
+    by: ["employeeId", "deductionYear", "deductionMonth"],
+    where: {
+      companyId: input.companyId,
+      status: "APPROVED",
+      OR: normalized.map((row) => ({
+        employeeId: row.employee.id,
+        deductionYear: row.periodYear,
+        deductionMonth: row.periodMonth,
+      })),
+    },
+    _sum: { amountCents: true },
+  });
+  const approvedByEmployee = new Map(
+    approved.map((row) => [`${row.employeeId}:${row.deductionYear}:${row.deductionMonth}`, row._sum.amountCents ?? 0]),
+  );
+  for (const row of normalized) {
+    const approvedCents = approvedByEmployee.get(`${row.employee.id}:${row.periodYear}:${row.periodMonth}`) ?? 0;
+    if (approvedCents > (row.chargebackCents ?? 0)) {
+      const extra = approvedCents - (row.chargebackCents ?? 0);
+      row.chargebackCents = approvedCents;
+      row.netSalaryCents -= extra;
+      if (row.netSalaryCents <= 0) {
+        throw new ApiError(
+          400,
+          `Approved chargebacks exceed the salary for ${row.employee.name} (${periodLabel(row.periodYear, row.periodMonth)})`,
+          "invalid_amount",
+        );
+      }
+    }
+  }
 
   const seenKeys = new Set<string>();
   for (const row of normalized) {

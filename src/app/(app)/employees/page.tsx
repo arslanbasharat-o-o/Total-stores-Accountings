@@ -2,10 +2,10 @@
 
 import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import { StateStoreFilter } from "@/components/state-store-filter";
-import { stateCode } from "@/lib/us-states";
+import { stateCode, US_STATES } from "@/lib/us-states";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Layers, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { api, formatApiError } from "@/lib/client";
 import { centsToMajorString, formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
@@ -14,7 +14,6 @@ import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { EMAIL_ERROR, OPTIONAL_EMAIL_HINT, isValidEmail } from "@/lib/validation";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
-import { BulkEmployeesModal } from "@/components/master-bulk-modals";
 import {
   Alert,
   Button,
@@ -40,6 +39,7 @@ interface StoreOption {
 
 interface EmployeeRow {
   id: string;
+  state?: string | null;
   name: string;
   email: string | null;
   phone: string | null;
@@ -64,6 +64,7 @@ interface EmployeeRow {
 
 interface EmployeeFormState {
   name: string;
+  state: string;
   storeId: string;
   email: string;
   phone: string;
@@ -97,6 +98,7 @@ const SALARY_TYPE_OPTIONS = [
 function emptyForm(): EmployeeFormState {
   return {
     name: "",
+    state: "",
     storeId: "",
     email: "",
     phone: "",
@@ -121,6 +123,7 @@ function emptyForm(): EmployeeFormState {
 function formFromRow(row: EmployeeRow): EmployeeFormState {
   return {
     name: row.name,
+    state: row.state ?? row.store?.state ?? "",
     storeId: row.store?.id ?? "",
     email: row.email ?? "",
     phone: row.phone ?? "",
@@ -164,7 +167,6 @@ export default function EmployeesPage() {
   const [query, setQuery] = React.useState("");
 
   const [open, setOpen] = React.useState(false);
-  const [bulkOpen, setBulkOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<EmployeeRow | null>(null);
   const [form, setForm] = React.useState<EmployeeFormState>(emptyForm);
   const [saving, setSaving] = React.useState(false);
@@ -187,6 +189,7 @@ export default function EmployeesPage() {
     try {
       const params = new URLSearchParams({ companyId });
       if (storeFilter) params.set("storeId", storeFilter);
+      if (stateFilter) params.set("state", stateFilter);
       if (statusFilter) params.set("status", statusFilter);
       setRows(await api.get<EmployeeRow[]>(`/api/employees?${params.toString()}`));
       setError(null);
@@ -195,7 +198,7 @@ export default function EmployeesPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, storeFilter, statusFilter]);
+  }, [companyId, storeFilter, stateFilter, statusFilter]);
 
   React.useEffect(() => {
     void load();
@@ -239,6 +242,8 @@ export default function EmployeesPage() {
     try {
       const payload = {
         name: form.name.trim(),
+        companyId,
+        state: form.state || null,
         storeId: form.storeId || null,
         email: form.email.trim(),
         phone: form.phone.trim(),
@@ -284,7 +289,7 @@ export default function EmployeesPage() {
 
   const q = query.trim().toLowerCase();
   const filtered = rows.filter((row) => {
-    if (stateFilter && !storeFilter && stateCode(row.store?.state) !== stateFilter) return false;
+    if (stateFilter && !storeFilter && stateCode(row.state ?? row.store?.state) !== stateFilter) return false;
     if (!q) return true;
     return (
       row.name.toLowerCase().includes(q) ||
@@ -307,6 +312,14 @@ export default function EmployeesPage() {
       accessorKey: "name",
       header: "Name",
       cell: ({ row }) => <span className="whitespace-nowrap font-medium text-foreground">{row.original.name}</span>,
+    },
+    {
+      id: "state",
+      accessorFn: (r) => r.state ?? r.store?.state ?? "",
+      header: "State",
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.state ?? row.original.store?.state ?? "-"}</span>
+      ),
     },
     {
       id: "phone",
@@ -410,9 +423,6 @@ export default function EmployeesPage() {
           canManage ? (
             <div className="flex flex-wrap items-center gap-2">
               <SpreadsheetImportButton entity="employees" companyId={companyId} onDone={load} />
-              <Button variant="secondary" onClick={() => setBulkOpen(true)}>
-                <Layers className="h-4 w-4" strokeWidth={1.5} /> Add in bulk
-              </Button>
               <Button onClick={openCreate}>
                 <Plus className="h-4 w-4" strokeWidth={1.5} /> New employee
               </Button>
@@ -500,6 +510,16 @@ export default function EmployeesPage() {
                 {stores.map((store) => (
                   <option key={store.id} value={store.id}>
                     {store.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="State">
+              <Select value={form.state} onChange={(event) => setForm({ ...form, state: event.target.value })}>
+                <option value="">Select state…</option>
+                {US_STATES.map(([code, name]) => (
+                  <option key={code} value={code}>
+                    {name}
                   </option>
                 ))}
               </Select>
@@ -623,14 +643,6 @@ export default function EmployeesPage() {
           </div>
         </form>
       </Modal>
-
-      <BulkEmployeesModal
-        open={bulkOpen}
-        onClose={() => setBulkOpen(false)}
-        onSaved={load}
-        stores={stores}
-        canManageSensitive={canManageSensitive}
-      />
     </div>
   );
 }

@@ -14,6 +14,7 @@ export const GET = withApi(async (req: NextRequest) => {
       data: await listEmployees(user, {
         companyId: params.companyId,
         storeId: params.storeId,
+        state: params.state,
         search: params.search,
         status: params.status,
       }),

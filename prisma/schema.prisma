@@ -279,6 +279,8 @@ model Company {
   importDrafts      ImportDraft[]
   supplyItems       SupplyItem[]
   supplyOrders      SupplyOrder[]
+  employees         Employee[]
+  chargebacks       EmployeeChargeback[]
 
   @@index([active])
 }
@@ -410,6 +412,7 @@ model User {
   importDrafts             ImportDraft[]
   supplyOrders             SupplyOrder[]
   settingsUpdated          SystemSetting[]           @relation("SettingUpdatedBy")
+  chargebacksApproved      EmployeeChargeback[]      @relation("ChargebackApprovedBy")
 
   @@index([roleId, isActive])
 }
@@ -474,6 +477,9 @@ model Employee {
   id                  String         @id @default(cuid())
   employeeNumber      String         @unique
   name                String
+  companyId           String?
+  company             Company?       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  state               String?
   storeId             String?
   store               Store?         @relation(fields: [storeId], references: [id], onDelete: SetNull)
   email               String?
@@ -501,8 +507,43 @@ model Employee {
   salaryRecords    SalaryRecord[]
   payables         Payable[]
   payments         Payment[]
+  chargebacks      EmployeeChargeback[]
 
   @@index([storeId, status])
+  @@index([companyId, state, status])
+}
+
+enum ChargebackStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REVERSED
+}
+
+model EmployeeChargeback {
+  id             String           @id @default(cuid())
+  companyId      String
+  company        Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  employeeId     String
+  employee       Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  amountCents    Int
+  chargebackDate DateTime
+  deductionYear  Int
+  deductionMonth Int
+  reason         String
+  reference      String?
+  status         ChargebackStatus @default(PENDING)
+  approvedById   String?
+  approvedBy     User?            @relation("ChargebackApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt     DateTime?
+  reversedAt     DateTime?
+  reversalReason String?
+  notes          String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([companyId, employeeId, deductionYear, deductionMonth])
+  @@index([status])
 }
 
 model EmployeeStoreAssignment {

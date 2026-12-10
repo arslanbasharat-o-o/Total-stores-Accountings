@@ -6,6 +6,10 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Added
 
+- Restore **Store supplies** (`/supplies`) to the **Stores & team** sidebar navigation and `⌘K` Quick Jump menu so stores and admins can access the supply catalog, place and fulfill supply orders, and view demand forecasts.
+- Add repeatable period scripts that create month-specific obligations from spreadsheets with duplicate protection and dry runs: `scripts/create-december-rent.ts` (17 stores, $42,532.66), `scripts/import-december-salaries.ts` (39 records, $58,419.77 net), and `scripts/create-december-internet.ts` (8 stores, $2,250.19).
+- Add category-specific expense forms (**Add Rent**, **Add Electricity Bill**, **Add Internet Bill**) that show the store's saved landlord or utility account details, prefill the standard rent, and use clear per-category titles.
+- Add state-based employee records (employee `state`, state column and filter) and an employee chargeback workflow with Pending/Approved/Reversed statuses; approved chargebacks are deducted from each salary period automatically.
 - Add repeatable store and employee master import scripts (`scripts/import-store-master.ts`, `scripts/import-employee-master.ts`) that merge spreadsheet tabs into existing records without deleting, keep private details encrypted, normalize landlord contact text, and support dry runs.
 - Add manual single and bulk entry buttons (`Add salary`, `Add in bulk`, `Edit`, and `Record payment` on **Salaries**; `Add in bulk` on **Bills**, **Stores**, and **Employees**; `Record in bulk` on **Payments**; `Add statement` on **Statements**) so records can be created and managed without spreadsheets.
 - Move Get help to a floating assistant launcher across the app with expandable actions, quick prompts, `@` mentions, response depth selection, and live page refresh after confirmed changes.
@@ -20,12 +24,16 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Changed
 
+- Remove the unused bulk-entry modals, consolidate all outstanding-balance calculations onto the single `outstandingCents` helper (reports, payments, reconciliation), and drop dead invoice/notes state from the bill form.
+- Remove the generic **All bills** tab and the **Add in bulk** buttons across Bills, Salaries, Stores, and Employees; the Bills page now defaults to **Rent** with dedicated **Add Rent**, **Add Electricity Bill**, and **Add Internet Bill** actions, and the bill form no longer asks for Vendor, Employee, Category, Invoice number, or a duplicate Notes field.
 - Split Store supplies into a catalog, order-queue, and usage-estimate workspace for administrators and a streamlined order-placement screen for store supply users.
 - Redesign Settings tabs and profile access views into compact sections, standardize active roles (`Accountant`, `Admin`, `Developer`, `Store supply user`), and remove the wide role permissions matrix table.
 - Standardize page toolbars into unified pill filter bars with **All states**, **All stores**, date/period pickers, search, secondary **Filters**, and empty-state **Clear filters** actions across Dashboard, Reports, Store supplies, Bills, Payments, Salaries, Stores, Employees, Regular bills, Bank statements, and Match payments.
 
 ### Fixed
 
+- Fix the **Dashboard** status legend and breakdown chart so Unpaid uses warning amber and Paid uses green with stronger track contrast, replace the single-month monthly bar chart with a 6-month trend area/line chart, and replace the stacked type bars with a horizontal stacked bar chart for **Payment status by type**.
+- Remove the irrelevant **Vendor** and **Employee** fields from the **New bill** form and even out its two-column layout by dropping the Category hint that pushed rows out of alignment.
 - Keep the **Add salary** form's Net salary payable in sync with the pay breakdown, including when a field is cleared.
 - Fill the Rent table's **Landlord** column from the contact's property manager when a store has no landlord/company name, and wrap long bill text (landlord, contact, provider, account, and other info) instead of clipping it with an ellipsis.
 - Keep blank addresses blank in bulk store entry, keep cash payments unlinked to bank accounts, and recheck salary payment state under lock.
