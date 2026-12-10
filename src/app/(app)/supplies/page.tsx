@@ -253,7 +253,7 @@ export default function SuppliesPage() {
           title: "No orders yet",
           description: "Orders from stores will appear here.",
           action:
-            manage && canOrder ? (
+            manage && canOrder && activeStores.length > 0 ? (
               <Button onClick={() => openDialog("order")}>Place order</Button>
             ) : undefined,
         };
@@ -531,14 +531,13 @@ export default function SuppliesPage() {
             <StatCard
               label="Open orders"
               value={openOrders.length}
-              hint={openOrders.length ? "Waiting for fulfillment" : "Nothing waiting"}
             />
             <StatCard
               label="Fulfilled this month"
               value={fulfilledThisMonth.length}
               tone={fulfilledThisMonth.length ? "success" : "default"}
             />
-            <StatCard label="Catalog items" value={data.items.length} hint="Available to order" />
+            <StatCard label="Catalog items" value={data.items.length} />
           </div>
 
           <Card className="mb-6 overflow-hidden">

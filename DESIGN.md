@@ -2,7 +2,7 @@
 
 ## 1. Product Architecture & Navigation
 
-Every route has one clear job and uses plain, store-staff vocabulary. Exclude redundant workflows (`Regular bills` is merged into **Bills**; `Store supplies` is excluded from navigation).
+Every route has one clear job and uses plain, store-staff vocabulary. Exclude redundant workflows (`Regular bills` is merged into **Bills**).
 
 | Section | Nav label | Route | Purpose |
 | --- | --- | --- | --- |
@@ -16,6 +16,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 | Bank activity | **Bank accounts** | `/bank-accounts` | Manage company bank and card accounts (`nickname`, `institution`, `last4`, `type`, `store`, `active`). Dedicated screen; never redirect to Statements. |
 | Bank activity | **Statements** | `/bank-statements` | Upload or manually enter bank statements (`.csv`, `.xlsx`, `.pdf`, or manual transaction rows). |
 | Bank activity | **Match payments** | `/reconciliation` | Match bank statement entries to recorded payments, inspect exceptions, and record missing debits. |
+| Stores & team | **Store supplies** | `/supplies` | Manage the supply catalog, place and fulfill store supply orders, and review usage estimates (streamlined order-placement view for store supply users). |
 | Stores & team | **Stores** | `/stores` | Manage stores (single, bulk manual entry, or sheet import), verified U.S. addresses, monthly rent, landlord details, bank details, and utility accounts in readable plain text for authorized roles. |
 | Stores & team | **Employees** | `/employees` | Manage employee profiles (single, bulk manual entry, or sheet import), store assignments, bank/routing details, and pay rates. |
 | System | **Settings** | `/settings` | Workspace rules, security controls, AI provider integration, user access, and data reset. |

@@ -5,6 +5,8 @@ import * as React from "react";
 import Link from "next/link";
 import { Store, Users } from "lucide-react";
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -122,53 +124,34 @@ function CentsTooltip({
   );
 }
 
-function StageCard({
-  title,
-  counts,
+function CountTooltip({
+  active,
+  payload,
+  label,
 }: {
-  title: string;
-  counts: { total: number; notPaid: number; waiting: number; confirmed: number };
+  active?: boolean;
+  payload?: { name: string; value: number; color: string; payload?: { total?: number } }[];
+  label?: string;
 }) {
-  const slices = [
-    { label: "Confirmed", count: counts.confirmed, color: "var(--chart-1)" },
-    { label: "Needs confirmation", count: counts.waiting, color: "var(--chart-2)" },
-    { label: "Not paid", count: counts.notPaid, color: "hsl(var(--muted-foreground) / 0.48)" },
-  ];
-
+  if (!active || !payload?.length) return null;
+  const total = payload[0]?.payload?.total;
   return (
-    <div className="border-b border-border/70 pb-4 last:border-b-0 last:pb-0">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium text-foreground">{title}</p>
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {counts.confirmed}/{counts.total} confirmed
-        </span>
-      </div>
-      <div
-        role="img"
-        aria-label={`${title}: ${slices.map(({ label, count }) => `${count} ${label.toLowerCase()}`).join(", ")}`}
-        className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
-      >
-        {slices.map((slice) =>
-          slice.count > 0 && counts.total > 0 ? (
-            <div
-              key={slice.label}
-              className="h-full"
-              style={{ width: `${(slice.count / counts.total) * 100}%`, backgroundColor: slice.color }}
-            />
-          ) : null,
+    <div className="rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-float">
+      <div className="mb-2 flex items-center justify-between gap-4">
+        <p className="font-medium text-foreground">{label}</p>
+        {typeof total === "number" && (
+          <span className="text-muted-foreground tabular-nums">{plural(total, "bill")}</span>
         )}
       </div>
-      <div className="mt-3 grid grid-cols-3 gap-2">
-        {slices.map((item) => (
-          <div key={item.label}>
-            <p className="text-sm font-semibold text-foreground tabular-nums">{item.count}</p>
-            <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-              <span className="size-1.5 rounded-full" style={{ backgroundColor: item.color }} />
-              {item.label}
-            </p>
-          </div>
-        ))}
-      </div>
+      {payload.map((entry) => (
+        <p key={entry.name} className="flex items-center justify-between gap-4 text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full" style={{ background: entry.color }} />
+            {entry.name}
+          </span>
+          <span className="font-medium text-foreground tabular-nums">{entry.value}</span>
+        </p>
+      ))}
     </div>
   );
 }
@@ -317,7 +300,14 @@ function AccountingDashboard() {
   const waitingPct = Math.round(percent(metrics.waitingConfirmationCents));
   const notPaidPct = totalObligations > 0 ? Math.max(0, 100 - confirmedPct - waitingPct) : 0;
   const maxCategoryTotal = Math.max(1, ...data.charts.categorySeries.map((category) => category.total));
-  const monthlyActivity = data.charts.monthly.filter((month) => month.total > 0 || month.paid > 0 || month.verified > 0);
+  const hasMonthlyActivity = data.charts.monthly.some((month) => month.total > 0 || month.paid > 0 || month.verified > 0);
+  const typeStatusSeries = [
+    { type: "Rent", ...data.stageCounts.rent },
+    ...(data.stageCounts.electricity ? [{ type: "Electricity", ...data.stageCounts.electricity }] : []),
+    ...(data.stageCounts.internet ? [{ type: "Internet", ...data.stageCounts.internet }] : []),
+    { type: "Salaries", ...data.stageCounts.salaries },
+  ];
+  const hasTypeStatusActivity = typeStatusSeries.some((item) => item.total > 0);
   const attentionGroupCount = [
     metrics.overdueCount,
     metrics.awaitingAmountCount,
@@ -527,35 +517,77 @@ function AccountingDashboard() {
         </div>
       </Card>
 
-      <div className="mt-6 grid gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(320px,1fr)]">
+      <div className="mt-6 grid gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(340px,1fr)]">
         <Card className="flex min-w-0 flex-col">
           <CardHeader title="Bills and payments by month" />
-          {monthlyActivity.length === 0 ? (
+          {!hasMonthlyActivity ? (
             <p className="px-5 py-16 text-center text-sm text-muted-foreground">No bill activity in these months yet.</p>
           ) : (
             <div className="h-[320px] w-full min-w-0 px-3 py-4 sm:px-4">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={monthlyActivity}
-                  margin={{ top: 12, right: 12, left: 4, bottom: 8 }}
-                  barGap={4}
-                  barCategoryGap="24%"
+                <AreaChart
+                  data={data.charts.monthly}
+                  margin={{ top: 12, right: 16, left: 4, bottom: 8 }}
                   accessibilityLayer={false}
                 >
-                  <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.6} vertical={false} />
-                  <XAxis dataKey="label" tickLine={false} axisLine={false} />
+                  <defs>
+                    <linearGradient id="billsAreaGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.22} />
+                      <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="paidAreaGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--chart-4)" stopOpacity={0.22} />
+                      <stop offset="100%" stopColor="var(--chart-4)" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="verifiedAreaGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="hsl(var(--success))" stopOpacity={0.24} />
+                      <stop offset="100%" stopColor="hsl(var(--success))" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.5} vertical={false} />
+                  <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} />
                   <YAxis tickFormatter={formatAxisDollars} tickLine={false} axisLine={false} width={56} />
-                  <Tooltip content={<CentsTooltip />} cursor={false} />
+                  <Tooltip
+                    content={<CentsTooltip />}
+                    cursor={{ stroke: "hsl(var(--border))", strokeDasharray: "4 4" }}
+                  />
                   <Legend
-                    iconType="square"
+                    iconType="circle"
                     iconSize={8}
                     wrapperStyle={{ fontSize: 12, paddingTop: 10 }}
                     formatter={(value) => <span className="text-xs text-muted-foreground">{value}</span>}
                   />
-                  <Bar dataKey="total" name="Bills" fill="hsl(var(--muted-foreground) / 0.45)" radius={[4, 4, 0, 0]} maxBarSize={22} />
-                  <Bar dataKey="paid" name="Payments recorded" fill="var(--chart-2)" radius={[4, 4, 0, 0]} maxBarSize={22} />
-                  <Bar dataKey="verified" name="Confirmed" fill="var(--chart-1)" radius={[4, 4, 0, 0]} maxBarSize={22} />
-                </BarChart>
+                  <Area
+                    type="monotone"
+                    dataKey="total"
+                    name="Bills"
+                    stroke="var(--chart-1)"
+                    strokeWidth={2.25}
+                    fill="url(#billsAreaGradient)"
+                    dot={{ r: 3.5, fill: "var(--chart-1)", strokeWidth: 0 }}
+                    activeDot={{ r: 5 }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="paid"
+                    name="Payments recorded"
+                    stroke="var(--chart-4)"
+                    strokeWidth={2.25}
+                    fill="url(#paidAreaGradient)"
+                    dot={{ r: 3.5, fill: "var(--chart-4)", strokeWidth: 0 }}
+                    activeDot={{ r: 5 }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="verified"
+                    name="Confirmed"
+                    stroke="hsl(var(--success))"
+                    strokeWidth={2.25}
+                    fill="url(#verifiedAreaGradient)"
+                    dot={{ r: 3.5, fill: "hsl(var(--success))", strokeWidth: 0 }}
+                    activeDot={{ r: 5 }}
+                  />
+                </AreaChart>
               </ResponsiveContainer>
             </div>
           )}
@@ -570,13 +602,36 @@ function AccountingDashboard() {
               </Link>
             }
           />
-          <div className="space-y-4 p-4 sm:p-5">
-            <StageCard title="All bills" counts={data.stageCounts.all} />
-            <StageCard title="Rent" counts={data.stageCounts.rent} />
-            {data.stageCounts.electricity && <StageCard title="Electricity" counts={data.stageCounts.electricity} />}
-            {data.stageCounts.internet && <StageCard title="Internet" counts={data.stageCounts.internet} />}
-            <StageCard title="Salaries" counts={data.stageCounts.salaries} />
-          </div>
+          {!hasTypeStatusActivity ? (
+            <p className="px-5 py-16 text-center text-sm text-muted-foreground">No bills in this period yet.</p>
+          ) : (
+            <div className="h-[320px] w-full min-w-0 px-3 py-4 sm:px-4">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={typeStatusSeries}
+                  layout="vertical"
+                  margin={{ top: 12, right: 20, left: 4, bottom: 8 }}
+                  barSize={22}
+                  barCategoryGap="24%"
+                  accessibilityLayer={false}
+                >
+                  <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.5} horizontal={false} />
+                  <XAxis type="number" allowDecimals={false} tickLine={false} axisLine={false} />
+                  <YAxis type="category" dataKey="type" width={88} tickMargin={8} tickLine={false} axisLine={false} />
+                  <Tooltip content={<CountTooltip />} cursor={{ fill: "hsl(var(--muted) / 0.45)" }} />
+                  <Legend
+                    iconType="circle"
+                    iconSize={8}
+                    wrapperStyle={{ fontSize: 12, paddingTop: 10 }}
+                    formatter={(value) => <span className="text-xs text-muted-foreground">{value}</span>}
+                  />
+                  <Bar dataKey="confirmed" name="Confirmed" stackId="status" fill="hsl(var(--success))" />
+                  <Bar dataKey="waiting" name="Needs confirmation" stackId="status" fill="hsl(var(--warning))" />
+                  <Bar dataKey="notPaid" name="Not paid" stackId="status" fill="hsl(var(--destructive))" radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </Card>
       </div>
 

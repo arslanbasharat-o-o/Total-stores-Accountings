@@ -430,7 +430,7 @@ export async function updateStore(auth: AuthUser, storeId: string, input: Record
 
 // Employees
 
-export async function listEmployees(user: AuthUser, filters: { companyId: string; storeId?: string; search?: string; status?: string }) {
+export async function listEmployees(user: AuthUser, filters: { companyId: string; storeId?: string; state?: string; search?: string; status?: string }) {
   assertCompanyAccess(user, filters.companyId);
   if (filters.storeId && !canAccessStore(user, filters.storeId)) {
     throw new ApiError(403, "You do not have access to this store", "store_forbidden");
@@ -443,19 +443,22 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
         : user.storeIds.length
           ? { in: user.storeIds }
           : undefined;
+  const and: Prisma.EmployeeWhereInput[] = [
+    { OR: [{ companyId: filters.companyId }, { store: { companyId: filters.companyId } }] },
+  ];
+  if (storeScope) and.push({ storeId: storeScope });
+  if (filters.state) and.push({ OR: [{ state: filters.state }, { store: { state: filters.state } }] });
+  if (filters.status) and.push({ status: filters.status as never });
+  if (filters.search) {
+    and.push({
+      OR: [
+        { name: { contains: filters.search, mode: "insensitive" } },
+        { employeeNumber: { contains: filters.search, mode: "insensitive" } },
+      ],
+    });
+  }
   const employees = await prisma.employee.findMany({
-    where: {
-      store: { companyId: filters.companyId, ...(storeScope ? { id: storeScope } : {}) },
-      ...(filters.status ? { status: filters.status as never } : {}),
-      ...(filters.search
-        ? {
-            OR: [
-              { name: { contains: filters.search, mode: "insensitive" } },
-              { employeeNumber: { contains: filters.search, mode: "insensitive" } },
-            ],
-          }
-        : {}),
-    },
+    where: { AND: and },
     include: { store: { select: { id: true, name: true, state: true } } },
     orderBy: [{ status: "asc" }, { name: "asc" }],
   });
@@ -494,12 +497,22 @@ export async function createEmployee(
   options?: { transaction?: Prisma.TransactionClient },
 ) {
   actor(auth, PERMISSIONS.EMPLOYEE_MANAGE);
-  const storeId = requireText(input.storeId, "Store");
+  const storeId = optionalText(input.storeId) ?? null;
   const db = options?.transaction ?? prisma;
-  const store = await db.store.findUnique({ where: { id: storeId }, select: { companyId: true } });
-  if (!store) throw new ApiError(404, "Store not found", "not_found");
-  assertCompanyAccess(auth, store.companyId);
-  assertStoreAccess(auth, storeId);
+  let companyId = optionalText(input.companyId) ?? null;
+  let state = normalizeUSState(optionalText(input.state) ?? "") || optionalText(input.state) || null;
+  if (storeId) {
+    const store = await db.store.findUnique({ where: { id: storeId }, select: { companyId: true, state: true } });
+    if (!store) throw new ApiError(404, "Store not found", "not_found");
+    assertCompanyAccess(auth, store.companyId);
+    assertStoreAccess(auth, storeId);
+    companyId = store.companyId;
+    if (!state) state = store.state ?? null;
+  } else {
+    if (!companyId) throw new ApiError(400, "Choose a company for a state-based employee", "invalid");
+    if (!state || !isUSState(state)) throw new ApiError(400, "Choose a valid employee state", "invalid_state");
+    assertCompanyAccess(auth, companyId);
+  }
   const employmentStartDate = input.employmentStartDate ? parseDateOnly(String(input.employmentStartDate)) : new Date();
   const employmentEndDate = input.employmentEndDate ? parseDateOnly(String(input.employmentEndDate)) : null;
   if (employmentEndDate && employmentEndDate < employmentStartDate) throw new ApiError(400, "Employment end date cannot be before start date", "invalid_date");
@@ -515,6 +528,8 @@ export async function createEmployee(
       data: {
         employeeNumber,
         name: requireText(input.name, "Employee name"),
+        companyId,
+        state,
         storeId,
         email: optionalText(input.email),
         phone: optionalText(input.phone),
@@ -532,9 +547,11 @@ export async function createEmployee(
         notes: optionalText(input.notes),
       },
     });
-    await tx.employeeStoreAssignment.create({
-      data: { employeeId: created.id, storeId, effectiveFrom: employmentStartDate, allocationPercent: 100 },
-    });
+    if (storeId) {
+      await tx.employeeStoreAssignment.create({
+        data: { employeeId: created.id, storeId, effectiveFrom: employmentStartDate, allocationPercent: 100 },
+      });
+    }
     await writeAudit({ userId: auth.id, userEmail: auth.email, action: "EMPLOYEE_CREATED", entityType: "Employee", entityId: created.id, after: safeEmployeeAudit(created) }, tx);
     return created;
   };
@@ -549,20 +566,28 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
   if (hasPrivateEmployeeInput(input)) actor(auth, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);
   const linkedStoreIds = [...new Set([before.storeId, ...before.storeAssignments.map((assignment) => assignment.storeId)].filter((id): id is string => Boolean(id)))];
   const linkedStores = linkedStoreIds.length ? await prisma.store.findMany({ where: { id: { in: linkedStoreIds } }, select: { id: true, companyId: true } }) : [];
-  if (!linkedStores.length && auth.roleKey !== "SUPER_ADMIN") throw new ApiError(403, "Unassigned employees can only be managed by a super administrator", "company_forbidden");
+  if (!linkedStores.length && !before.companyId && auth.roleKey !== "SUPER_ADMIN") throw new ApiError(403, "Unassigned employees can only be managed by a super administrator", "company_forbidden");
   for (const linkedStore of linkedStores) {
     assertCompanyAccess(auth, linkedStore.companyId);
     assertStoreAccess(auth, linkedStore.id);
   }
+  if (before.companyId) assertCompanyAccess(auth, before.companyId);
   const employeeCompanyIds = [...new Set(linkedStores.map((store) => store.companyId))];
   if (employeeCompanyIds.length > 1) throw new ApiError(409, "Employee assignments span multiple companies", "invalid_employee_scope");
-  const nextStoreId = input.storeId === undefined ? before.storeId : requireText(input.storeId, "Store");
+  const nextStoreId = input.storeId === undefined ? before.storeId : (optionalText(input.storeId) ?? null);
+  let nextCompanyId = input.companyId === undefined ? before.companyId ?? employeeCompanyIds[0] ?? null : optionalText(input.companyId) ?? null;
+  let nextState = input.state === undefined ? before.state : (normalizeUSState(optionalText(input.state) ?? "") || optionalText(input.state) || null);
   if (nextStoreId) {
-    const nextStore = await prisma.store.findUnique({ where: { id: nextStoreId }, select: { companyId: true } });
+    const nextStore = await prisma.store.findUnique({ where: { id: nextStoreId }, select: { companyId: true, state: true } });
     if (!nextStore) throw new ApiError(404, "Store not found", "not_found");
     assertCompanyAccess(auth, nextStore.companyId);
     assertStoreAccess(auth, nextStoreId);
     if (employeeCompanyIds[0] && nextStore.companyId !== employeeCompanyIds[0]) throw new ApiError(400, "An employee cannot be moved to another company", "invalid_employee_scope");
+    nextCompanyId = nextStore.companyId;
+    if (!nextState) nextState = nextStore.state ?? null;
+  } else {
+    if (!nextCompanyId) throw new ApiError(400, "Choose a company for a state-based employee", "invalid");
+    if (!nextState || !isUSState(nextState)) throw new ApiError(400, "Choose a valid employee state", "invalid_state");
   }
   const employmentStartDate = input.employmentStartDate ? parseDateOnly(String(input.employmentStartDate)) : before.employmentStartDate;
   const employmentEndDate = input.employmentEndDate === undefined ? before.employmentEndDate : input.employmentEndDate ? parseDateOnly(String(input.employmentEndDate)) : null;
@@ -592,6 +617,8 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
       where: { id: employeeId },
       data: {
         name: input.name ? requireText(input.name, "Employee name") : before.name,
+        companyId: nextCompanyId,
+        state: nextState,
         storeId: nextStoreId,
         email: input.email === undefined ? before.email : optionalText(input.email),
         phone: input.phone === undefined ? before.phone : optionalText(input.phone),

@@ -6,7 +6,6 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Layers, Plus } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAdjustmentToCents, parseAmountToCents } from "@/lib/money";
 import { formatDate, toDateInput } from "@/lib/dates";
@@ -18,7 +17,6 @@ import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import
 import { BillSchedulesPanel } from "@/components/bills/bill-schedules-panel";
 import { OptionalPeriodPicker, PeriodPicker } from "@/components/period-picker";
 import { PaymentForm } from "@/components/payment-form";
-import { BulkPayablesModal } from "@/components/payables-bulk-modal";
 import {
   Alert,
   Button,
@@ -38,7 +36,6 @@ import {
   TabNav,
   Table,
   Td,
-  Textarea,
   Th,
   toast,
 } from "@/components/ui";
@@ -124,8 +121,6 @@ function PayablesPageInner() {
 
   const [stores, setStores] = React.useState<StoreOption[]>([]);
   const [categories, setCategories] = React.useState<Option[]>([]);
-  const [vendors, setVendors] = React.useState<Option[]>([]);
-  const [employees, setEmployees] = React.useState<Option[]>([]);
 
   const [storeState, setStoreState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
@@ -139,7 +134,6 @@ function PayablesPageInner() {
   const [page, setPage] = React.useState(1);
 
   const [createOpen, setCreateOpen] = React.useState(false);
-  const [bulkOpen, setBulkOpen] = React.useState(false);
   const [detailTarget, setDetailTarget] = React.useState<{ id: string; mode?: "view" | "edit" } | null>(null);
   const [paymentFor, setPaymentFor] = React.useState<string | null>(null);
   const [activeTab, setActiveTab] = React.useState<string>("all");
@@ -180,7 +174,8 @@ function PayablesPageInner() {
       setCategoryId(cat);
     } else {
       setActiveTab("all");
-      setCategoryId("");
+      // No generic "All bills" view: default to the first dedicated module.
+      setCategoryId(coreCategoryMap.get("RENT")?.id ?? "");
     }
     setStatus(st ?? "");
     setStoreState(ss ?? "");
@@ -203,14 +198,10 @@ function PayablesPageInner() {
     Promise.all([
       api.get<StoreOption[]>(`/api/stores${queryString({ companyId })}`),
       api.get<Option[]>("/api/categories"),
-      api.get<Option[]>(`/api/vendors${queryString({ companyId })}`),
-      api.get<{ id: string; name: string; }[]>(`/api/employees${queryString({ companyId })}`),
     ])
-      .then(([s, c, v, e]) => {
+      .then(([s, c]) => {
         setStores(s);
         setCategories(c);
-        setVendors(v);
-        setEmployees(e.map((row) => ({ id: row.id, name: row.name })));
       })
       .catch(() => undefined);
   }, [companyId]);
@@ -264,11 +255,10 @@ function PayablesPageInner() {
 
   const resolvedTabKey = React.useMemo(() => {
     if (activeTab === "schedules" && canViewSchedules) return "schedules";
-    if (!effectiveCategoryId) return "all";
     for (const code of ["RENT", "ELECTRICITY", "INTERNET", "SALARIES"] as const) {
       if (coreCategoryMap.get(code)?.id === effectiveCategoryId) return code;
     }
-    return "all";
+    return "RENT";
   }, [activeTab, canViewSchedules, effectiveCategoryId, coreCategoryMap]);
 
   const billTabs = React.useMemo(() => {
@@ -281,7 +271,6 @@ function PayablesPageInner() {
     ] as const) {
       if (coreCategoryMap.has(code)) items.push({ key: code, label });
     }
-    items.push({ key: "all", label: "All bills" });
     if (canViewSchedules) items.push({ key: "schedules", label: "Schedules" });
     return items;
   }, [coreCategoryMap, canViewSchedules]);
@@ -297,14 +286,23 @@ function PayablesPageInner() {
           ? "Internet"
           : resolvedTabKey === "SALARIES"
             ? "Salaries"
-            : "Bills";
+            : "Rent";
 
-  const hasFilters = Boolean(search || storeState || storeId || effectiveCategoryId || status || month || dateFrom);
+  const createLabel =
+    resolvedTabKey === "RENT"
+      ? "Add Rent"
+      : resolvedTabKey === "ELECTRICITY"
+        ? "Add Electricity Bill"
+        : resolvedTabKey === "INTERNET"
+          ? "Add Internet Bill"
+          : "Add bill";
+  const canCreateHere = canCreate && ["RENT", "ELECTRICITY", "INTERNET"].includes(resolvedTabKey);
+
+  const hasFilters = Boolean(search || storeState || storeId || status || month || dateFrom);
   const clearFilters = () => {
     setSearch("");
     setStoreState("");
     setStoreId("");
-    setCategoryId("");
     setStatus("");
     setYear("");
     setMonth("");
@@ -319,11 +317,6 @@ function PayablesPageInner() {
       return;
     }
     setActiveTab("all");
-    if (key === "all") {
-      setCategoryId("");
-      window.history.replaceState(null, "", "/payables");
-      return;
-    }
     const cat = coreCategoryMap.get(key);
     if (cat) {
       setCategoryId(cat.id);
@@ -592,15 +585,10 @@ function PayablesPageInner() {
       <PageHeader
         title={pageTitle}
         actions={
-          canCreate && resolvedTabKey !== "schedules" ? (
+          canCreateHere ? (
             <div className="flex flex-wrap items-center gap-2">
               <SpreadsheetImportButton entity="payables" companyId={companyId} onDone={load} />
-              <Button variant="secondary" onClick={() => setBulkOpen(true)}>
-                <Layers className="h-4 w-4" strokeWidth={1.5} /> Add in bulk
-              </Button>
-              <Button onClick={() => setCreateOpen(true)}>
-                <Plus className="h-4 w-4" strokeWidth={1.5} /> New bill
-              </Button>
+              <Button onClick={() => setCreateOpen(true)}>{createLabel}</Button>
             </div>
           ) : undefined
         }
@@ -646,8 +634,8 @@ function PayablesPageInner() {
                   <Button variant="secondary" onClick={clearFilters}>
                     Clear filters
                   </Button>
-                ) : canCreate ? (
-                  <Button onClick={() => setCreateOpen(true)}>New bill</Button>
+                ) : canCreateHere ? (
+                  <Button onClick={() => setCreateOpen(true)}>{createLabel}</Button>
                 ) : undefined
               }
               toolbar={
@@ -720,20 +708,8 @@ function PayablesPageInner() {
         onSaved={load}
         companyId={companyId}
         stores={stores}
-        categories={categories}
-        vendors={vendors}
-        employees={employees}
         defaultCategoryId={effectiveCategoryId}
-      />
-
-      <BulkPayablesModal
-        open={bulkOpen}
-        onClose={() => setBulkOpen(false)}
-        onSaved={load}
-        companyId={companyId}
-        stores={stores}
-        categories={categories}
-        defaultCategoryId={effectiveCategoryId}
+        categoryCode={resolvedTabKey}
       />
 
       {detailTarget && (
@@ -766,37 +742,30 @@ function CreatePayableModal({
   onSaved,
   companyId,
   stores,
-  categories,
-  vendors,
-  employees,
   defaultCategoryId,
+  categoryCode,
 }: {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
   companyId: string;
   stores: StoreOption[];
-  categories: Option[];
-  vendors: Option[];
-  employees: Option[];
   defaultCategoryId?: string;
+  categoryCode?: string;
 }) {
   const now = React.useMemo(() => new Date(), []);
   const [form, setForm] = React.useState({
     storeId: "",
     categoryId: defaultCategoryId ?? "",
-    vendorId: "",
-    employeeId: "",
     billingYear: now.getFullYear(),
     billingMonth: now.getMonth() + 1,
     dueDate: toDateInput(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 30)),
     description: "",
     amount: "",
-    invoiceNumber: "",
-    notes: "",
   });
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [storeDetails, setStoreDetails] = React.useState<Record<string, string> | null>(null);
   React.useEffect(() => {
     if (!open || !companyId) return;
     setForm((current) => ({ ...current, categoryId: defaultCategoryId ?? "" }));
@@ -808,6 +777,29 @@ function CreatePayableModal({
       .catch(() => undefined);
   }, [open, companyId, now, defaultCategoryId]);
   const update = (key: keyof typeof form, value: string | number) => setForm((f) => ({ ...f, [key]: value }));
+
+  React.useEffect(() => {
+    if (!open || !form.storeId) {
+      setStoreDetails(null);
+      return;
+    }
+    let active = true;
+    api
+      .get<Record<string, string>>(`/api/stores/${encodeURIComponent(form.storeId)}/details`)
+      .then((details) => {
+        if (!active) return;
+        setStoreDetails(details);
+        if (categoryCode === "RENT" && details.rentAmount) {
+          setForm((current) => (current.amount.trim() ? current : { ...current, amount: details.rentAmount }));
+        }
+      })
+      .catch(() => {
+        if (active) setStoreDetails(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, form.storeId, categoryCode]);
 
   const selectedStore = stores.find((s) => s.id === form.storeId);
   const selectedAddressCheck = selectedStore ? verifyStoreAddressFields(selectedStore) : null;
@@ -834,22 +826,18 @@ function CreatePayableModal({
         companyId,
         storeId: form.storeId,
         categoryId: form.categoryId || "AUTO",
-        vendorId: form.vendorId || null,
-        employeeId: form.employeeId || null,
         billingYear: form.billingYear,
         billingMonth: form.billingMonth,
         dueDate: form.dueDate,
         description: form.description,
         amountCents,
-        invoiceNumber: form.invoiceNumber || null,
-        notes: form.notes || null,
         source: "MANUAL",
       });
       onSaved();
       if (created.addressVerification && !created.addressVerification.verified) {
-        toast.warning(`Bill added · store address needs review: missing ${created.addressVerification.issues.join(", ")}`);
+        toast.warning(`${modalTitle.replace(/^Add /, "")} added · store address needs review: missing ${created.addressVerification.issues.join(", ")}`);
       } else {
-        toast.success("Bill added");
+        toast.success(`${modalTitle.replace(/^Add /, "")} added`);
       }
       onClose();
     } catch (err) {
@@ -861,11 +849,33 @@ function CreatePayableModal({
     }
   };
 
+  const modalTitle =
+    categoryCode === "RENT"
+      ? "Add Rent"
+      : categoryCode === "ELECTRICITY"
+        ? "Add Electricity Bill"
+        : categoryCode === "INTERNET"
+          ? "Add Internet Bill"
+          : "Add bill";
+  const detailRows: [string, string | undefined][] = storeDetails
+    ? categoryCode === "ELECTRICITY"
+      ? [["Provider", storeDetails.electricityProvider], ["Account #", storeDetails.electricityAccount], ["Login / info", storeDetails.electricityLogin]]
+      : categoryCode === "INTERNET"
+        ? [["Provider", storeDetails.internetProvider], ["Account #", storeDetails.internetAccount], ["Username", storeDetails.internetUsername]]
+        : [
+            ["Landlord", storeDetails.landlordPayee],
+            ["Contact", storeDetails.landlordContact],
+            ["Landlord bank", storeDetails.landlordBankName],
+            ["Landlord account", storeDetails.landlordBankAccount],
+            ["Standard rent", storeDetails.rentAmount],
+          ]
+    : [];
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="New bill"
+      title={modalTitle}
       width="lg"
       footer={
         <>
@@ -900,36 +910,6 @@ function CreatePayableModal({
               ))}
             </Select>
           </Field>
-          <Field label="Category" hint="Leave blank to classify automatically">
-            <Select value={form.categoryId} onChange={(e) => update("categoryId", e.target.value)}>
-              <option value="">Auto-classify from description</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Vendor">
-            <Select value={form.vendorId} onChange={(e) => update("vendorId", e.target.value)}>
-              <option value="">None</option>
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Employee">
-            <Select value={form.employeeId} onChange={(e) => update("employeeId", e.target.value)}>
-              <option value="">None</option>
-              {employees.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
           <Field label="Billing period">
             <PeriodPicker
               year={form.billingYear}
@@ -948,15 +928,22 @@ function CreatePayableModal({
           <Field label="Amount" hint="Optional · open amount if blank">
             <Input value={form.amount} onChange={(e) => update("amount", e.target.value)} placeholder="0.00" inputMode="decimal" />
           </Field>
-          <Field label="Invoice number" hint="Optional">
-            <Input value={form.invoiceNumber} onChange={(e) => update("invoiceNumber", e.target.value)} />
-          </Field>
         </div>
+        {detailRows.some(([, value]) => value) && (
+          <div className="rounded-lg border border-border bg-muted/20 p-3">
+            <p className="text-xs font-medium text-foreground">Saved store details</p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {detailRows.filter(([, value]) => value).map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <p className="text-[11px] text-muted-foreground">{label}</p>
+                  <p className="break-words text-xs text-foreground">{value}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <Field label="Description">
           <Input value={form.description} onChange={(e) => update("description", e.target.value)} placeholder="e.g. November rent - Store 010" />
-        </Field>
-        <Field label="Notes" hint="Optional">
-          <Textarea value={form.notes} onChange={(e) => update("notes", e.target.value)} />
         </Field>
       </div>
     </Modal>

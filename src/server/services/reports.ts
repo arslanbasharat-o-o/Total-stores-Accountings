@@ -236,7 +236,7 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
         ),
       0,
     );
-    const outstanding = rows.reduce((s, r) => s + Math.max(0, r.totalAmountCents - r.paidCents), 0);
+    const outstanding = rows.reduce((s, r) => s + outstandingCents(r), 0);
     const salary = rows.filter((r) => r.categoryId === salaryCat?.id).reduce((s, r) => s + r.totalAmountCents, 0);
     return {
       year: p.year,
@@ -288,7 +288,7 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
   });
   const aging = { NOT_DUE: 0, "1_30": 0, "31_60": 0, "61_90": 0, OVER_90: 0 } as Record<string, number>;
   for (const p of openPayables) {
-    const outstanding = Math.max(0, p.totalAmountCents - p.paidCents);
+    const outstanding = outstandingCents(p);
     if (outstanding <= 0) continue;
     aging[agingBucket(p.dueDate)] += outstanding;
   }
@@ -465,7 +465,7 @@ export async function getAgingReport(
     { storeName: string; buckets: Record<string, number>; total: number; months: number }
   >();
   for (const p of payables) {
-    const outstanding = Math.max(0, p.totalAmountCents - p.paidCents);
+    const outstanding = outstandingCents(p);
     if (outstanding <= 0) continue;
     const bucket = agingBucket(p.dueDate);
     const entry =

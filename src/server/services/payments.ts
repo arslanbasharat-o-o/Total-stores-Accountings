@@ -7,7 +7,7 @@ import { hasPermission, canAccessStore, type AuthUser } from "@/lib/auth/access"
 import { getBooleanSetting } from "@/lib/settings";
 import { PERMISSIONS } from "@/lib/constants";
 import { allocateProportionally, MAX_AMOUNT_CENTS, sumCents } from "@/lib/money";
-import { recalcPayable } from "@/server/services/payables";
+import { outstandingCents, recalcPayable } from "@/server/services/payables";
 import { assertBankAccountAccess, assertCompanyAccess, assertStoreAccess } from "@/server/access";
 
 interface PaymentAllocationInput {
@@ -121,13 +121,13 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput, t
   } else {
     const total =
       input.amountCents ??
-      sumCents(payables.map((p) => Math.max(0, p.totalAmountCents - p.paidCents)));
+      sumCents(payables.map((p) => outstandingCents(p)));
     if (payables.length === 1) {
       allocations = [{ payableId: payables[0].id, amountCents: total }];
     } else {
       const parts = allocateProportionally(
         total,
-        payables.map((p) => Math.max(0, p.totalAmountCents - p.paidCents)),
+        payables.map((p) => outstandingCents(p)),
       );
       allocations = payables.map((p, i) => ({ payableId: p.id, amountCents: parts[i] }));
     }
@@ -152,7 +152,7 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput, t
   for (const allocation of allocations) {
     const payable = payableMap.get(allocation.payableId);
     if (!payable) throw new ApiError(400, "Allocation references an unknown payable", "invalid");
-    const outstanding = Math.max(0, payable.totalAmountCents - payable.paidCents);
+    const outstanding = outstandingCents(payable);
     if (allocation.amountCents > outstanding && !input.allowOverpayment) {
       throw new ApiError(
         409,
@@ -218,7 +218,7 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput, t
       if (payable.cancelledAt) throw new ApiError(409, `Payable ${payable.id} is cancelled`, "cancelled");
       if (!payable.hasAmount) throw new ApiError(409, "Enter the variable amount before recording a payment", "awaiting_amount");
       const allocation = allocations.find((item) => item.payableId === payable.id)!;
-      const outstanding = Math.max(0, payable.totalAmountCents - payable.paidCents);
+      const outstanding = outstandingCents(payable);
       if (allocation.amountCents > outstanding && !input.allowOverpayment) {
         throw new ApiError(409, `Payment exceeds the current outstanding balance of ${outstanding}`, "overpayment");
       }

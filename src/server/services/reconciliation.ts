@@ -6,7 +6,7 @@ import { PERMISSIONS } from "@/lib/constants";
 import { daysBetween } from "@/lib/dates";
 import { allocateProportionally, formatCents, sumCents } from "@/lib/money";
 import { getBooleanSetting, getNumberSetting } from "@/lib/settings";
-import { recalcPayable } from "@/server/services/payables";
+import { outstandingCents, recalcPayable } from "@/server/services/payables";
 import { reversePayment } from "@/server/services/payments";
 import { statementCoversDate } from "@/server/services/statements";
 import { upsertException } from "@/server/services/exceptions";
@@ -873,7 +873,7 @@ async function loadUnpaidPayables(user: AuthUser, companyId: string): Promise<Pa
       storeName: p.store.name,
       description: p.description,
       dueDate: p.dueDate,
-      outstanding: Math.max(0, p.totalAmountCents - p.paidCents),
+      outstanding: outstandingCents(p),
       vendorNames: p.vendor ? [p.vendor.name, ...p.vendor.aliases.map((a) => a.alias)] : [],
       categoryName: p.category.name,
       accountNumbers: p.vendor?.accountNumber ? [p.vendor.accountNumber] : [],
@@ -1422,9 +1422,9 @@ export async function recordMissingBankPayment(
     return { payment: previousMatch.payment, match: previousMatch, duplicate: true };
   }
 
-  const amount = input.amountCents ?? Math.min(tx.debitCents - tx.reconciledCents, Math.max(0, payable.totalAmountCents - payable.paidCents));
+  const amount = input.amountCents ?? Math.min(tx.debitCents - tx.reconciledCents, outstandingCents(payable));
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new ApiError(400, "No outstanding amount to pay", "invalid");
-  if (amount > tx.debitCents - tx.reconciledCents || amount > payable.totalAmountCents - payable.paidCents) {
+  if (amount > tx.debitCents - tx.reconciledCents || amount > outstandingCents(payable)) {
     throw new ApiError(409, "Payment exceeds the current bank or payable balance", "overpayment");
   }
   if ((input.method ?? "ACH") === "CASH") throw new ApiError(400, "A bank transaction cannot be recorded as a cash payment", "invalid_method");

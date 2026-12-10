@@ -5,9 +5,10 @@ import { SavedImportFiles } from "@/components/imports/saved-import-files";
 import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import { StateStoreFilter, type StoreFilterOption } from "@/components/state-store-filter";
 import * as React from "react";
-import { Layers, Plus, Upload } from "lucide-react";
+import { Plus, Upload } from "lucide-react";
 import { PaymentForm } from "@/components/payment-form";
-import { BulkSalaryModal, ManualSalaryModal, type EditableSalaryRecord } from "@/components/salary-manual-modals";
+import { ManualSalaryModal, type EditableSalaryRecord } from "@/components/salary-manual-modals";
+import { ChargebackModal, type ChargebackEmployeeOption } from "@/components/chargeback-modal";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
 import { formatCents } from "@/lib/money";
 import { formatDate, MONTH_NAMES } from "@/lib/dates";
@@ -37,6 +38,18 @@ import {
   Th,
   toast,
 } from "@/components/ui";
+
+interface ChargebackRow {
+  id: string;
+  amountCents: number;
+  chargebackDate: string;
+  deductionYear: number;
+  deductionMonth: number;
+  status: string;
+  reason: string;
+  reference: string | null;
+  employee: { id: string; name: string; state: string | null; employeeNumber: string };
+}
 
 interface SalaryRecord extends EditableSalaryRecord {
   status: string;
@@ -120,10 +133,12 @@ export default function SalariesPage() {
   const [status, setStatus] = React.useState("");
   const [search, setSearch] = React.useState("");
   const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
+  const [chargebackOpen, setChargebackOpen] = React.useState(false);
+  const [chargebacks, setChargebacks] = React.useState<ChargebackRow[]>([]);
+  const [chargebackEmployees, setChargebackEmployees] = React.useState<ChargebackEmployeeOption[]>([]);
   const [uploadOpen, setUploadOpen] = React.useState(false);
   const [manualOpen, setManualOpen] = React.useState(false);
   const [editRecord, setEditRecord] = React.useState<SalaryRecord | null>(null);
-  const [bulkOpen, setBulkOpen] = React.useState(false);
   const [payPayableId, setPayPayableId] = React.useState<string | null>(null);
 
   const canImport = hasPermission(user, PERMISSIONS.SALARY_IMPORT);
@@ -137,6 +152,41 @@ export default function SalariesPage() {
       .then(setStores)
       .catch(() => undefined);
   }, [companyId]);
+
+  React.useEffect(() => {
+    if (!companyId) return;
+    api
+      .get<{ id: string; name: string; state?: string | null; employeeNumber?: string }[]>(`/api/employees${queryString({ companyId })}`)
+      .then((rows) => setChargebackEmployees(rows.map((row) => ({ id: row.id, name: row.name, state: row.state ?? null, employeeNumber: row.employeeNumber }))))
+      .catch(() => setChargebackEmployees([]));
+  }, [companyId]);
+
+  const loadChargebacks = React.useCallback(async () => {
+    if (!companyId) return;
+    try {
+      setChargebacks(await api.get<ChargebackRow[]>(`/api/chargebacks${queryString({ companyId, year: year || undefined, month: month || undefined })}`));
+    } catch {
+      setChargebacks([]);
+    }
+  }, [companyId, year, month]);
+
+  React.useEffect(() => {
+    void loadChargebacks();
+  }, [loadChargebacks]);
+
+  React.useEffect(() => {
+    if (refreshKey > 0) void loadChargebacks();
+  }, [refreshKey, loadChargebacks]);
+
+  const updateChargeback = async (id: string, status: string) => {
+    try {
+      await api.patch(`/api/chargebacks/${id}`, { status });
+      toast.success(status === "APPROVED" ? "Chargeback approved" : "Chargeback reversed");
+      await loadChargebacks();
+    } catch (err) {
+      toast.error(formatApiError(err));
+    }
+  };
 
   const load = React.useCallback(async () => {
     if (!companyId) return;
@@ -202,8 +252,8 @@ export default function SalariesPage() {
               <Button variant="secondary" onClick={() => setUploadOpen(true)}>
                 <Upload className="h-4 w-4" strokeWidth={1.5} /> Upload sheet
               </Button>
-              <Button variant="secondary" onClick={() => setBulkOpen(true)}>
-                <Layers className="h-4 w-4" strokeWidth={1.5} /> Add in bulk
+              <Button variant="secondary" onClick={() => setChargebackOpen(true)}>
+                <Plus className="h-4 w-4" strokeWidth={1.5} /> Add chargeback
               </Button>
               <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
                 <Plus className="h-4 w-4" strokeWidth={1.5} /> Add salary
@@ -222,6 +272,55 @@ export default function SalariesPage() {
           <StatCard label="Total net salary" value={<Money cents={data.overview.totalNetSalaryCents} />} tone="success" />
         </div>
       )}
+
+      <Card className="mb-6 overflow-hidden">
+        <CardHeader title="Employee chargebacks" />
+        {chargebacks.length === 0 ? (
+          <p className="px-5 py-6 text-sm text-muted-foreground">No chargebacks for this period.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Employee</Th>
+                  <Th>State</Th>
+                  <Th>Deduction period</Th>
+                  <Th align="right">Amount</Th>
+                  <Th>Status</Th>
+                  <Th align="right">Actions</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {chargebacks.map((row) => (
+                  <tr key={row.id}>
+                    <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.employee.state ?? "-"}</Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                      {MONTH_NAMES[row.deductionMonth - 1]} {row.deductionYear}
+                    </Td>
+                    <Td align="right" className="whitespace-nowrap text-xs tabular-nums">{formatCents(row.amountCents)}</Td>
+                    <Td className="whitespace-nowrap text-xs"><StatusBadge status={row.status} /></Td>
+                    <Td align="right">
+                      <div className="flex justify-end gap-2">
+                        {row.status === "PENDING" && (
+                          <Button size="sm" variant="secondary" onClick={() => updateChargeback(row.id, "APPROVED")}>
+                            Approve
+                          </Button>
+                        )}
+                        {row.status === "APPROVED" && (
+                          <Button size="sm" variant="secondary" onClick={() => updateChargeback(row.id, "REVERSED")}>
+                            Reverse
+                          </Button>
+                        )}
+                      </div>
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+        )}
+      </Card>
 
       <Card className="mb-6 overflow-hidden">
         <CardHeader title="Salary records" />
@@ -277,14 +376,9 @@ export default function SalariesPage() {
                   Clear filters
                 </Button>
               ) : canImport ? (
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button variant="secondary" onClick={() => setBulkOpen(true)}>
-                    Add in bulk
-                  </Button>
-                  <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
-                    Add salary
-                  </Button>
-                </div>
+                <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
+                  Add salary
+                </Button>
               ) : undefined
             }
           />
@@ -416,7 +510,17 @@ export default function SalariesPage() {
         stores={stores}
         editRecord={editRecord}
       />
-      <BulkSalaryModal open={bulkOpen} onClose={() => setBulkOpen(false)} onDone={load} companyId={companyId} stores={stores} />
+      <ChargebackModal
+        open={chargebackOpen}
+        onClose={() => setChargebackOpen(false)}
+        onDone={() => {
+          void loadChargebacks();
+        }}
+        companyId={companyId}
+        employees={chargebackEmployees}
+        defaultYear={year || now.getFullYear()}
+        defaultMonth={month || now.getMonth() + 1}
+      />
       {payPayableId && (
         <PaymentForm
           open={Boolean(payPayableId)}

@@ -246,8 +246,8 @@ export function ManualSalaryModal({
 
   const submit = async (addAnother = false) => {
     setError(null);
-    if (!storeId || !employeeId) {
-      setError("Choose a store and employee.");
+    if (!employeeId) {
+      setError("Choose an employee.");
       return;
     }
     let workingHours: number | null = null;
@@ -308,7 +308,7 @@ export function ManualSalaryModal({
         await api.post("/api/salaries", {
           companyId,
           employeeId,
-          storeId,
+          storeId: storeId || selectedEmployee?.storeId || undefined,
           periodYear,
           periodMonth,
           dueDate: dueDate || null,
