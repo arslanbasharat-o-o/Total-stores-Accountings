@@ -29,7 +29,8 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
     throw new ApiError(403, "You do not have access to this store", "store_forbidden");
   }
   const page = Math.max(1, filters.page ?? 1);
-  const pageSize = Math.min(200, Math.max(1, filters.pageSize ?? 50));
+  const maxPageSize = filters.unreconciledOnly ? 500 : 200;
+  const pageSize = Math.min(maxPageSize, Math.max(1, filters.pageSize ?? 50));
   const accessible = accessibleStoreFilter(user);
   const scopeClauses: Record<string, unknown>[] = [];
   if (accessible.id) scopeClauses.push({ id: accessible.id });
@@ -68,6 +69,7 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
         : {}),
     ...(filters.unreconciledOnly
       ? {
+          ...(!filters.state ? { state: { notIn: ["REVERSED" as const, "FAILED" as const] } } : {}),
           OR: [
             { method: { not: "CASH" as const }, verifiedCents: { lt: prisma.payment.fields.amountCents } },
             { method: "CASH" as const, cashVerifiedCents: { lt: prisma.payment.fields.amountCents } },
@@ -91,7 +93,7 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
       : {}),
   };
 
-  const [rows, total] = await Promise.all([
+  const [rows, total, summaryRows] = await Promise.all([
     prisma.payment.findMany({
       where,
       include: {
@@ -109,7 +111,31 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
       take: pageSize,
     }),
     prisma.payment.count({ where }),
+    prisma.payment.findMany({
+      where,
+      select: {
+        state: true,
+        method: true,
+        amountCents: true,
+        verifiedCents: true,
+        cashVerifiedCents: true,
+      },
+    }),
   ]);
+
+  const activeRows = filters.state
+    ? summaryRows
+    : summaryRows.filter((p) => p.state !== "REVERSED" && p.state !== "FAILED");
+  const totals = {
+    activeCount: activeRows.length,
+    recordedCents: activeRows.reduce((s, p) => s + p.amountCents, 0),
+    verifiedCents: activeRows.reduce((s, p) => s + Math.min(p.amountCents, p.verifiedCents + p.cashVerifiedCents), 0),
+    cashVerifiedCents: activeRows.reduce((s, p) => s + Math.min(p.amountCents, p.cashVerifiedCents), 0),
+    bankVerifiedCents: activeRows.reduce((s, p) => s + Math.min(p.amountCents, p.verifiedCents), 0),
+    waitingCents: activeRows
+      .filter((p) => p.method !== "CASH")
+      .reduce((s, p) => s + Math.max(0, p.amountCents - p.verifiedCents), 0),
+  };
 
   return {
     rows: rows.map((p) => ({
@@ -145,5 +171,6 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
     page,
     pageSize,
     pageCount: Math.max(1, Math.ceil(total / pageSize)),
+    totals,
   };
 }

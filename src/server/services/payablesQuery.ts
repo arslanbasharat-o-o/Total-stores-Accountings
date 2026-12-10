@@ -101,6 +101,8 @@ interface PayableListFilters {
   to?: Date;
   status?: string;
   search?: string;
+  openOnly?: boolean;
+  readyToPayOnly?: boolean;
   page?: number;
   pageSize?: number;
   sort?: string;
@@ -126,13 +128,16 @@ function storeScope(user: AuthUser, storeId?: string, storeState?: string) {
 export async function listPayables(user: AuthUser, filters: PayableListFilters) {
   assertCompanyAccess(user, filters.companyId);
   const page = Math.max(1, filters.page ?? 1);
-  const pageSize = Math.min(200, Math.max(1, filters.pageSize ?? 50));
+  const maxPageSize = filters.openOnly ? 500 : 200;
+  const pageSize = Math.min(maxPageSize, Math.max(1, filters.pageSize ?? 50));
   const hasDateRange = Boolean(filters.from || filters.to);
   const where = {
     companyId: filters.companyId,
     cancelledAt: null,
     store: storeScope(user, filters.storeId, filters.storeState),
     ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
+    ...(filters.openOnly ? { paymentStatus: { in: ["UNPAID" as const, "PARTIALLY_PAID" as const] } } : {}),
+    ...(filters.readyToPayOnly ? { hasAmount: true } : {}),
     ...(hasDateRange
       ? {
           dueDate: {

@@ -89,4 +89,38 @@ describe("state and store report scope", () => {
     expect(inconsistentScope).toEqual([]);
     expect(oklahoma.rows[0].total).toBe(200_000);
   });
+
+  it("includes period-dated recorded and cash-confirmed payments even when paying earlier expenses", async () => {
+    const { recordPayment, verifyCashPayment } = await import("@/server/services/payments");
+    const novRent = await prisma.payable.create({
+      data: {
+        companyId: fixture.companyId,
+        storeId: fixture.storeA.id,
+        categoryId: fixture.categories.RENT,
+        billingYear: 2026,
+        billingMonth: 11,
+        dueDate: new Date("2026-11-01T12:00:00.000Z"),
+        description: "November rent",
+        originalAmountCents: 80_000,
+        totalAmountCents: 80_000,
+      },
+    });
+    const decPayment = await recordPayment(fixture.users.admin.auth, {
+      payableIds: [novRent.id],
+      amountCents: 80_000,
+      paymentDate: new Date("2026-12-05T12:00:00.000Z"),
+      method: "CASH",
+    });
+    await verifyCashPayment(fixture.users.admin.auth, decPayment.id, "Paid cash at store");
+
+    const dash = await getDashboardData(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 12,
+    });
+    expect(dash.metrics.recordedPaymentsCents).toBe(80_000);
+    expect(dash.metrics.recordedPaymentCount).toBe(1);
+    expect(dash.metrics.confirmedRecordedCents).toBe(80_000);
+    expect(dash.metrics.confirmedRecordedCount).toBe(1);
+  });
 });

@@ -2,45 +2,45 @@
 
 ## 1. Product Architecture & Navigation
 
-Every route has one clear job and uses plain, store-staff vocabulary. Exclude redundant workflows (`Regular bills` is merged into **Bills**).
+Every route has one clear job and uses plain, store-staff vocabulary. Exclude redundant workflows (`Regular bills` is merged into **Expenses** `/payables?tab=schedules`).
 
 | Section | Nav label | Route | Purpose |
 | --- | --- | --- | --- |
-| Overview | **Dashboard** | `/dashboard` | Period totals, pending-by-category cards (`Rent`, `Electricity`, `Internet`, `Salaries`, active categories), payment progress, attention queue, and charts. |
-| Overview | **Reports** | `/reports` | Payables report, aging, expense matrix, store profile, comparison, and clean PDF/XLSX exports. |
-| Bills | **Rent** | `/payables?category=RENT` | Rent bills with dedicated Store, Landlord, Landlord Contact, Landlord Bank, Bank Account, Routing, Other Info, Period, Due, Total, Paid, and Remaining columns. |
-| Bills | **Electricity** | `/payables?category=ELECTRICITY` | Electricity bills with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
-| Bills | **Internet** | `/payables?category=INTERNET` | Internet bills with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
-| Bills | **Salaries** | `/salaries` | Add individual or bulk salary records manually, upload payroll spreadsheets (`.xlsx`/`.csv`) with AI-assisted parsing, edit unpaid salaries, and record salary payments. |
-| Bank activity | **Payments** | `/payments` | Record single or bulk payments (selecting Rent, Electricity, Internet, Salaries, or Other to auto-load store/landlord details in plain text), upload proofs, edit, approve, and reverse payments. |
+| Overview | **Dashboard** | `/dashboard` | Period totals, recorded payments, pending-by-category cards (`Rent`, `Electricity`, `Internet`, `Salaries`, active categories), payment progress, attention queue, and charts. |
+| Overview | **Reports** | `/reports` | Expenses report, aging, expense matrix, store profile, comparison, and clean PDF/XLSX exports. |
+| Expenses | **Rent** | `/payables?category=RENT` | Rent records with dedicated Store, Landlord, Landlord Contact, Landlord Bank, Bank Account, Routing, Other Info, Period, Due, Total, Paid, and Remaining columns; updates to store monthly rent automatically sync to active fixed templates and open unpaid current/future rent records. |
+| Expenses | **Electricity** | `/payables?category=ELECTRICITY` | Electricity records with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
+| Expenses | **Internet** | `/payables?category=INTERNET` | Internet records with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
+| Expenses | **Salaries** | `/salaries` | Add individual salary records manually, upload payroll spreadsheets (`.xlsx`/`.csv`) with AI-assisted parsing, edit unpaid salaries, manage chargebacks, and record salary payments with period-filtered totals. |
+| Bank activity | **Payments** | `/payments` | Record single or bulk payments (selecting Rent, Electricity, Internet, Salaries, or Other to auto-load store/landlord details in plain text), view server-aggregated KPI totals (including cash verification), upload proofs, edit, approve, and reverse payments. |
 | Bank activity | **Bank accounts** | `/bank-accounts` | Manage company bank and card accounts (`nickname`, `institution`, `last4`, `type`, `store`, `active`). Dedicated screen; never redirect to Statements. |
-| Bank activity | **Statements** | `/bank-statements` | Upload or manually enter bank statements (`.csv`, `.xlsx`, `.pdf`, or manual transaction rows). |
-| Bank activity | **Match payments** | `/reconciliation` | Match bank statement entries to recorded payments, inspect exceptions, and record missing debits. |
+| Bank activity | **Statements** | `/bank-statements` | Upload or manually enter bank statements (`.csv`, `.xlsx`, `.pdf`, or manual transaction rows) with full period filtering across statements, coverage, and summary KPIs. |
+| Bank activity | **Match payments** | `/reconciliation` | Match bank statement entries to recorded payments, inspect and filter exceptions by bank account, resolve exceptions automatically on match confirmation, and record missing debits. |
 | Stores & team | **Store supplies** | `/supplies` | Manage the supply catalog, place and fulfill store supply orders, and review usage estimates (streamlined order-placement view for store supply users). |
-| Stores & team | **Stores** | `/stores` | Manage stores (single, bulk manual entry, or sheet import), verified U.S. addresses, monthly rent, landlord details, bank details, and utility accounts in readable plain text for authorized roles. |
-| Stores & team | **Employees** | `/employees` | Manage employee profiles (single, bulk manual entry, or sheet import), store assignments, bank/routing details, and pay rates. |
+| Stores & team | **Stores** | `/stores` | Manage stores, verified U.S. addresses, monthly rent, landlord details, bank details, and utility accounts in readable plain text for authorized roles. |
+| Stores & team | **Employees** | `/employees` | Manage employee profiles, store assignments, bank/routing details, and pay rates. |
 | System | **Settings** | `/settings` | Workspace rules, security controls, AI provider integration, user access, and data reset. |
 
-`/payables` also hosts **All bills** and **Schedules** tabs; `/recurring` permanently redirects to `/payables?tab=schedules`.
+`/payables` also supports category-filtered expense views and **Schedules**; `/recurring` permanently redirects to `/payables?tab=schedules`.
 
 ---
 
 ## 2. Key Screen Specifications
 
 ### Dashboard (`/dashboard`)
-- **Top summary row**: `Bills this period`, `Payments recorded`, `Payments confirmed`, `Still to pay`.
-- **Category pending cards**: Show `Rent`, `Electricity`, `Internet`, `Salaries`, plus any active category with bills in the selected period. Display pending (unpaid remaining) amount, pending vs total bill count, and link directly to `/payables?categoryId=...`.
-- **Payment progress & type breakdown**: Show `All bills`, `Rent`, `Electricity`, `Internet`, and `Salaries`.
+- **Top summary row**: `Expenses this period`, `Payments recorded`, `Payments confirmed`, `Still to pay`. `Payments recorded` and `Payments confirmed` count non-reversed payments dated within the selected period as well as settled period obligations so payment activity updates KPI cards accurately across periods.
+- **Category pending cards**: Show `Rent`, `Electricity`, `Internet`, `Salaries`, plus any active category with records in the selected period. Display pending (unpaid remaining) amount, pending vs total record count, and link directly to `/payables?categoryId=...`.
+- **Payment progress & type breakdown**: Show `All expenses`, `Rent`, `Electricity`, `Internet`, and `Salaries`.
 
-### Bills (`/payables` — Rent, Electricity, Internet, All bills, Schedules)
-- **Tabs**: `Rent`, `Electricity`, `Internet`, `Salaries`, `All bills`, and `Schedules` (managing recurring templates and "Create bills for month").
+### Expenses (`/payables` — Rent, Electricity, Internet, All expenses, Schedules)
+- **Tabs**: `Rent`, `Electricity`, `Internet`, `Salaries`, and **Schedules** (managing recurring templates and "Create monthly expenses"). Selecting another category or "All categories" displays generic expense columns.
 - **Rent table columns**: `Store`, `Landlord`, `Landlord contact`, `Landlord bank`, `Landlord bank account`, `Routing`, `Other info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
 - **Electricity / Internet table columns**: `Store`, `Provider`, `Account #`, `Login / Info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
-- **All bills table columns**: `Store`, `Category`, `Landlord / Payee`, `Bank / Account`, `Other info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
+- **All / other expense table columns**: `Store`, `Category`, `Landlord / Payee`, `Bank / Account`, `Other info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
 
-### Record Payment (`/payments` & Bills Actions)
-- Replace generic bill/expense mode switching with a clear **Payment for** category picker (`All open bills`, `Rent`, `Electricity`, `Internet`, `Salaries`, `Other`).
-- Selecting a bill or store automatically pulls up saved Landlord / Utility / Operating Bank details in clear readable text inputs (`type="text"`), never masked password dots for authorized users.
+### Record Payment (`/payments` & Expense Actions)
+- Replace generic bill/expense mode switching with a clear **Payment for** category picker (`All open expenses`, `Rent`, `Electricity`, `Internet`, `Salaries`, `Other`), backed by `openOnly` server filtering so open items are never truncated.
+- Selecting an expense or store automatically pulls up saved Landlord / Utility / Operating Bank details in clear readable text inputs (`type="text"`), never masked password dots for authorized users.
 
 ### Bank Accounts (`/bank-accounts`) vs Statements (`/bank-statements`) vs Match Payments (`/reconciliation`)
 - **Bank accounts**: Create, view, and update company bank accounts without uploading a statement first; provide a direct **Statements** link filtered to each account.

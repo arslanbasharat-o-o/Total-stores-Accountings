@@ -39,6 +39,7 @@ interface BankAccount {
   institution: string;
   last4: string;
   type: string;
+  storeId?: string | null;
 }
 
 interface MatchRow {
@@ -72,7 +73,11 @@ interface ExceptionRow {
   severity: string;
   status: string;
   title: string;
+  description?: string | null;
   amountCents: number | null;
+  store?: { id: string; name: string } | null;
+  payment?: { id: string; reference: string; bankAccountId: string | null } | null;
+  bankTransaction?: (UnmatchedTx & { bankAccountId: string }) | null;
 }
 
 const SEVERITY_LABELS: Record<string, string> = {
@@ -204,9 +209,20 @@ export default function ReconciliationPage() {
     );
   });
   const filteredExceptions = (data?.exceptions ?? []).filter((e) => {
+    if (bankAccountId) {
+      const matchesAccount =
+        e.bankTransaction?.bankAccountId === bankAccountId ||
+        e.bankTransaction?.bankAccount?.id === bankAccountId ||
+        e.payment?.bankAccountId === bankAccountId;
+      if (!matchesAccount) return false;
+    }
     if (!q) return true;
     return (
       e.title.toLowerCase().includes(q) ||
+      (e.description ?? "").toLowerCase().includes(q) ||
+      (e.store?.name ?? "").toLowerCase().includes(q) ||
+      (e.payment?.reference ?? "").toLowerCase().includes(q) ||
+      (e.bankTransaction?.description ?? "").toLowerCase().includes(q) ||
       (EXCEPTION_TYPE_LABELS[e.type] ?? e.type).toLowerCase().includes(q)
     );
   });
@@ -463,26 +479,57 @@ export default function ReconciliationPage() {
                 <tr>
                   <Th>Priority</Th>
                   <Th>Title</Th>
+                  <Th>Store / Account</Th>
                   <Th>Type</Th>
                   <Th align="right">Amount</Th>
                   <Th>Status</Th>
+                  {hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && <Th align="right">Actions</Th>}
                 </tr>
               </thead>
               <tbody>
-                {filteredExceptions.map((e) => (
-                  <tr key={e.id}>
-                    <Td>
-                      <StatusBadge
-                        status={e.severity === "CRITICAL" || e.severity === "HIGH" ? "FAILED" : e.severity === "MEDIUM" ? "PENDING" : "LOW"}
-                        label={SEVERITY_LABELS[e.severity] ?? e.severity}
-                      />
-                    </Td>
-                    <Td className="text-xs font-medium text-foreground">{e.title}</Td>
-                    <Td className="text-xs text-muted-foreground">{EXCEPTION_TYPE_LABELS[e.type] ?? e.type}</Td>
-                    <Td align="right">{e.amountCents ? formatCents(e.amountCents) : "-"}</Td>
-                    <Td><StatusBadge status={e.status} /></Td>
-                  </tr>
-                ))}
+                {filteredExceptions.map((e) => {
+                  const openTx = e.bankTransaction && e.bankTransaction.reconciledCents < e.bankTransaction.debitCents
+                    ? e.bankTransaction
+                    : null;
+                  return (
+                    <tr key={e.id}>
+                      <Td>
+                        <StatusBadge
+                          status={e.severity === "CRITICAL" || e.severity === "HIGH" ? "FAILED" : e.severity === "MEDIUM" ? "PENDING" : "LOW"}
+                          label={SEVERITY_LABELS[e.severity] ?? e.severity}
+                        />
+                      </Td>
+                      <Td className="max-w-[300px] text-xs">
+                        <p className="font-medium text-foreground">{e.title}</p>
+                        {e.description && (
+                          <p className="mt-0.5 line-clamp-2 break-words text-muted-foreground">{e.description}</p>
+                        )}
+                      </Td>
+                      <Td className="text-xs text-muted-foreground">
+                        {e.store?.name ?? e.bankTransaction?.bankAccount?.nickname ?? "-"}
+                      </Td>
+                      <Td className="whitespace-nowrap text-xs text-muted-foreground">{EXCEPTION_TYPE_LABELS[e.type] ?? e.type}</Td>
+                      <Td align="right">{e.amountCents ? formatCents(e.amountCents) : "-"}</Td>
+                      <Td><StatusBadge status={e.status} /></Td>
+                      {hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && (
+                        <Td align="right">
+                          {openTx ? (
+                            <div className="flex justify-end gap-1">
+                              <Button size="sm" variant="secondary" onClick={() => setAction({ type: "missing", tx: openTx })}>
+                                Record payment
+                              </Button>
+                              <Button size="sm" variant="ghost" onClick={() => setAction({ type: "manual", tx: openTx })}>
+                                Manual match
+                              </Button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">-</span>
+                          )}
+                        </Td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </Table>
           )}
@@ -512,28 +559,44 @@ function ReconActionModal({
   const [payableId, setPayableId] = React.useState("");
   const [paymentId, setPaymentId] = React.useState("");
   const [method, setMethod] = React.useState("ACH");
-  const [payables, setPayables] = React.useState<{ id: string; storeName: string; description: string; outstandingCents: number; }[]>([]);
-  const [payments, setPayments] = React.useState<{ id: string; reference: string; amountCents: number; verifiedCents: number; bankAccountId: string | null; }[]>([]);
+  const [payables, setPayables] = React.useState<{ id: string; storeName: string; category: string; billingPeriod: string; description: string; outstandingCents: number; }[]>([]);
+  const [payments, setPayments] = React.useState<{ id: string; reference: string; paymentDate: string; method: string; state: string; vendor: string | null; employee: string | null; amountCents: number; verifiedCents: number; bankAccountId: string | null; }[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (action.type === "reverse") return;
+    const storeScope = action.type === "missing" ? action.tx.bankAccount.storeId ?? undefined : undefined;
     Promise.all([
-      api.get<{ rows: { id: string; storeName: string; description: string; outstandingCents: number; hasAmount: boolean; status: string; }[]; }>(
-        `/api/payables${queryString({ companyId, pageSize: 200 })}`,
+      api.get<{ rows: { id: string; storeName: string; category: string; billingPeriod: string; description: string; outstandingCents: number; hasAmount: boolean; status: string; }[]; }>(
+        `/api/payables${queryString({ companyId, storeId: storeScope, openOnly: "true", readyToPayOnly: "true", pageSize: 500 })}`,
       ),
-      api.get<{ rows: { id: string; reference: string; amountCents: number; verifiedCents: number; bankAccountId: string | null; }[]; }>(
-        `/api/payments${queryString({ companyId, pageSize: 200 })}`,
+      api.get<{ rows: { id: string; reference: string; paymentDate: string; method: string; state: string; vendor: string | null; employee: string | null; amountCents: number; verifiedCents: number; bankAccountId: string | null; }[]; }>(
+        `/api/payments${queryString({ companyId, unreconciled: "true", pageSize: 500 })}`,
       ),
     ])
       .then(([p, pay]) => {
         setPayables(
           p.rows
             .filter((r) => r.hasAmount && r.outstandingCents > 0 && r.status !== "CANCELLED")
-            .map((r) => ({ id: r.id, storeName: r.storeName, description: r.description, outstandingCents: r.outstandingCents })),
+            .map((r) => ({
+              id: r.id,
+              storeName: r.storeName,
+              category: r.category,
+              billingPeriod: r.billingPeriod,
+              description: r.description,
+              outstandingCents: r.outstandingCents,
+            })),
         );
-        setPayments(pay.rows.filter((r) => r.amountCents - r.verifiedCents > 0));
+        setPayments(
+          pay.rows.filter(
+            (r) =>
+              r.state !== "REVERSED" &&
+              r.state !== "FAILED" &&
+              r.method !== "CASH" &&
+              r.amountCents - r.verifiedCents > 0,
+          ),
+        );
       })
       .catch(() => undefined);
   }, [action, companyId]);
@@ -548,7 +611,7 @@ function ReconActionModal({
         if (note.trim().length < 3) throw new Error("A reversal reason is required");
         await api.post(`/api/reconciliation/matches/${action.match.id}/reverse`, { reason: note });
       } else if (action.type === "missing") {
-        if (!payableId) throw new Error("Select the bill this bank payment covers");
+        if (!payableId) throw new Error("Select the expense this bank payment covers");
         if (note.trim().length < 3) throw new Error("Review notes are required");
         await api.post("/api/reconciliation/missing-payment", {
           payableId,
@@ -607,7 +670,7 @@ function ReconActionModal({
       <div className="space-y-3">
         {error && <Alert tone="error">{error}</Alert>}
         {action.type === "reverse" && (
-          <Alert tone="warning">This removes the statement match and reopens the bill.</Alert>
+          <Alert tone="warning">This removes the statement match and reopens the expense.</Alert>
         )}
         {tx && (
           <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm shadow-neu-inset">
@@ -621,12 +684,12 @@ function ReconActionModal({
 
         {action.type === "missing" && (
           <>
-            <Field label="Bill">
+            <Field label="Expense">
               <Select value={payableId} onChange={(e) => setPayableId(e.target.value)}>
-                <option value="">Select a bill…</option>
+                <option value="">Select an expense…</option>
                 {payables.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.storeName} · {p.description} · {formatCents(p.outstandingCents)}
+                    {p.storeName} · {p.category} · {p.billingPeriod} · {p.description} · {formatCents(p.outstandingCents)}
                   </option>
                 ))}
               </Select>
@@ -637,11 +700,13 @@ function ReconActionModal({
               </Field>
               <Field label="Method">
                 <Select value={method} onChange={(e) => setMethod(e.target.value)}>
-                  {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
+                  {Object.entries(PAYMENT_METHOD_LABELS)
+                    .filter(([value]) => value !== "CASH")
+                    .map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
                 </Select>
               </Field>
             </div>
@@ -657,7 +722,8 @@ function ReconActionModal({
                   .filter((p) => !p.bankAccountId || p.bankAccountId === tx?.bankAccount.id)
                   .map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.reference} · {formatCents(p.amountCents - p.verifiedCents)} unmatched
+                      {p.reference} · {formatDate(p.paymentDate)} · {PAYMENT_METHOD_LABELS[p.method] ?? p.method}
+                      {p.vendor || p.employee ? ` · ${p.vendor ?? p.employee}` : ""} · {formatCents(p.amountCents - p.verifiedCents)} unmatched
                     </option>
                   ))}
               </Select>

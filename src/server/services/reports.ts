@@ -159,6 +159,66 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
   const unmatchedBank = bankTx.filter((t) => t.reconciledCents < t.debitCents);
   const unmatchedBankValue = unmatchedBank.reduce((s, t) => s + (t.debitCents - t.reconciledCents), 0);
 
+  const periodStoreScope = scopedStore(user, filters.storeId, filters.state);
+  const periodPayments = await prisma.payment.findMany({
+    where: {
+      companyId: filters.companyId,
+      state: { notIn: ["REVERSED", "FAILED"] },
+      paymentDate: { gte: monthStart, lte: monthEnd },
+      ...(filters.bankAccountId ? { bankAccountId: filters.bankAccountId } : {}),
+      allocations: {
+        some: {
+          payable: {
+            cancelledAt: null,
+            store: periodStoreScope,
+            ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
+          },
+        },
+        every: {
+          payable: {
+            store: periodStoreScope,
+          },
+        },
+      },
+    },
+    select: {
+      id: true,
+      amountCents: true,
+      verifiedCents: true,
+      cashVerifiedCents: true,
+      allocations: {
+        select: {
+          amountCents: true,
+          payable: { select: { categoryId: true } },
+        },
+      },
+    },
+  });
+
+  let recordedPaymentsCents = 0;
+  let recordedPaymentCount = 0;
+  let confirmedRecordedCents = 0;
+  let confirmedRecordedCount = 0;
+  for (const payment of periodPayments) {
+    if (filters.categoryId) {
+      const categoryAmount = payment.allocations
+        .filter((allocation) => allocation.payable.categoryId === filters.categoryId)
+        .reduce((sum, allocation) => sum + allocation.amountCents, 0);
+      if (categoryAmount <= 0) continue;
+      recordedPaymentCount += 1;
+      recordedPaymentsCents += categoryAmount;
+      const verified = Math.min(payment.amountCents, payment.verifiedCents + payment.cashVerifiedCents);
+      confirmedRecordedCents += payment.amountCents > 0 ? Math.round((verified * categoryAmount) / payment.amountCents) : 0;
+      if (verified >= payment.amountCents && payment.amountCents > 0) confirmedRecordedCount += 1;
+    } else {
+      recordedPaymentCount += 1;
+      recordedPaymentsCents += payment.amountCents;
+      const verified = Math.min(payment.amountCents, payment.verifiedCents + payment.cashVerifiedCents);
+      confirmedRecordedCents += verified;
+      if (verified >= payment.amountCents && payment.amountCents > 0) confirmedRecordedCount += 1;
+    }
+  }
+
   const rent = payables.filter((p) => p.categoryId === rentCat?.id);
   const electricity = payables.filter((p) => p.categoryId === electricityCat?.id);
   const internet = payables.filter((p) => p.categoryId === internetCat?.id);
@@ -322,6 +382,10 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
       overpaidCents,
       unmatchedBankCount: unmatchedBank.length,
       unmatchedBankValue,
+      recordedPaymentsCents,
+      recordedPaymentCount,
+      confirmedRecordedCents,
+      confirmedRecordedCount,
       salaryObligationsCents: salaries.reduce((s, p) => s + p.totalAmountCents, 0),
       rentObligationsCents: rent.reduce((s, p) => s + p.totalAmountCents, 0),
       storesCount,
@@ -718,6 +782,13 @@ export async function getReconciliationOverview(user: AuthUser, companyId: strin
     prisma.reconciliationMatch.findMany({
       where: {
         bankTransaction: { bankAccount: { companyId, ...scopedBanks } },
+        NOT: {
+          status: "SUGGESTED",
+          OR: [
+            { bankTransaction: { status: { in: ["RECONCILED", "EXCLUDED"] } } },
+            { payment: { state: { in: ["REVERSED", "FAILED"] } } },
+          ],
+        },
         ...(restrictedByStore
           ? {
               OR: [
@@ -744,7 +815,12 @@ export async function getReconciliationOverview(user: AuthUser, companyId: strin
         status: { in: ["OPEN", "IN_REVIEW", "REOPENED"] },
         ...(restrictedByStore ? { OR: [{ storeId: { in: user.storeIds } }] } : {}),
       },
-      include: { store: true, payable: true, payment: true, bankTransaction: true },
+      include: {
+        store: true,
+        payable: true,
+        payment: true,
+        bankTransaction: { include: { bankAccount: true } },
+      },
       orderBy: [{ severity: "desc" }, { identifiedAt: "desc" }],
       take: 200,
     }),

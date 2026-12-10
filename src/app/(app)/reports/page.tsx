@@ -292,7 +292,7 @@ export default function ReportsPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <TabNav
           tabs={[
-            { key: "payables", label: "Bills" },
+            { key: "payables", label: "Expenses" },
             { key: "aging", label: "Past due" },
             { key: "matrix", label: "By category" },
             { key: "comparison", label: "Month by month" },
@@ -396,7 +396,7 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
   return (
     <>
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
-        <StatCard label="Bills" value={data.summary.count} />
+        <StatCard label="Expenses" value={data.summary.count} />
         <StatCard label="Total" value={<Money cents={data.summary.total} />} />
         <StatCard label="Recorded paid" value={<Money cents={data.summary.paid} />} />
         <StatCard label="Confirmed in bank" value={<Money cents={data.summary.verified} />} tone="success" />
@@ -404,13 +404,13 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
       </div>
       <Card className="overflow-hidden">
         {data.rows.length === 0 ? (
-          <EmptyState title="No bills for this period" />
+          <EmptyState title="No expenses for this period" />
         ) : (
           <Table>
             <thead>
               <tr>
                 <Th>Store</Th>
-                <Th>Bill</Th>
+                <Th>Expense</Th>
                 <Th>Category</Th>
                 <Th>Vendor</Th>
                 <Th>Employee</Th>
@@ -625,7 +625,7 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
           tone="danger"
         />
         <StatCard label="Confirmed in bank" value={<Money cents={data.summary.verifiedCents} />} tone="success" />
-        <StatCard label="Bills" value={data.summary.payableCount} />
+        <StatCard label="Expenses" value={data.summary.payableCount} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -669,14 +669,14 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
       </div>
 
       <Card className="overflow-hidden">
-        <CardHeader title="Recurring bill schedules" />
+        <CardHeader title="Recurring expense schedules" />
         {data.store.recurring.length === 0 ? (
           <EmptyState title="No recurring schedules" />
         ) : (
           <Table>
             <thead>
               <tr>
-                <Th>Bill</Th>
+                <Th>Schedule</Th>
                 <Th>Category</Th>
                 <Th>Vendor</Th>
               </tr>

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withApi, requireApiUser, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
+import { resolveDateBounds } from "@/lib/dates";
 import { hasPermission } from "@/lib/auth/access";
 import { prisma } from "@/lib/db";
 import { getNumberSetting } from "@/lib/settings";
@@ -25,9 +26,8 @@ export const POST = withApi(async (req) => {
     throw new ApiError(400, "bankAccountId, periodStart and periodEnd are required", "invalid");
   }
   const bankAccount = await assertStatementUploadAccount(user, bankAccountId);
-  const periodStart = new Date(periodStartRaw);
-  const periodEnd = new Date(periodEndRaw);
-  if (Number.isNaN(periodStart.getTime()) || Number.isNaN(periodEnd.getTime()) || periodEnd < periodStart) {
+  const { from: periodStart, to: periodEnd } = resolveDateBounds(periodStartRaw, periodEndRaw);
+  if (!periodStart || !periodEnd || periodEnd < periodStart) {
     throw new ApiError(400, "Invalid statement period", "invalid_period");
   }
   const { fileName, buffer } = await fileFromForm(form, "file", maxMb);
