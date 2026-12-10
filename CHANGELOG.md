@@ -32,7 +32,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Removed
 
-- Remove unused bulk-entry API routes (`/api/payables/bulk`, `/api/stores/bulk`, `/api/employees/bulk`), unused `BulkSalaryModal` UI component, and dead `canManageStoreBusinessDetails` and `approvedChargebackCents` helpers.
+- Remove unused bulk-entry API routes (`/api/payables/bulk`, `/api/stores/bulk`, `/api/employees/bulk`), unused `BulkSalaryModal` UI component, `salaryOverview`, `canManageStoreBusinessDetails`, and `approvedChargebackCents` helpers.
 
 ### Changed
 
