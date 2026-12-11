@@ -162,7 +162,7 @@ export default function ReportsPage() {
     if (!companyId) return;
     Promise.all([
       api.get<Option[]>(`/api/stores${queryString({ companyId })}`),
-      api.get<Option[]>("/api/categories"),
+      api.get<Option[]>("/api/categories?active=true"),
     ])
       .then(([s, c]) => {
         setStores(s);

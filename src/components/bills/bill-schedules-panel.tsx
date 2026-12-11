@@ -199,7 +199,7 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
     if (!companyId) return;
     Promise.all([
       api.get<StoreOption[]>(`/api/stores?companyId=${companyId}`).catch(() => []),
-      api.get<CategoryOption[]>("/api/categories").catch(() => []),
+      api.get<CategoryOption[]>("/api/categories?active=true").catch(() => []),
       api.get<VendorOption[]>(`/api/vendors?companyId=${companyId}`).catch(() => []),
       api.get<BankAccountOption[]>(`/api/bank-accounts?companyId=${companyId}`).catch(() => []),
     ])

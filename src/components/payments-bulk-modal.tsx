@@ -88,7 +88,7 @@ export function BulkPaymentsModal({
     setAmounts({});
     setRefs({});
     Promise.all([
-      api.get<CategoryItem[]>("/api/categories"),
+      api.get<CategoryItem[]>("/api/categories?active=true"),
       api.get<BankAccountItem[]>(`/api/bank-accounts${queryString({ companyId })}`),
       api.get<{ rows: OpenPayableItem[] }>(`/api/payables${queryString({ companyId, openOnly: "true", readyToPayOnly: "true", pageSize: 500 })}`),
     ])
