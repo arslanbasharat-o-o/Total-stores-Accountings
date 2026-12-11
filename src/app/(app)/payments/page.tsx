@@ -192,7 +192,7 @@ export default function PaymentsPage() {
     Promise.all([
       api.get<StoreFilterOption[]>(`/api/stores${queryString({ companyId })}`),
       api.get<BankAccountOption[]>(`/api/bank-accounts${queryString({ companyId })}`),
-      api.get<CategoryOption[]>("/api/categories"),
+      api.get<CategoryOption[]>("/api/categories?active=true"),
     ])
       .then(([s, a, c]) => {
         setStores(s);

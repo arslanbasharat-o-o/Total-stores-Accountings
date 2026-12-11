@@ -29,6 +29,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Add one-time employee details links so admins can share a seven-day onboarding URL for name confirmation, payroll details, and encrypted bank updates.
 - Add current example tabs, dropdown validations, and clearer instructions to entity and salary sample workbooks.
 - Add due/overdue payable notifications and a mark-all-read action to the notification center.
+- Keep only Rent, Electricity, Internet, and Salaries visible as active expense tabs while preserving Schedules and inactive historical categories.
 - Surface open unpaid **Bills to pay** directly on the **Payments** tab with one-click **Record payment** buttons that pre-select the bill and prompt right away for payment details, and move bill selection above optional memo/proof fields.
 
 ### Changed
