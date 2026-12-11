@@ -254,7 +254,7 @@ export default function SettingsPage() {
       {!canManage && <Alert tone="info" className="mb-4">View-only access</Alert>}
 
       <div className="mb-5">
-        <TabNav tabs={tabs} active={activeArea} onChange={(key) => setActiveArea(key as SettingsArea)} />
+        <TabNav tabs={tabs} active={activeArea} onChange={(key) => setActiveArea(key as SettingsArea)} persistKey="settings.tab" />
       </div>
 
       {activeArea === "general" && (

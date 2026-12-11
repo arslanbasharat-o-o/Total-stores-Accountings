@@ -581,6 +581,57 @@ export async function cancelPayable(user: AuthUser, payableId: string, reason: s
   });
 }
 
+/**
+ * Remove an expense only when it has no payment or reconciliation history.
+ * Payments remain reversible ledger records, and linked expenses remain
+ * cancellable, so this operation cannot erase financial history.
+ */
+export async function deletePayable(user: AuthUser, payableId: string, reason: string) {
+  if (!hasPermission(user, PERMISSIONS.PAYABLE_DELETE)) throw new ApiError(403, "You do not have permission to delete payables", "forbidden");
+  if (reason.trim().length < 3) throw new ApiError(400, "A deletion reason is required", "invalid");
+
+  const payable = await prisma.payable.findUnique({ where: { id: payableId } });
+  if (!payable) throw new ApiError(404, "Payable not found", "not_found");
+  assertPayableAccess(user, payable);
+
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-payable:${payableId}`})) IS NOT NULL AS locked`;
+    const current = await tx.payable.findUnique({ where: { id: payableId } });
+    if (!current) throw new ApiError(404, "Payable not found", "not_found");
+    assertPayableAccess(user, current);
+
+    const [paymentAllocations, reconciliationAllocations, reconciliationMatches] = await Promise.all([
+      tx.paymentAllocation.count({ where: { payableId } }),
+      tx.reconciliationAllocation.count({ where: { payableId } }),
+      tx.reconciliationMatch.count({ where: { payableId } }),
+    ]);
+    if (paymentAllocations || reconciliationAllocations || reconciliationMatches) {
+      throw new ApiError(409, "This expense has payment or bank-matching history. Reverse or cancel it instead of deleting it.", "linked_history");
+    }
+    if (current.salaryRecordId) {
+      throw new ApiError(409, "Salary-linked expenses must be managed from Salaries", "salary_linked");
+    }
+    if (current.recurringTemplateId) {
+      throw new ApiError(409, "Recurring expenses must be managed from Schedules", "recurring_linked");
+    }
+
+    await tx.payable.delete({ where: { id: payableId } });
+    await writeAudit(
+      {
+        userId: user.id,
+        userEmail: user.email,
+        action: "PAYABLE_DELETED",
+        entityType: "Payable",
+        entityId: payableId,
+        before: current,
+        reason,
+      },
+      tx,
+    );
+    return { id: payableId };
+  });
+}
+
 export interface GenerateResult {
   created: number;
   skippedExisting: number;

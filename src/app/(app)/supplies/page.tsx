@@ -17,12 +17,16 @@ import {
   Card,
   CardHeader,
   DataTable,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   EmptyState,
   Field,
   Input,
   LoadingBlock,
   Modal,
   PageHeader,
+  RowActions,
   Select,
   StatCard,
   StatusBadge,
@@ -300,31 +304,25 @@ export default function SuppliesPage() {
             header: "Actions",
             enableSorting: false,
             enableHiding: false,
-            meta: { align: "right" as const },
+            meta: { align: "right" as const, width: "4rem" },
             cell: ({ row }: { row: { original: Order } }) =>
               row.original.status === "SUBMITTED" ? (
-                <div className="flex min-w-[150px] flex-wrap justify-end gap-1">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setDialogError("");
-                      setReview({ id: row.original.id, status: "FULFILLED" });
-                    }}
-                  >
-                    Fulfill
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setDialogError("");
-                      setReview({ id: row.original.id, status: "CANCELLED" });
-                    }}
-                  >
+                <RowActions label={`Open actions for ${row.original.store.name} order`}>
+                  <DropdownMenuLabel>Order actions</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => {
+                    setDialogError("");
+                    setReview({ id: row.original.id, status: "FULFILLED" });
+                  }}>
+                    Fulfill order
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => {
+                    setDialogError("");
+                    setReview({ id: row.original.id, status: "CANCELLED" });
+                  }} className="text-danger focus:bg-destructive/10 focus:text-danger">
                     Cancel order
-                  </Button>
-                </div>
+                  </DropdownMenuItem>
+                </RowActions>
               ) : (
                 <span className="text-xs text-muted-foreground">-</span>
               ),
@@ -580,7 +578,7 @@ export default function SuppliesPage() {
                     <Th align="right">Open requested</Th>
                     <Th align="right">Fulfilled this month</Th>
                     <Th align="right">Total ordered</Th>
-                    {manage && <Th align="right">Actions</Th>}
+                    {manage && <Th align="right" className="w-16">Actions</Th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -605,13 +603,11 @@ export default function SuppliesPage() {
                         </Td>
                         {manage && (
                           <Td align="right">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => openDialog("item", entry)}
-                            >
-                              Edit
-                            </Button>
+                            <RowActions label={`Open actions for ${entry.name}`}>
+                              <DropdownMenuLabel>Catalog actions</DropdownMenuLabel>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem onSelect={() => openDialog("item", entry)}>Edit supply</DropdownMenuItem>
+                            </RowActions>
                           </Td>
                         )}
                       </tr>

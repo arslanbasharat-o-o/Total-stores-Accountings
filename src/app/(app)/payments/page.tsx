@@ -7,10 +7,11 @@ import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Layers, Plus } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
-import { formatCents } from "@/lib/money";
+import { formatCents, parseAmountToCents } from "@/lib/money";
 import { formatDate, toDateInput } from "@/lib/dates";
 import { PERMISSIONS, PAYMENT_METHOD_LABELS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
+import { usePersistedState } from "@/lib/use-persisted-state";
 import { useApp } from "@/components/providers";
 import { OptionalPeriodPicker } from "@/components/period-picker";
 import { PaymentForm } from "@/components/payment-form";
@@ -23,6 +24,9 @@ import {
   CardHeader,
   DataTable,
   DatePicker,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   Field,
   Input,
   LoadingBlock,
@@ -30,10 +34,12 @@ import {
   Money,
   PageHeader,
   Pagination,
+  RowActions,
   Select,
   StatCard,
   StatusBadge,
   Table,
+  TabNav,
   Td,
   Textarea,
   Th,
@@ -85,10 +91,18 @@ interface BankAccountOption {
   last4: string;
 }
 
+interface CategoryOption {
+  id: string;
+  name: string;
+  code?: string;
+}
+
 interface OpenBillRow {
   id: string;
   storeName: string;
+  categoryId: string;
   category: string;
+  categoryCode: string;
   description: string;
   billingPeriod: string;
   dueDate: string;
@@ -98,10 +112,29 @@ interface OpenBillRow {
   status: string;
 }
 
+interface OpenBillsResponse {
+  rows: OpenBillRow[];
+  total: number;
+  totals?: { total: number; outstanding: number; awaiting: number };
+}
+
+type PaymentView = "to-pay" | "recorded";
+
 function StateBadge({ state, approvalStatus }: { state: string; approvalStatus: string; }) {
   const label = state === "RECORDED" && approvalStatus === "PENDING" ? "Pending approval" : undefined;
   return <StatusBadge status={state} label={label} />;
 }
+
+const OPEN_BILL_STATUS_OPTIONS = [
+  { value: "", label: "All open statuses" },
+  { value: "AWAITING_AMOUNT", label: "Waiting for amount" },
+  { value: "UPCOMING", label: "Upcoming" },
+  { value: "DUE", label: "Due" },
+  { value: "OVERDUE", label: "Overdue" },
+  { value: "PARTIALLY_PAID", label: "Partially paid" },
+  { value: "AWAITING_BANK_CLEARANCE", label: "Waiting for bank" },
+  { value: "CASH_EVIDENCE_VERIFIED", label: "Cash confirmed" },
+];
 
 export default function PaymentsPage() {
   const { companyId, user, refreshKey } = useApp();
@@ -111,37 +144,59 @@ export default function PaymentsPage() {
 
   const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
   const [accounts, setAccounts] = React.useState<BankAccountOption[]>([]);
-  const [storeState, setStoreState] = React.useState("");
-  const [storeId, setStoreId] = React.useState("");
-  const [method, setMethod] = React.useState("");
-  const [state, setState] = React.useState("");
-  const [bankAccountId, setBankAccountId] = React.useState("");
-  const [search, setSearch] = React.useState("");
-  const [unreconciled, setUnreconciled] = React.useState(false);
-  const [year, setYear] = React.useState<number | "">("");
-  const [month, setMonth] = React.useState<number | "">("");
-  const [dateFrom, setDateFrom] = React.useState("");
-  const [dateTo, setDateTo] = React.useState("");
-  const [page, setPage] = React.useState(1);
+  const [categories, setCategories] = React.useState<CategoryOption[]>([]);
+  const [activeView, setActiveView] = usePersistedState<PaymentView>("payments.view", "to-pay");
+  const [storeState, setStoreState] = usePersistedState("payments.storeState", "");
+  const [storeId, setStoreId] = usePersistedState("payments.storeId", "");
+  const [method, setMethod] = usePersistedState("payments.method", "");
+  const [state, setState] = usePersistedState("payments.state", "");
+  const [bankAccountId, setBankAccountId] = usePersistedState("payments.bankAccountId", "");
+  const [search, setSearch] = usePersistedState("payments.search", "");
+  const [unreconciled, setUnreconciled] = usePersistedState("payments.unreconciled", false);
+  const [year, setYear] = usePersistedState<number | "">("payments.year", "");
+  const [month, setMonth] = usePersistedState<number | "">("payments.month", "");
+  const [dateFrom, setDateFrom] = usePersistedState("payments.dateFrom", "");
+  const [dateTo, setDateTo] = usePersistedState("payments.dateTo", "");
+  const [page, setPage] = usePersistedState("payments.page", 1);
+
+  const [payableStoreState, setPayableStoreState] = usePersistedState("payments.expenses.storeState", "");
+  const [payableStoreId, setPayableStoreId] = usePersistedState("payments.expenses.storeId", "");
+  const [payableCategoryId, setPayableCategoryId] = usePersistedState("payments.expenses.categoryId", "");
+  const [payableStatus, setPayableStatus] = usePersistedState("payments.expenses.status", "");
+  const [payableSearch, setPayableSearch] = usePersistedState("payments.expenses.search", "");
+  const [payableYear, setPayableYear] = usePersistedState<number | "">("payments.expenses.year", "");
+  const [payableMonth, setPayableMonth] = usePersistedState<number | "">("payments.expenses.month", "");
+  const [payableDateFrom, setPayableDateFrom] = usePersistedState("payments.expenses.dateFrom", "");
+  const [payableDateTo, setPayableDateTo] = usePersistedState("payments.expenses.dateTo", "");
 
   const [recordOpen, setRecordOpen] = React.useState(false);
   const [bulkOpen, setBulkOpen] = React.useState(false);
   const [paymentForBillId, setPaymentForBillId] = React.useState<string | null>(null);
   const [openBills, setOpenBills] = React.useState<OpenBillRow[]>([]);
+  const [openBillsData, setOpenBillsData] = React.useState<OpenBillsResponse | null>(null);
   const [action, setAction] = React.useState<{ type: "approve" | "reverse" | "cash" | "detail" | "edit"; row: PaymentRow; } | null>(null);
 
   const canEditDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
   const canCreate = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
+  const canEditPayment = hasPermission(user, PERMISSIONS.PAYMENT_EDIT);
+  const canViewPayables = hasPermission(user, PERMISSIONS.PAYABLE_VIEW);
+  const canEditPayables = hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
+
+  React.useEffect(() => {
+    if (!canViewPayables && activeView === "to-pay") setActiveView("recorded");
+  }, [activeView, canViewPayables, setActiveView]);
 
   React.useEffect(() => {
     if (!companyId) return;
     Promise.all([
       api.get<StoreFilterOption[]>(`/api/stores${queryString({ companyId })}`),
       api.get<BankAccountOption[]>(`/api/bank-accounts${queryString({ companyId })}`),
+      api.get<CategoryOption[]>("/api/categories"),
     ])
-      .then(([s, a]) => {
+      .then(([s, a, c]) => {
         setStores(s);
         setAccounts(a);
+        setCategories(c);
       })
       .catch(() => undefined);
   }, [companyId]);
@@ -168,28 +223,27 @@ export default function PaymentsPage() {
       });
       const billsQ = queryString({
         companyId,
-        storeState,
-        storeId,
-        search,
-        year: year || undefined,
-        month: month || undefined,
-        from: dateFrom || undefined,
-        to: dateTo || undefined,
+        storeState: payableStoreState,
+        storeId: payableStoreId,
+        categoryId: payableCategoryId,
+        status: payableStatus,
+        search: payableSearch,
+        year: payableYear || undefined,
+        month: payableMonth || undefined,
+        from: payableDateFrom || undefined,
+        to: payableDateTo || undefined,
         openOnly: "true",
         pageSize: 500,
       });
       const [res, billsRes] = await Promise.all([
         api.get<ListResponse>(`/api/payments${q}`),
-        hasPermission(user, PERMISSIONS.PAYABLE_VIEW)
-          ? api.get<{ rows: OpenBillRow[] }>(`/api/payables${billsQ}`).catch(() => ({ rows: [] }))
-          : Promise.resolve({ rows: [] }),
+        canViewPayables
+          ? api.get<OpenBillsResponse>(`/api/payables${billsQ}`).catch(() => ({ rows: [], total: 0 }))
+          : Promise.resolve({ rows: [], total: 0 }),
       ]);
       setData(res);
-      setOpenBills(
-        billsRes.rows.filter(
-          (row) => row.status !== "CANCELLED" && row.status !== "BANK_VERIFIED" && (row.outstandingCents > 0 || !row.hasAmount),
-        ),
-      );
+      setOpenBillsData(billsRes);
+      setOpenBills(billsRes.rows.filter((row) => row.status !== "CANCELLED" && row.status !== "BANK_VERIFIED" && (row.outstandingCents > 0 || !row.hasAmount)));
       if (page > Math.max(1, res.pageCount)) {
         setPage(Math.max(1, res.pageCount));
       }
@@ -199,7 +253,32 @@ export default function PaymentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, storeState, storeId, method, state, bankAccountId, search, page, unreconciled, year, month, dateFrom, dateTo, user]);
+  }, [
+    companyId,
+    storeState,
+    storeId,
+    method,
+    state,
+    bankAccountId,
+    search,
+    page,
+    unreconciled,
+    year,
+    month,
+    dateFrom,
+    dateTo,
+    payableStoreState,
+    payableStoreId,
+    payableCategoryId,
+    payableStatus,
+    payableSearch,
+    payableYear,
+    payableMonth,
+    payableDateFrom,
+    payableDateTo,
+    canViewPayables,
+    setPage,
+  ]);
 
   React.useEffect(() => {
     void load();
@@ -211,7 +290,7 @@ export default function PaymentsPage() {
 
   React.useEffect(() => {
     setPage(1);
-  }, [storeState, storeId, method, state, bankAccountId, search, unreconciled, year, month, dateFrom, dateTo]);
+  }, [storeState, storeId, method, state, bankAccountId, search, unreconciled, year, month, dateFrom, dateTo, setPage]);
 
   const totalRecorded = data?.totals?.recordedCents ?? data?.rows.filter((r) => r.state !== "REVERSED" && r.state !== "FAILED").reduce((s, r) => s + r.amountCents, 0) ?? 0;
   const totalVerified = data?.totals?.verifiedCents ?? data?.rows.filter((r) => r.state !== "REVERSED" && r.state !== "FAILED").reduce((s, r) => s + r.verifiedCents + r.cashVerifiedCents, 0) ?? 0;
@@ -234,16 +313,6 @@ export default function PaymentsPage() {
       ),
     },
     {
-      id: "checkNumber",
-      accessorFn: (r) => r.checkNumber ?? "",
-      header: "Check #",
-      cell: ({ row }) => (
-        <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-          {row.original.checkNumber || "-"}
-        </span>
-      ),
-    },
-    {
       accessorKey: "paymentDate",
       header: "Date",
       cell: ({ row }) => (
@@ -257,7 +326,7 @@ export default function PaymentsPage() {
       accessorFn: (r) => r.vendor ?? r.employee ?? "",
       header: "Payee",
       cell: ({ row }) => (
-        <span className="whitespace-nowrap text-foreground">
+        <span className="block max-w-[150px] truncate text-foreground" title={row.original.vendor ?? row.original.employee ?? undefined}>
           {row.original.vendor ?? row.original.employee ?? "-"}
         </span>
       ),
@@ -267,7 +336,7 @@ export default function PaymentsPage() {
       accessorFn: (r) => [...new Set(r.allocations.map((a) => a.storeName))].join(", "),
       header: "Store",
       cell: ({ row }) => (
-        <span className="whitespace-nowrap text-xs text-muted-foreground">
+        <span className="block max-w-[150px] truncate text-xs text-muted-foreground" title={[...new Set(row.original.allocations.map((a) => a.storeName))].join(", ") || undefined}>
           {[...new Set(row.original.allocations.map((a) => a.storeName))].join(", ") || "-"}
         </span>
       ),
@@ -277,7 +346,7 @@ export default function PaymentsPage() {
       accessorFn: (r) => r.allocations.map((a) => a.description).join(", "),
       header: "Expense",
       cell: ({ row }) => (
-        <span className="line-clamp-2 max-w-[240px] break-words hyphens-auto text-pretty text-xs text-muted-foreground">
+        <span className="block max-w-[180px] truncate text-xs text-muted-foreground" title={row.original.allocations.length === 1 ? row.original.allocations[0].description : undefined}>
           {row.original.allocations.length === 0
             ? "-"
             : row.original.allocations.length === 1
@@ -287,29 +356,11 @@ export default function PaymentsPage() {
       ),
     },
     {
-      id: "proof",
-      header: "Proof",
-      enableSorting: false,
-      cell: ({ row }) => row.original.proofs.length ? row.original.proofs.map((file) => (
-        <a key={file.id} download href={`/api/payments/proof/${encodeURIComponent(file.id)}`} className="block max-w-40 truncate text-xs text-primary underline" title={file.fileName}>{file.fileName}</a>
-      )) : "—",
-    },
-    {
       accessorKey: "method",
       header: "Method",
       cell: ({ row }) => (
         <span className="whitespace-nowrap text-xs">
           {PAYMENT_METHOD_LABELS[row.original.method] ?? row.original.method}
-        </span>
-      ),
-    },
-    {
-      id: "bankAccount",
-      accessorFn: (r) => r.bankAccount ?? "",
-      header: "Bank account",
-      cell: ({ row }) => (
-        <span className="whitespace-nowrap text-xs text-muted-foreground">
-          {row.original.bankAccount ?? "-"}
         </span>
       ),
     },
@@ -328,18 +379,6 @@ export default function PaymentsPage() {
         formatCents(row.original.method === "CASH" ? row.original.cashVerifiedCents : row.original.verifiedCents),
     },
     {
-      id: "unmatched",
-      accessorFn: (r) => (r.method === "CASH" ? 0 : r.unverifiedCents),
-      header: "Unmatched",
-      meta: { align: "right" },
-      cell: ({ row }) =>
-        row.original.method !== "CASH" && row.original.unverifiedCents > 0 ? (
-          <span className="text-warning">{formatCents(row.original.unverifiedCents)}</span>
-        ) : (
-          <span className="text-muted-foreground">-</span>
-        ),
-    },
-    {
       accessorKey: "state",
       header: "Status",
       cell: ({ row }) => <StateBadge state={row.original.state} approvalStatus={row.original.approvalStatus} />,
@@ -349,52 +388,54 @@ export default function PaymentsPage() {
       header: "Actions",
       enableSorting: false,
       enableHiding: false,
-      meta: { align: "right" },
+      meta: { align: "right", width: "4rem" },
       cell: ({ row }) => (
-        <div className="flex flex-wrap justify-end gap-1">
+        <RowActions label={`Open actions for ${row.original.reference}`}>
+            <DropdownMenuLabel>Payment actions</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setAction({ type: "detail", row: row.original })}>
+              View details
+            </DropdownMenuItem>
           {row.original.approvalStatus === "PENDING" && hasPermission(user, PERMISSIONS.PAYMENT_APPROVE) && (
-            <Button size="sm" variant="secondary" onClick={() => setAction({ type: "approve", row: row.original })}>
+            <DropdownMenuItem onSelect={() => setAction({ type: "approve", row: row.original })}>
               Approve
-            </Button>
+            </DropdownMenuItem>
           )}
           {row.original.state === "APPROVED" &&
             row.original.method !== "CASH" &&
             row.original.unverifiedCents > 0 &&
             hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && (
-              <Link
-                href="/reconciliation"
-                className="inline-flex h-10 items-center rounded-lg px-3 text-sm font-medium text-primary transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                Match to bank
-              </Link>
+              <DropdownMenuItem asChild>
+                <Link href="/reconciliation">Match to bank</Link>
+              </DropdownMenuItem>
             )}
           {row.original.method === "CASH" &&
             row.original.cashVerifiedCents < row.original.amountCents &&
             hasPermission(user, PERMISSIONS.PAYMENT_APPROVE) && (
-              <Button size="sm" variant="secondary" onClick={() => setAction({ type: "cash", row: row.original })}>
+              <DropdownMenuItem onSelect={() => setAction({ type: "cash", row: row.original })}>
                 Verify cash
-              </Button>
+              </DropdownMenuItem>
             )}
           {row.original.state !== "REVERSED" &&
             row.original.state !== "FAILED" &&
             row.original.verifiedCents === 0 &&
             row.original.cashVerifiedCents === 0 &&
-            canCreate && (
-              <Button size="sm" variant="secondary" onClick={() => setAction({ type: "edit", row: row.original })}>
+            canEditPayment && (
+              <DropdownMenuItem onSelect={() => setAction({ type: "edit", row: row.original })}>
                 Edit
-              </Button>
+              </DropdownMenuItem>
             )}
           {row.original.state !== "REVERSED" && hasPermission(user, PERMISSIONS.PAYMENT_REVERSE) && (
-            <Button size="sm" variant="ghost" onClick={() => setAction({ type: "reverse", row: row.original })}>
+            <DropdownMenuItem onSelect={() => setAction({ type: "reverse", row: row.original })}>
               Reverse
-            </Button>
+            </DropdownMenuItem>
           )}
-        </div>
+        </RowActions>
       ),
     },
   ];
 
-  const hasFilters = Boolean(search || storeState || storeId || method || state || bankAccountId || month || dateFrom || unreconciled);
+  const hasFilters = Boolean(search || storeState || storeId || method || state || bankAccountId || year || month || dateFrom || dateTo || unreconciled);
   const clearFilters = () => {
     setSearch("");
     setStoreState("");
@@ -408,6 +449,34 @@ export default function PaymentsPage() {
     setDateFrom("");
     setDateTo("");
   };
+
+  const hasPayableFilters = Boolean(
+    payableSearch ||
+      payableStoreState ||
+      payableStoreId ||
+      payableCategoryId ||
+      payableStatus ||
+      payableYear ||
+      payableMonth ||
+      payableDateFrom ||
+      payableDateTo,
+  );
+  const clearPayableFilters = () => {
+    setPayableSearch("");
+    setPayableStoreState("");
+    setPayableStoreId("");
+    setPayableCategoryId("");
+    setPayableStatus("");
+    setPayableYear("");
+    setPayableMonth("");
+    setPayableDateFrom("");
+    setPayableDateTo("");
+  };
+
+  const paymentTabs = [
+    ...(canViewPayables ? [{ key: "to-pay", label: "Expenses to pay", count: openBillsData?.total ?? openBills.length }] : []),
+    { key: "recorded", label: "Recorded payments", count: data?.total ?? 0 },
+  ];
 
   return (
     <div>
@@ -441,175 +510,217 @@ export default function PaymentsPage() {
         </Alert>
       )}
 
-      {data && (
-        <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-          <StatCard label="Payments in view" value={data.total} />
-          <StatCard label="Recorded value" value={<Money cents={totalRecorded} />} />
-          <StatCard label="Confirmed" value={<Money cents={totalVerified} />} tone="success" />
-          <StatCard label="Waiting for bank" value={<Money cents={totalWaiting} />} tone="warning" />
-        </div>
-      )}
+      <div className="mb-5">
+        <TabNav tabs={paymentTabs} active={activeView} onChange={(key) => setActiveView(key as PaymentView)} />
+      </div>
 
-      {openBills.length > 0 && (
-        <Card className="mb-6 overflow-hidden">
-          <CardHeader
-            title="Expenses to pay"
-            action={
-              <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                {openBills.length} {openBills.length === 1 ? "expense" : "expenses"}
-              </span>
-            }
-          />
-          <Table>
-            <thead>
-              <tr>
-                <Th>Store</Th>
-                <Th>Expense</Th>
-                <Th>Category</Th>
-                <Th>Due</Th>
-                <Th align="right">Total</Th>
-                <Th align="right">Remaining</Th>
-                <Th>Status</Th>
-                <Th align="right">Action</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {openBills.map((bill) => (
-                <tr key={bill.id} className="hover:bg-muted/40">
-                  <Td className="whitespace-nowrap text-xs font-medium text-foreground">{bill.storeName}</Td>
-                  <Td>
-                    <span className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">
-                      {bill.description}
-                    </span>
-                  </Td>
-                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{bill.category}</Td>
-                  <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{formatDate(bill.dueDate)}</Td>
-                  <Td align="right">
-                    {bill.hasAmount ? formatCents(bill.totalAmountCents) : <span className="text-xs text-muted-foreground">No amount</span>}
-                  </Td>
-                  <Td align="right" className="font-medium tabular-nums">
-                    {bill.hasAmount ? formatCents(bill.outstandingCents) : "-"}
-                  </Td>
-                  <Td>
-                    <StatusBadge status={bill.status} />
-                  </Td>
-                  <Td align="right">
-                    {bill.hasAmount && bill.outstandingCents > 0 && canCreate ? (
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          setPaymentForBillId(bill.id);
-                          setRecordOpen(true);
-                        }}
-                      >
-                        Record payment
-                      </Button>
-                    ) : !bill.hasAmount ? (
-                      <Link href="/payables" className="text-xs font-medium text-primary hover:underline">
-                        Set amount
-                      </Link>
-                    ) : null}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
-      )}
+      {activeView === "to-pay" ? (
+        <>
+          {openBillsData && (
+            <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+              <StatCard label="Expenses in view" value={openBillsData.total} />
+              <StatCard label="Remaining" value={<Money cents={openBillsData.totals?.outstanding ?? openBills.reduce((sum, row) => sum + row.outstandingCents, 0)} />} />
+              <StatCard label="Waiting for amount" value={openBills.filter((row) => !row.hasAmount).length} tone="warning" />
+              <StatCard label="Overdue" value={openBills.filter((row) => row.status === "OVERDUE").length} tone="danger" />
+            </div>
+          )}
 
-      <Card className="overflow-hidden">
-        {loading && !data ? (
-          <LoadingBlock />
-        ) : (
-          <>
-            <DataTable
-              ariaLabel="Payments"
-              data={data?.rows ?? []}
-              columns={columns}
-              stickyHeader
-              emptyTitle={hasFilters ? "No payments match these filters" : "No payments found"}
-              emptyAction={
-                hasFilters ? (
-                  <Button variant="secondary" onClick={clearFilters}>
-                    Clear filters
-                  </Button>
-                ) : undefined
-              }
-              toolbar={
-                <FilterBar active={hasFilters} onClear={clearFilters}>
-                  <FilterSearch
-                    value={search}
-                    onChange={setSearch}
-                    placeholder="Search payments"
-                    ariaLabel="Search payments"
-                  />
-                  <FilterDivider />
-                  <StateStoreFilter
-                    stores={stores}
-                    state={storeState}
-                    storeId={storeId}
-                    onStateChange={setStoreState}
-                    onStoreChange={setStoreId}
-                  />
-                  <FilterDivider />
-                  <OptionalPeriodPicker
-                    variant="pill"
-                    month={month}
-                    year={year}
-                    from={dateFrom || undefined}
-                    to={dateTo || undefined}
-                    onChange={({ year: y, month: m, from, to }) => {
-                      setYear(y);
-                      setMonth(m);
-                      setDateFrom(from ?? "");
-                      setDateTo(to ?? "");
-                    }}
-                  />
-                  <FilterDivider />
-                  <FilterPanel
-                    active={Boolean(method || state || bankAccountId || unreconciled)}
-                    onClear={() => {
-                      setMethod("");
-                      setState("");
-                      setBankAccountId("");
-                      setUnreconciled(false);
-                    }}
-                  >
-                    <Select value={method} onChange={(e) => setMethod(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payment method">
-                      <option value="">All methods</option>
-                      {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </Select>
-                    <Select value={state} onChange={(e) => setState(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payment state">
-                      <option value="">All payment statuses</option>
-                      <option value="RECORDED">Recorded</option>
-                      <option value="APPROVED">Approved</option>
-                      <option value="REVERSED">Reversed</option>
-                      <option value="FAILED">Failed</option>
-                    </Select>
-                    <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by bank account">
-                      <option value="">All bank accounts</option>
-                      {accounts.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.nickname} ••••{a.last4}
-                        </option>
-                      ))}
-                    </Select>
-                    <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-muted-foreground">
-                      <input type="checkbox" checked={unreconciled} onChange={(e) => setUnreconciled(e.target.checked)} className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-                      Unmatched only
-                    </label>
-                  </FilterPanel>
-                </FilterBar>
-              }
+          <Card className="overflow-hidden">
+            <CardHeader
+              title="Expenses to pay"
+              action={<span className="text-xs font-medium text-muted-foreground tabular-nums">{openBills.length} shown</span>}
             />
-            {data && <Pagination page={data.page} pageCount={data.pageCount} total={data.total} onPage={setPage} />}
-          </>
-        )}
-      </Card>
+            <div className="border-b border-border px-5 py-4">
+              <FilterBar active={hasPayableFilters} onClear={clearPayableFilters}>
+                <FilterSearch
+                  value={payableSearch}
+                  onChange={setPayableSearch}
+                  placeholder="Search expenses"
+                  ariaLabel="Search expenses to pay"
+                />
+                <FilterDivider />
+                <StateStoreFilter
+                  stores={stores}
+                  state={payableStoreState}
+                  storeId={payableStoreId}
+                  onStateChange={setPayableStoreState}
+                  onStoreChange={setPayableStoreId}
+                />
+                <FilterDivider />
+                <OptionalPeriodPicker
+                  variant="pill"
+                  month={payableMonth}
+                  year={payableYear}
+                  from={payableDateFrom || undefined}
+                  to={payableDateTo || undefined}
+                  onChange={({ year: y, month: m, from, to }) => {
+                    setPayableYear(y);
+                    setPayableMonth(m);
+                    setPayableDateFrom(from ?? "");
+                    setPayableDateTo(to ?? "");
+                  }}
+                />
+                <FilterDivider />
+                <FilterPanel
+                  active={Boolean(payableCategoryId || payableStatus)}
+                  onClear={() => {
+                    setPayableCategoryId("");
+                    setPayableStatus("");
+                  }}
+                >
+                  <Select value={payableCategoryId} onChange={(e) => setPayableCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter expenses to pay by category">
+                    <option value="">All categories</option>
+                    {categories.map((category) => (
+                      <option key={category.id} value={category.id}>{category.name}</option>
+                    ))}
+                  </Select>
+                  <Select value={payableStatus} onChange={(e) => setPayableStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter expenses to pay by status">
+                    {OPEN_BILL_STATUS_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                  </Select>
+                </FilterPanel>
+              </FilterBar>
+            </div>
+            {loading && !openBillsData ? (
+              <LoadingBlock />
+            ) : openBills.length === 0 ? (
+              <div className="px-5 py-12 text-center text-sm text-muted-foreground">
+                <p>{hasPayableFilters ? "No expenses match these filters" : "No expenses are waiting to be paid"}</p>
+                {hasPayableFilters && <Button variant="secondary" className="mt-4" onClick={clearPayableFilters}>Clear filters</Button>}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <Table>
+                  <thead>
+                    <tr>
+                      <Th>Store</Th>
+                      <Th>Expense</Th>
+                      <Th>Category</Th>
+                      <Th>Due</Th>
+                      <Th align="right">Total</Th>
+                      <Th align="right">Remaining</Th>
+                      <Th>Status</Th>
+        <Th align="right" className="w-16">Actions</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {openBills.map((bill) => (
+                      <tr key={bill.id} className="hover:bg-muted/40">
+                        <Td className="whitespace-nowrap text-xs font-medium text-foreground">{bill.storeName}</Td>
+                        <Td>
+                          <span className="block max-w-[260px] truncate text-foreground" title={bill.description}>{bill.description}</span>
+                        </Td>
+                        <Td className="whitespace-nowrap text-xs text-muted-foreground">{bill.category}</Td>
+                        <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{formatDate(bill.dueDate)}</Td>
+                        <Td align="right">
+                          {bill.hasAmount ? formatCents(bill.totalAmountCents) : <span className="text-xs text-muted-foreground">No amount</span>}
+                        </Td>
+                        <Td align="right" className="font-medium tabular-nums">{bill.hasAmount ? formatCents(bill.outstandingCents) : "-"}</Td>
+                        <Td><StatusBadge status={bill.status} /></Td>
+                        <Td align="right">
+                          <RowActions label={`Open actions for ${bill.storeName} expense`}>
+                            <DropdownMenuLabel>Expense actions</DropdownMenuLabel>
+                            <DropdownMenuSeparator />
+                            {bill.hasAmount && bill.outstandingCents > 0 && canCreate && (
+                              <DropdownMenuItem onSelect={() => { setPaymentForBillId(bill.id); setRecordOpen(true); }}>
+                                Record payment
+                              </DropdownMenuItem>
+                            )}
+                            {!bill.hasAmount && canEditPayables && (
+                              <DropdownMenuItem asChild>
+                                <Link href={`/payables?category=${encodeURIComponent(bill.categoryCode)}`}>Set expense amount</Link>
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem asChild>
+                              <Link href={`/payables?category=${encodeURIComponent(bill.categoryCode)}`}>Open expenses</Link>
+                            </DropdownMenuItem>
+                          </RowActions>
+                        </Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </div>
+            )}
+          </Card>
+        </>
+      ) : (
+        <>
+          {data && (
+            <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+              <StatCard label="Payments in view" value={data.total} />
+              <StatCard label="Recorded value" value={<Money cents={totalRecorded} />} />
+              <StatCard label="Confirmed" value={<Money cents={totalVerified} />} tone="success" />
+              <StatCard label="Waiting for bank" value={<Money cents={totalWaiting} />} tone="warning" />
+            </div>
+          )}
+
+          <Card className="overflow-hidden">
+            {loading && !data ? (
+              <LoadingBlock />
+            ) : (
+              <>
+                <DataTable
+                  ariaLabel="Recorded payments"
+                  data={data?.rows ?? []}
+                  columns={columns}
+                  stickyHeader
+                  emptyTitle={hasFilters ? "No payments match these filters" : "No payments found"}
+                  emptyAction={hasFilters ? <Button variant="secondary" onClick={clearFilters}>Clear filters</Button> : undefined}
+                  toolbar={
+                    <FilterBar active={hasFilters} onClear={clearFilters}>
+                      <FilterSearch value={search} onChange={setSearch} placeholder="Search payments" ariaLabel="Search payments" />
+                      <FilterDivider />
+                      <StateStoreFilter stores={stores} state={storeState} storeId={storeId} onStateChange={setStoreState} onStoreChange={setStoreId} />
+                      <FilterDivider />
+                      <OptionalPeriodPicker
+                        variant="pill"
+                        month={month}
+                        year={year}
+                        from={dateFrom || undefined}
+                        to={dateTo || undefined}
+                        onChange={({ year: y, month: m, from, to }) => {
+                          setYear(y);
+                          setMonth(m);
+                          setDateFrom(from ?? "");
+                          setDateTo(to ?? "");
+                        }}
+                      />
+                      <FilterDivider />
+                      <FilterPanel
+                        active={Boolean(method || state || bankAccountId || unreconciled)}
+                        onClear={() => { setMethod(""); setState(""); setBankAccountId(""); setUnreconciled(false); }}
+                      >
+                        <Select value={method} onChange={(e) => setMethod(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payment method">
+                          <option value="">All methods</option>
+                          {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                        </Select>
+                        <Select value={state} onChange={(e) => setState(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by payment state">
+                          <option value="">All payment statuses</option>
+                          <option value="RECORDED">Recorded</option>
+                          <option value="APPROVED">Approved</option>
+                          <option value="REVERSED">Reversed</option>
+                          <option value="FAILED">Failed</option>
+                        </Select>
+                        <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by bank account">
+                          <option value="">All bank accounts</option>
+                          {accounts.map((a) => <option key={a.id} value={a.id}>{a.nickname} ••••{a.last4}</option>)}
+                        </Select>
+                        <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-muted-foreground">
+                          <input type="checkbox" checked={unreconciled} onChange={(e) => setUnreconciled(e.target.checked)} className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+                          Unmatched only
+                        </label>
+                      </FilterPanel>
+                    </FilterBar>
+                  }
+                />
+                {data && <Pagination page={data.page} pageCount={data.pageCount} total={data.total} onPage={setPage} />}
+              </>
+            )}
+          </Card>
+        </>
+      )}
 
       <PaymentForm
         open={recordOpen}
@@ -653,6 +764,9 @@ function PaymentActionModal({
   const [checkNumber, setCheckNumber] = React.useState(row.checkNumber ?? "");
   const [reference, setReference] = React.useState(row.transactionRef ?? row.achReference ?? "");
   const [memo, setMemo] = React.useState(row.memo ?? "");
+  const [allocationAmounts, setAllocationAmounts] = React.useState<Record<string, string>>(() =>
+    Object.fromEntries(row.allocations.map((allocation) => [allocation.payableId, (allocation.amountCents / 100).toFixed(2)])),
+  );
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -662,9 +776,19 @@ function PaymentActionModal({
     try {
       if (type === "edit") {
         if (!paymentDate) throw new Error("Choose a payment date");
+        const allocations = row.allocations.length > 0
+          ? row.allocations.map((allocation) => ({
+              payableId: allocation.payableId,
+              amountCents: parseAmountToCents(allocationAmounts[allocation.payableId]),
+            }))
+          : undefined;
         await api.patch(`/api/payments/${row.id}`, {
           paymentDate,
           method,
+          ...(allocations ? {
+            allocations,
+            amountCents: allocations.reduce((sum, allocation) => sum + allocation.amountCents, 0),
+          } : {}),
           bankAccountId: method === "CASH" ? null : (bankAccountId || null),
           checkNumber: method === "CHECK" ? (checkNumber || null) : null,
           achReference: method === "ACH" ? (reference || null) : null,
@@ -722,7 +846,25 @@ function PaymentActionModal({
         <div className="space-y-3">
           {error && <Alert tone="error">{error}</Alert>}
           <div className="rounded-lg bg-muted/40 px-3 py-2 text-sm tabular-nums">
-            <span className="font-medium">{row.reference}</span> · {formatCents(row.amountCents)}
+            <span className="font-medium">{row.reference}</span> · current total {formatCents(row.amountCents)}
+          </div>
+          <div className="space-y-3 rounded-lg border border-border p-3">
+            <div>
+              <p className="text-sm font-medium">Amount and allocations</p>
+              <p className="text-xs text-muted-foreground">Correct the applied amount before the payment is confirmed.</p>
+            </div>
+            {row.allocations.length > 0 ? row.allocations.map((allocation) => (
+              <Field key={allocation.payableId} label={`${allocation.storeName} · ${allocation.description}`}>
+                <Input
+                  value={allocationAmounts[allocation.payableId] ?? ""}
+                  onChange={(event) => setAllocationAmounts((current) => ({ ...current, [allocation.payableId]: event.target.value }))}
+                  inputMode="decimal"
+                  aria-label={`Amount for ${allocation.description}`}
+                />
+              </Field>
+            )) : (
+              <p className="text-xs text-muted-foreground">This payment has no linked expense allocation. The amount remains unchanged while you edit its details.</p>
+            )}
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Payment date">
@@ -790,6 +932,10 @@ function PaymentActionModal({
               <p>{row.bankAccount ?? "-"}</p>
             </div>
             <div>
+              <p className="text-xs font-medium text-muted-foreground">Check / bank reference</p>
+              <p>{row.checkNumber ?? row.transactionRef ?? row.achReference ?? "-"}</p>
+            </div>
+            <div>
               <p className="text-xs font-medium text-muted-foreground">Recorded by</p>
               <p>{row.recordedBy ?? "-"}</p>
             </div>
@@ -843,6 +989,18 @@ function PaymentActionModal({
             <div>
               <p className="text-xs font-medium text-muted-foreground">Memo</p>
               <p className="text-muted-foreground">{row.memo}</p>
+            </div>
+          )}
+          {row.proofs.length > 0 && (
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Payment proof</p>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {row.proofs.map((file) => (
+                  <a key={file.id} download href={`/api/payments/proof/${encodeURIComponent(file.id)}`} className="text-primary underline" title={file.fileName}>
+                    {file.fileName}
+                  </a>
+                ))}
+              </div>
             </div>
           )}
         </div>

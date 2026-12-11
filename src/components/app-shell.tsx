@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  ArrowUp,
   Bell,
   LogOut,
   Menu,
@@ -133,6 +134,34 @@ function SidebarContent({
     <React.Suspense fallback={<div className="h-full" />}>
       <SidebarNavLinks collapsed={collapsed} onNavigate={onNavigate} />
     </React.Suspense>
+  );
+}
+
+function ScrollToTopButton() {
+  const [visible, setVisible] = React.useState(false);
+
+  React.useEffect(() => {
+    const updateVisibility = () => setVisible(window.scrollY > 520);
+    updateVisibility();
+    window.addEventListener("scroll", updateVisibility, { passive: true });
+    return () => window.removeEventListener("scroll", updateVisibility);
+  }, []);
+
+  if (!visible) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+      }}
+      className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex size-12 items-center justify-center rounded-full border border-primary/30 bg-card text-primary shadow-float transition-[transform,box-shadow,background-color] duration-150 ease-out hover:bg-primary/10 active:scale-[0.97] active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:animate-in motion-safe:fade-in"
+      aria-label="Back to top"
+      title="Back to top"
+    >
+      <ArrowUp className="size-5" strokeWidth={1.75} aria-hidden="true" />
+    </button>
   );
 }
 
@@ -364,6 +393,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 
       <HomeAssistant />
       <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />
+      <ScrollToTopButton />
     </TooltipProvider>
   );
 }

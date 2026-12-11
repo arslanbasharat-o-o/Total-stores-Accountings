@@ -21,6 +21,9 @@ import {
   Button,
   Card,
   CardHeader,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   EmptyState,
   Field,
   FileName,
@@ -29,6 +32,7 @@ import {
   Modal,
   Money,
   PageHeader,
+  RowActions,
   Select,
   StatCard,
   StatusBadge,
@@ -289,7 +293,7 @@ export default function SalariesPage() {
                   <Th>Deduction period</Th>
                   <Th align="right">Amount</Th>
                   <Th>Status</Th>
-                  <Th align="right">Actions</Th>
+                  <Th align="right" className="w-16">Actions</Th>
                 </tr>
               </thead>
               <tbody>
@@ -303,18 +307,20 @@ export default function SalariesPage() {
                     <Td align="right" className="whitespace-nowrap text-xs tabular-nums">{formatCents(row.amountCents)}</Td>
                     <Td className="whitespace-nowrap text-xs"><StatusBadge status={row.status} /></Td>
                     <Td align="right">
-                      <div className="flex justify-end gap-2">
-                        {row.status === "PENDING" && (
-                          <Button size="sm" variant="secondary" onClick={() => updateChargeback(row.id, "APPROVED")}>
-                            Approve
-                          </Button>
-                        )}
-                        {row.status === "APPROVED" && (
-                          <Button size="sm" variant="secondary" onClick={() => updateChargeback(row.id, "REVERSED")}>
-                            Reverse
-                          </Button>
-                        )}
-                      </div>
+                      {row.status === "PENDING" || row.status === "APPROVED" ? (
+                        <RowActions label={`Open actions for ${row.employee.name} chargeback`}>
+                          <DropdownMenuLabel>Chargeback actions</DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          {row.status === "PENDING" && (
+                            <DropdownMenuItem onSelect={() => void updateChargeback(row.id, "APPROVED")}>Approve chargeback</DropdownMenuItem>
+                          )}
+                          {row.status === "APPROVED" && (
+                            <DropdownMenuItem onSelect={() => void updateChargeback(row.id, "REVERSED")}>Reverse chargeback</DropdownMenuItem>
+                          )}
+                        </RowActions>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
                     </Td>
                   </tr>
                 ))}
@@ -397,7 +403,7 @@ export default function SalariesPage() {
                 <Th align="right">Total</Th>
                 <Th>Payment status</Th>
                 <Th>Bank status</Th>
-                {(canPay || canEdit) && <Th align="right">Actions</Th>}
+                {(canPay || canEdit) && <Th align="right" className="w-16">Actions</Th>}
               </tr>
             </thead>
             <tbody>
@@ -433,25 +439,25 @@ export default function SalariesPage() {
                   </Td>
                   {(canPay || canEdit) && (
                     <Td align="right">
-                      <div className="flex justify-end gap-1">
-                        {canPay && unpaid && row.payable && (
-                          <Button size="sm" onClick={() => setPayPayableId(row.payable!.id)}>
-                            Record payment
-                          </Button>
-                        )}
-                        {editable && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
+                      {((canPay && unpaid && row.payable) || editable) ? (
+                        <RowActions label={`Open actions for ${row.employee.name} salary`}>
+                          <DropdownMenuLabel>Salary actions</DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          {canPay && unpaid && row.payable && (
+                            <DropdownMenuItem onSelect={() => setPayPayableId(row.payable!.id)}>Record payment</DropdownMenuItem>
+                          )}
+                          {editable && (
+                            <DropdownMenuItem onSelect={() => {
                               setEditRecord(row);
                               setManualOpen(true);
-                            }}
-                          >
-                            Edit
-                          </Button>
-                        )}
-                      </div>
+                            }}>
+                              Edit salary
+                            </DropdownMenuItem>
+                          )}
+                        </RowActions>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
                     </Td>
                   )}
                 </tr>

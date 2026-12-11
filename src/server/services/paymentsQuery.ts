@@ -52,6 +52,15 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
     assertBankAccountAccess(user, account);
   }
   const hasDateRange = Boolean(filters.from || filters.to);
+  const searchClauses = filters.search
+    ? [
+        { reference: { contains: filters.search, mode: "insensitive" as const } },
+        { memo: { contains: filters.search, mode: "insensitive" as const } },
+        { checkNumber: { contains: filters.search, mode: "insensitive" as const } },
+        { vendor: { is: { name: { contains: filters.search, mode: "insensitive" as const } } } },
+        { employee: { is: { name: { contains: filters.search, mode: "insensitive" as const } } } },
+      ]
+    : [];
   const where = {
     companyId: filters.companyId,
     ...(filters.method ? { method: filters.method as never } : {}),
@@ -67,28 +76,24 @@ export async function listPayments(user: AuthUser, filters: PaymentListFilters) 
       : filters.year && filters.month
         ? { paymentDate: { gte: periodStart(filters.year, filters.month), lte: periodEnd(filters.year, filters.month) } }
         : {}),
-    ...(filters.unreconciledOnly
-      ? {
-          ...(!filters.state ? { state: { notIn: ["REVERSED" as const, "FAILED" as const] } } : {}),
-          OR: [
-            { method: { not: "CASH" as const }, verifiedCents: { lt: prisma.payment.fields.amountCents } },
-            { method: "CASH" as const, cashVerifiedCents: { lt: prisma.payment.fields.amountCents } },
-          ],
-        }
-      : {}),
     allocations: {
       some: { payable: { store: scope as never } },
       every: { payable: { store: scope as never } },
     },
-    ...(filters.search
+    ...((filters.unreconciledOnly || searchClauses.length)
       ? {
-          OR: [
-            { reference: { contains: filters.search, mode: "insensitive" as const } },
-            { memo: { contains: filters.search, mode: "insensitive" as const } },
-            { checkNumber: { contains: filters.search, mode: "insensitive" as const } },
-            { vendor: { is: { name: { contains: filters.search, mode: "insensitive" as const } } } },
-            { employee: { is: { name: { contains: filters.search, mode: "insensitive" as const } } } },
-          ],
+          AND: [
+            ...(filters.unreconciledOnly
+              ? [{
+                  ...(!filters.state ? { state: { notIn: ["REVERSED" as const, "FAILED" as const] } } : {}),
+                  OR: [
+                    { method: { not: "CASH" as const }, verifiedCents: { lt: prisma.payment.fields.amountCents } },
+                    { method: "CASH" as const, cashVerifiedCents: { lt: prisma.payment.fields.amountCents } },
+                  ],
+                }]
+              : []),
+            ...(searchClauses.length ? [{ OR: searchClauses }] : []),
+          ] as never,
         }
       : {}),
   };

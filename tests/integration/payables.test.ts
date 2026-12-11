@@ -4,6 +4,7 @@ import { derivePayableStatus } from "@/lib/status";
 import {
   createPayable,
   cancelPayable,
+  deletePayable,
   generateRecurringPayables,
   setVariableAmount,
 } from "@/server/services/payables";
@@ -303,6 +304,34 @@ describe("Scenario K — duplicate payment protection", () => {
       overrideDuplicate: true,
     });
     expect(override.id).toBeTruthy();
+  });
+});
+
+describe("Admin expense controls", () => {
+  it("deletes an unlinked expense and records the audit reason", async () => {
+    const payable = await makePayable(12_500);
+
+    await deletePayable(fixture.users.admin.auth, payable.id, "Duplicate expense entry");
+
+    expect(await prisma.payable.findUnique({ where: { id: payable.id } })).toBeNull();
+    await expect(
+      prisma.auditLog.findFirst({ where: { action: "PAYABLE_DELETED", entityId: payable.id } }),
+    ).resolves.toMatchObject({ reason: "Duplicate expense entry" });
+  });
+
+  it("protects an expense after a payment is recorded", async () => {
+    const payable = await makePayable(12_500);
+    await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 12_500 }],
+      paymentDate: today(),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+
+    await expect(deletePayable(fixture.users.admin.auth, payable.id, "Remove paid duplicate"))
+      .rejects.toMatchObject({ code: "linked_history" });
+    expect(await prisma.payable.findUnique({ where: { id: payable.id } })).not.toBeNull();
   });
 });
 

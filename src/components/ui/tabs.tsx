@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -8,11 +9,55 @@ export function TabNav({
   tabs,
   active,
   onChange,
+  persistKey,
 }: {
   tabs: { key: string; label: string; count?: number }[];
   active: string;
   onChange: (key: string) => void;
+  persistKey?: string;
 }) {
+  const tabsRef = React.useRef(tabs);
+  const onChangeRef = React.useRef(onChange);
+  const activeRef = React.useRef(active);
+  const hydratedRef = React.useRef(false);
+  const restoringRef = React.useRef(false);
+  tabsRef.current = tabs;
+  onChangeRef.current = onChange;
+  activeRef.current = active;
+
+  React.useEffect(() => {
+    hydratedRef.current = false;
+    if (!persistKey) {
+      hydratedRef.current = true;
+      return;
+    }
+    try {
+      const saved = window.localStorage.getItem(`tsm.ui.${persistKey}`);
+      if (saved && tabsRef.current.some((tab) => tab.key === saved) && saved !== activeRef.current) {
+        restoringRef.current = true;
+        onChangeRef.current(saved);
+      }
+    } catch {
+      // A blocked or malformed preference should not prevent tab navigation.
+    } finally {
+      hydratedRef.current = true;
+    }
+  }, [persistKey]);
+
+  React.useEffect(() => {
+    if (!persistKey || !hydratedRef.current) return;
+    if (restoringRef.current) {
+      restoringRef.current = false;
+      return;
+    }
+    if (!tabs.some((tab) => tab.key === active)) return;
+    try {
+      window.localStorage.setItem(`tsm.ui.${persistKey}`, active);
+    } catch {
+      // Persistence is best-effort and never blocks tab navigation.
+    }
+  }, [active, persistKey, tabs]);
+
   return (
     <TabsPrimitive.Root value={active} onValueChange={onChange}>
       <TabsPrimitive.List className="flex flex-wrap gap-1 border-b border-border pb-px">

@@ -18,12 +18,16 @@ import {
   Card,
   CardHeader,
   DatePicker,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   EmptyState,
   Field,
   Input,
   LoadingBlock,
   Modal,
   Money,
+  RowActions,
   Select,
   StatusBadge,
   Table,
@@ -481,7 +485,7 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
                 <Th align="right">Amount</Th>
                 <Th align="right">Due day</Th>
                 <Th>Status</Th>
-                <Th>Edit</Th>
+                <Th align="right" className="w-16">Actions</Th>
               </tr>
             </thead>
             <tbody>
@@ -506,11 +510,13 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
                   <Td>
                     <StatusBadge status={row.active ? "ACTIVE" : "PAUSED"} />
                   </Td>
-                  <Td>
+                  <Td align="right">
                     {canManage ? (
-                      <Button variant="secondary" size="sm" onClick={() => openEdit(row)}>
-                        Edit
-                      </Button>
+                      <RowActions label={`Open actions for ${row.name}`}>
+                        <DropdownMenuLabel>Schedule actions</DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => openEdit(row)}>Edit schedule</DropdownMenuItem>
+                      </RowActions>
                     ) : (
                       <span className="text-xs text-muted-foreground">-</span>
                     )}

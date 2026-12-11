@@ -101,15 +101,20 @@ describe("Manual payments", () => {
       { payableIds: [], paymentDate: new Date("2026-12-01T18:00:00.000Z"), amountCents: 15_000, method: "CASH", memo: "Initial" },
       { expense: { companyId, storeId: storeA.id, categoryId: categories.OTHER, description: "Supplies cash" } },
     );
+    const allocation = await prisma.paymentAllocation.findFirstOrThrow({ where: { paymentId: payment.id } });
 
     const edited = await updatePayment(users.admin.auth, payment.id, {
       method: "CHECK",
       checkNumber: "1055",
       memo: "Corrected check #",
+      amountCents: 12_000,
+      allocations: [{ payableId: allocation.payableId, amountCents: 12_000 }],
     });
-    expect(edited).toMatchObject({ method: "CHECK", checkNumber: "1055", memo: "Corrected check #" });
+    expect(edited).toMatchObject({ method: "CHECK", checkNumber: "1055", memo: "Corrected check #", amountCents: 12_000 });
+    expect(await prisma.payable.findUniqueOrThrow({ where: { id: allocation.payableId } })).toMatchObject({ paidCents: 12_000, paymentStatus: "PARTIALLY_PAID" });
 
     await updatePayment(users.admin.auth, payment.id, { method: "CASH", memo: "Paid cash" });
+    await updatePayment(users.accountant.auth, payment.id, { memo: "Accountant correction" });
     await verifyCashPayment(users.finance.auth, payment.id, "Signed petty cash receipt");
     await expect(updatePayment(users.admin.auth, payment.id, { memo: "Blocked" })).rejects.toMatchObject({ code: "verified" });
   });

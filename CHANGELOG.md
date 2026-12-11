@@ -6,6 +6,10 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Added
 
+- Add separate Payments tabs for expenses to pay and recorded payments, with independent filters, compact tables, and per-payment action menus.
+- Add the `payment.edit` permission for editing unconfirmed payment details without granting approval, reversal, or bank-matching access.
+- Preserve Payments, Reports, Settings, and Reconciliation tabs plus Payments filters across refreshes, and add a touch-friendly global Back to top control.
+- Add Admin-only expense action menus with audited deletion for unlinked expenses; linked financial records remain protected and use cancel/reverse controls.
 - Restore **Store supplies** (`/supplies`) to the **Stores & team** sidebar navigation and `⌘K` Quick Jump menu so stores and admins can access the supply catalog, place and fulfill supply orders, and view demand forecasts.
 - Add repeatable period scripts that create month-specific obligations from spreadsheets with duplicate protection and dry runs: `scripts/create-december-rent.ts` (17 stores, $42,532.66), `scripts/import-december-salaries.ts` (39 records, $58,419.77 net), and `scripts/create-december-internet.ts` (8 stores, $2,250.19).
 - Add category-specific expense forms (**Add Rent**, **Add Electricity Bill**, **Add Internet Bill**) that show the store's saved landlord or utility account details, prefill the standard rent, and use clear per-category titles.
@@ -29,6 +33,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Split Store supplies into a catalog, order-queue, and usage-estimate workspace for administrators and a streamlined order-placement screen for store supply users.
 - Redesign Settings tabs and profile access views into compact sections, standardize active roles (`Accountant`, `Admin`, `Developer`, `Store supply user`), and remove the wide role permissions matrix table.
 - Standardize page toolbars into unified pill filter bars with **All states**, **All stores**, date/period pickers, search, secondary **Filters**, and empty-state **Clear filters** actions across Dashboard, Reports, Store supplies, Bills, Payments, Salaries, Stores, Employees, Regular bills, Bank statements, and Match payments.
+- Standardize table row controls into accessible three-dot action menus with compact fixed action columns across financial, store, staff, supply, statement, reconciliation, and access tables.
 
 ### Removed
 

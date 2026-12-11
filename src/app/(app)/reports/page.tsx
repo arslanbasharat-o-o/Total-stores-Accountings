@@ -300,6 +300,7 @@ export default function ReportsPage() {
           ]}
           active={tab}
           onChange={(key) => setTab(key as Tab)}
+          persistKey="reports.tab"
         />
       </div>
 

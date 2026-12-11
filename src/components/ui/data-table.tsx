@@ -100,7 +100,7 @@ export function DataTable<TData>({
                   {headerGroup.headers.map((header) => {
                     const canSort = header.column.getCanSort();
                     const sorted = header.column.getIsSorted();
-                    const meta = header.column.columnDef.meta as { align?: "left" | "right" | "center" } | undefined;
+                    const meta = header.column.columnDef.meta as { align?: "left" | "right" | "center"; width?: string } | undefined;
                     return (
                       <th
                         key={header.id}
@@ -117,6 +117,7 @@ export function DataTable<TData>({
                           meta?.align === "right" && "text-right",
                           meta?.align === "center" && "text-center",
                         )}
+                        style={meta?.width ? { width: meta.width } : undefined}
                       >
                         {header.isPlaceholder ? null : canSort ? (
                           <button
@@ -155,7 +156,7 @@ export function DataTable<TData>({
               ) : table.getRowModel().rows.map((row) => (
                 <tr key={row.id} className="transition-colors duration-100 hover:bg-muted/40">
                   {row.getVisibleCells().map((cell) => {
-                    const meta = cell.column.columnDef.meta as { align?: "left" | "right" | "center" } | undefined;
+                    const meta = cell.column.columnDef.meta as { align?: "left" | "right" | "center"; width?: string } | undefined;
                     return (
                       <td
                         key={cell.id}
@@ -164,6 +165,7 @@ export function DataTable<TData>({
                           meta?.align === "right" && "text-right tabular-nums",
                           meta?.align === "center" && "text-center",
                         )}
+                        style={meta?.width ? { width: meta.width } : undefined}
                       >
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>
