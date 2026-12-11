@@ -4,8 +4,10 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  ArrowDown,
   ArrowUp,
   Bell,
+  CheckCheck,
   LogOut,
   Menu,
   Moon,
@@ -40,6 +42,7 @@ import {
 } from "@/components/ui";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { AuthUser } from "@/lib/auth/access";
+import { getScrollControl, type ScrollTarget } from "@/lib/scroll-control";
 
 function SidebarNavLinks({
   collapsed = false,
@@ -137,30 +140,55 @@ function SidebarContent({
   );
 }
 
-function ScrollToTopButton() {
-  const [visible, setVisible] = React.useState(false);
+function ScrollToTopButton({ hidden = false }: { hidden?: boolean }) {
+  const [control, setControl] = React.useState<{ visible: boolean; target: ScrollTarget }>({ visible: false, target: "top" });
 
   React.useEffect(() => {
-    const updateVisibility = () => setVisible(window.scrollY > 520);
-    updateVisibility();
-    window.addEventListener("scroll", updateVisibility, { passive: true });
-    return () => window.removeEventListener("scroll", updateVisibility);
+    let previousScrollY = window.scrollY;
+    const update = () => {
+      const nextScrollY = window.scrollY;
+      const next = getScrollControl(
+        nextScrollY,
+        window.innerHeight,
+        document.documentElement.scrollHeight,
+        previousScrollY,
+      );
+      previousScrollY = nextScrollY;
+      setControl(next);
+    };
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
   }, []);
 
-  if (!visible) return null;
+  if (hidden || !control.visible) return null;
+
+  const goingToTop = control.target === "top";
+  const label = goingToTop ? "Back to top" : "Go to bottom";
 
   return (
     <button
       type="button"
       onClick={() => {
         const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+        window.scrollTo({
+          top: goingToTop ? 0 : document.documentElement.scrollHeight,
+          behavior: reduceMotion ? "auto" : "smooth",
+        });
       }}
-      className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex size-12 items-center justify-center rounded-full border border-primary/30 bg-card text-primary shadow-float transition-[transform,box-shadow,background-color] duration-150 ease-out hover:bg-primary/10 active:scale-[0.97] active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:animate-in motion-safe:fade-in"
-      aria-label="Back to top"
-      title="Back to top"
+      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex size-12 items-center justify-center rounded-full border border-primary/30 bg-card text-primary shadow-float transition-[transform,box-shadow,background-color] duration-150 ease-out hover:bg-primary/10 active:scale-[0.97] active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:animate-in motion-safe:fade-in sm:bottom-[calc(5.25rem+env(safe-area-inset-bottom))]"
+      aria-label={label}
+      title={label}
     >
-      <ArrowUp className="size-5" strokeWidth={1.75} aria-hidden="true" />
+      {goingToTop ? (
+        <ArrowUp className="size-5" strokeWidth={1.75} aria-hidden="true" />
+      ) : (
+        <ArrowDown className="size-5" strokeWidth={1.75} aria-hidden="true" />
+      )}
     </button>
   );
 }
@@ -173,6 +201,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [sidebarHovered, setSidebarHovered] = React.useState(false);
   const [sidebarFocused, setSidebarFocused] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
+  const [assistantOpen, setAssistantOpen] = React.useState(false);
   const [notifications, setNotifications] = React.useState<NotificationItem[]>([]);
   const [unreadNotifications, setUnreadNotifications] = React.useState(0);
   const router = useRouter();
@@ -204,6 +233,17 @@ function Shell({ children }: { children: React.ReactNode }) {
       void api.patch(`/api/notifications/${notification.id}`).catch(() => void loadNotifications());
     }
     router.push(notification.link ?? "/reconciliation");
+  };
+
+  const markAllNotificationsRead = async () => {
+    if (!unreadNotifications) return;
+    setNotifications((current) => current.map((item) => ({ ...item, readAt: item.readAt ?? new Date().toISOString() })));
+    setUnreadNotifications(0);
+    try {
+      await api.post("/api/notifications/read-all");
+    } catch {
+      void loadNotifications();
+    }
   };
 
   const logout = async () => {
@@ -303,7 +343,15 @@ function Shell({ children }: { children: React.ReactNode }) {
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
-                    <DropdownMenuLabel>Notifications{unreadNotifications ? ` · ${unreadNotifications} unread` : ""}</DropdownMenuLabel>
+                    <div className="flex items-center justify-between gap-2 px-2 py-1">
+                      <DropdownMenuLabel className="px-0">Notifications{unreadNotifications ? ` · ${unreadNotifications} unread` : ""}</DropdownMenuLabel>
+                      {unreadNotifications > 0 && (
+                        <button type="button" onClick={() => void markAllNotificationsRead()} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <CheckCheck className="size-3.5" strokeWidth={1.75} />
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
                     <DropdownMenuSeparator />
                     {notifications.length === 0 ? (
                       <p className="px-2 py-4 text-center text-xs text-muted-foreground">No open notifications.</p>
@@ -391,9 +439,9 @@ function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      <HomeAssistant />
+      <HomeAssistant onOpenChange={setAssistantOpen} />
       <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />
-      <ScrollToTopButton />
+      <ScrollToTopButton hidden={assistantOpen} />
     </TooltipProvider>
   );
 }

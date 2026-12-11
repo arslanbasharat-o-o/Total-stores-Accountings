@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, readJson, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
 import { parseDateOnly } from "@/lib/dates";
-import { updatePayment } from "@/server/services/payments";
+import { deletePayment, updatePayment } from "@/server/services/payments";
 
 export const runtime = "nodejs";
 
@@ -39,4 +39,12 @@ export const PATCH = withApi<Ctx>(async (req: NextRequest, ctx) => {
     ...(body.memo !== undefined ? { memo: (body.memo as string | null) ?? null } : {}),
   });
   return NextResponse.json({ data: updated });
+});
+
+export const DELETE = withApi<Ctx>(async (req: NextRequest, ctx) => {
+  const user = await requireApiUser(PERMISSIONS.PAYMENT_DELETE);
+  const { id } = await ctx.params;
+  const body = await readJson<{ reason?: string }>(req);
+  if (!body.reason || body.reason.trim().length < 3) throw new ApiError(400, "A deletion reason is required", "invalid");
+  return NextResponse.json({ data: await deletePayment(user, id, body.reason) });
 });

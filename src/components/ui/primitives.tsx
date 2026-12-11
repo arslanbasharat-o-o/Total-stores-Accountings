@@ -221,7 +221,10 @@ export function StepProgress({ step, total, label }: { step: number; total: numb
         aria-valuemax={total}
         aria-valuenow={step}
       >
-        <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${progress}%` }} />
+        <div
+          className="h-full origin-left scale-x-0 rounded-full bg-primary motion-safe:transition-transform motion-safe:duration-200"
+          style={{ transform: `scaleX(${progress / 100})` }}
+        />
       </div>
     </div>
   );

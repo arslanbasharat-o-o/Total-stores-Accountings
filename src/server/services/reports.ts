@@ -30,6 +30,7 @@ export interface ReportFilters {
   status?: string;
   method?: string;
   bankAccountId?: string;
+  search?: string;
   yearToDate?: boolean;
 }
 
@@ -71,6 +72,18 @@ function periodWhere(filters: ReportFilters, user: AuthUser) {
     ...dateFilter,
     store: scopedStore(user, filters.storeId, filters.state),
     ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
+    ...(filters.search?.trim()
+      ? {
+          OR: [
+            { description: { contains: filters.search.trim(), mode: "insensitive" as const } },
+            { invoiceNumber: { contains: filters.search.trim(), mode: "insensitive" as const } },
+            { store: { is: { name: { contains: filters.search.trim(), mode: "insensitive" as const } } } },
+            { category: { is: { name: { contains: filters.search.trim(), mode: "insensitive" as const } } } },
+            { vendor: { is: { name: { contains: filters.search.trim(), mode: "insensitive" as const } } } },
+            { employee: { is: { name: { contains: filters.search.trim(), mode: "insensitive" as const } } } },
+          ],
+        }
+      : {}),
   };
 }
 

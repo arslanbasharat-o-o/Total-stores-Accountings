@@ -132,6 +132,7 @@ const OPEN_BILL_STATUS_OPTIONS = [
   { value: "DUE", label: "Due" },
   { value: "OVERDUE", label: "Overdue" },
   { value: "PARTIALLY_PAID", label: "Partially paid" },
+  { value: "PAYMENT_REVERSED", label: "Payment reversed" },
   { value: "AWAITING_BANK_CLEARANCE", label: "Waiting for bank" },
   { value: "CASH_EVIDENCE_VERIFIED", label: "Cash confirmed" },
 ];
@@ -174,7 +175,7 @@ export default function PaymentsPage() {
   const [paymentForBillId, setPaymentForBillId] = React.useState<string | null>(null);
   const [openBills, setOpenBills] = React.useState<OpenBillRow[]>([]);
   const [openBillsData, setOpenBillsData] = React.useState<OpenBillsResponse | null>(null);
-  const [action, setAction] = React.useState<{ type: "approve" | "reverse" | "cash" | "detail" | "edit"; row: PaymentRow; } | null>(null);
+  const [action, setAction] = React.useState<{ type: "approve" | "reverse" | "cash" | "detail" | "edit" | "delete"; row: PaymentRow; } | null>(null);
 
   const canEditDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
   const canCreate = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
@@ -302,13 +303,15 @@ export default function PaymentsPage() {
     {
       accessorKey: "reference",
       header: "Reference",
+      meta: { width: "8rem" },
       cell: ({ row }) => (
         <button
           type="button"
           onClick={() => setAction({ type: "detail", row: row.original })}
-          className="inline-flex min-h-10 items-center whitespace-nowrap text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-h-10 max-w-[8rem] items-center overflow-hidden text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          title={row.original.reference}
         >
-          {row.original.reference}
+          <span className="truncate">{row.original.reference}</span>
         </button>
       ),
     },
@@ -430,6 +433,18 @@ export default function PaymentsPage() {
               Reverse
             </DropdownMenuItem>
           )}
+          {row.original.state !== "REVERSED" &&
+            row.original.state !== "FAILED" &&
+            row.original.verifiedCents === 0 &&
+            row.original.cashVerifiedCents === 0 &&
+            hasPermission(user, PERMISSIONS.PAYMENT_DELETE) && (
+              <DropdownMenuItem
+                onSelect={() => setAction({ type: "delete", row: row.original })}
+                className="text-danger focus:bg-destructive/10 focus:text-danger"
+              >
+                Delete payment
+              </DropdownMenuItem>
+            )}
         </RowActions>
       ),
     },
@@ -751,7 +766,7 @@ function PaymentActionModal({
   onClose,
   onDone,
 }: {
-  action: { type: "approve" | "reverse" | "cash" | "detail" | "edit"; row: PaymentRow; };
+  action: { type: "approve" | "reverse" | "cash" | "detail" | "edit" | "delete"; row: PaymentRow; };
   accounts: BankAccountOption[];
   onClose: () => void;
   onDone: () => void;
@@ -801,6 +816,10 @@ function PaymentActionModal({
         if (note.trim().length < 3) throw new Error("A reversal reason is required");
         await api.post(`/api/payments/${row.id}/reverse`, { reason: note });
       }
+      if (type === "delete") {
+        if (note.trim().length < 3) throw new Error("A deletion reason is required");
+        await api.del(`/api/payments/${row.id}`, { reason: note });
+      }
       if (type === "cash") {
         if (note.trim().length < 5) throw new Error("Describe the cash evidence (at least 5 characters)");
         await api.post(`/api/payments/${row.id}/cash-verify`, { evidenceNote: note });
@@ -813,7 +832,9 @@ function PaymentActionModal({
             ? "Payment approved"
             : type === "reverse"
               ? "Payment reversed"
-              : "Cash evidence verified",
+              : type === "delete"
+                ? "Payment deleted"
+                : "Cash evidence verified",
       );
       onClose();
     } catch (err) {
@@ -1012,9 +1033,11 @@ function PaymentActionModal({
     approve: "Approve payment",
     reverse: "Reverse payment",
     cash: "Confirm cash payment",
+    delete: "Delete payment",
   };
   const warningHints: Record<string, string> = {
     reverse: "Reversing a payment reopens its expense and removes its bank match.",
+    delete: "Only an unconfirmed payment can be deleted. Confirmed, reversed, or reconciled records stay in the audit trail.",
   };
 
   return (
@@ -1027,8 +1050,8 @@ function PaymentActionModal({
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button variant={type === "reverse" ? "danger" : "primary"} onClick={submit} loading={busy}>
-            Confirm
+          <Button variant={type === "reverse" || type === "delete" ? "danger" : "primary"} onClick={submit} loading={busy}>
+            {type === "delete" ? "Delete payment" : "Confirm"}
           </Button>
         </>
       }
@@ -1039,7 +1062,7 @@ function PaymentActionModal({
         <div className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
           <span className="font-medium">{row.reference}</span> · {formatCents(row.amountCents)} · {PAYMENT_METHOD_LABELS[row.method] ?? row.method}
         </div>
-        <Field label={type === "cash" ? "Evidence note" : "Note / reason"}>
+        <Field label={type === "cash" ? "Evidence note" : type === "delete" ? "Deletion reason" : "Note / reason"}>
           <Textarea value={note} onChange={(e) => setNote(e.target.value)} className="min-h-[80px]" />
         </Field>
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { FilterBar, FilterDivider, FilterPanel } from "@/components/filter-panel";
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import * as React from "react";
 import { FileSpreadsheet, FileText, RefreshCw } from "lucide-react";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
@@ -9,8 +9,10 @@ import { formatDate } from "@/lib/dates";
 import { PERMISSIONS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
+import { usePersistedState } from "@/lib/use-persisted-state";
 import { StateStoreFilter } from "@/components/state-store-filter";
-import { PeriodPicker, usePeriod } from "@/components/period-picker";
+import { PeriodPicker, type PeriodValue } from "@/components/period-picker";
+import { cn } from "@/lib/utils";
 import {
   Alert,
   Button,
@@ -134,12 +136,16 @@ type Tab = "payables" | "aging" | "matrix" | "comparison" | "store";
 export default function ReportsPage() {
   const { companyId, user } = useApp();
   const [tab, setTab] = React.useState<Tab>("payables");
-  const [period, setPeriod] = usePeriod();
+  const [period, setPeriod] = usePersistedState<PeriodValue>("reports.period", {
+    year: new Date().getFullYear(),
+    month: new Date().getMonth() + 1,
+  });
   const [stores, setStores] = React.useState<Option[]>([]);
   const [categories, setCategories] = React.useState<Option[]>([]);
-  const [state, setState] = React.useState("");
-  const [storeId, setStoreId] = React.useState("");
-  const [categoryId, setCategoryId] = React.useState("");
+  const [state, setState] = usePersistedState("reports.state", "");
+  const [storeId, setStoreId] = usePersistedState("reports.storeId", "");
+  const [categoryId, setCategoryId] = usePersistedState("reports.categoryId", "");
+  const [search, setSearch] = usePersistedState("reports.search", "");
 
   const [payables, setPayables] = React.useState<PayablesReport | null>(null);
   const [aging, setAging] = React.useState<AgingReport | null>(null);
@@ -191,6 +197,7 @@ export default function ReportsPage() {
               state,
               storeId,
               categoryId,
+              search,
             })}`,
           ),
         );
@@ -228,7 +235,7 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, tab, period.year, period.month, period.from, period.to, state, storeId, categoryId]);
+  }, [companyId, tab, period.year, period.month, period.from, period.to, state, storeId, categoryId, search]);
 
   React.useEffect(() => {
     void load();
@@ -255,15 +262,27 @@ export default function ReportsPage() {
 
   const now = new Date();
   const hasFilters = Boolean(
-    state || storeId || categoryId || period.from || period.year !== now.getFullYear() || period.month !== now.getMonth() + 1,
+    (tab === "payables" && search) || state || storeId || categoryId || period.from || period.year !== now.getFullYear() || period.month !== now.getMonth() + 1,
   );
   const clearFilters = () => {
     const current = new Date();
     setState("");
     setStoreId("");
     setCategoryId("");
+    setSearch("");
     setPeriod({ year: current.getFullYear(), month: current.getMonth() + 1 });
   };
+
+  const periodSummary = period.from && period.to
+    ? `${period.from} – ${period.to}`
+    : `${period.month}/${period.year}`;
+  const filterSummary = [
+    periodSummary,
+    state ? "State selected" : "All states",
+    storeId ? stores.find((store) => store.id === storeId)?.name ?? "Store selected" : "All stores",
+    categoryId ? categories.find((category) => category.id === categoryId)?.name ?? "Category selected" : "All categories",
+    tab === "payables" && search ? `Search: ${search}` : null,
+  ].filter(Boolean).join(" · ");
 
   return (
     <div>
@@ -304,8 +323,28 @@ export default function ReportsPage() {
         />
       </div>
 
-      <div className="mb-6 flex flex-wrap items-center gap-2">
-        <FilterBar active={hasFilters} onClear={clearFilters}>
+      <div className="mb-6 rounded-xl border border-border bg-card p-3 shadow-neu sm:p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-foreground">Report filters</p>
+            <p className="mt-1 truncate text-xs text-muted-foreground" title={filterSummary}>{filterSummary}</p>
+          </div>
+          <Button variant="secondary" size="sm" onClick={load} loading={loading}>
+            <RefreshCw className="size-4" strokeWidth={1.75} />
+            Refresh
+          </Button>
+        </div>
+        <FilterBar className="mt-3 w-full rounded-lg bg-muted/20 shadow-none" active={hasFilters} onClear={clearFilters}>
+          {tab === "payables" && (
+            <FilterSearch
+              value={search}
+              onChange={setSearch}
+              placeholder="Search expenses, stores, or payees"
+              ariaLabel="Search report expenses"
+              className="w-full sm:w-auto"
+            />
+          )}
+          {tab === "payables" && <FilterDivider />}
           <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
           {tab !== "store" && tab !== "comparison" && (
             <>
@@ -352,10 +391,6 @@ export default function ReportsPage() {
             </>
           )}
         </FilterBar>
-        <Button variant="secondary" size="sm" onClick={load} loading={loading}>
-          <RefreshCw className="size-4" strokeWidth={1.75} />
-          Refresh
-        </Button>
       </div>
 
       {loading && !dataForTab(tab, { payables, aging, matrix, comparison, profile }) ? (
@@ -392,6 +427,14 @@ function dataForTab(
   return state.profile;
 }
 
+function ReportTable({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className="overflow-x-auto [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-card/95 [&_thead_th]:text-foreground [&_thead_th]:backdrop-blur-sm">
+      <Table className={cn("min-w-[760px]", className)}>{children}</Table>
+    </div>
+  );
+}
+
 function PayablesTab({ data }: { data: PayablesReport | null; }) {
   if (!data) return <EmptyState title="Report data is not available" />;
   return (
@@ -407,19 +450,17 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
         {data.rows.length === 0 ? (
           <EmptyState title="No expenses for this period" />
         ) : (
-          <Table>
+          <ReportTable className="min-w-[980px]">
             <thead>
               <tr>
                 <Th>Store</Th>
-                <Th>Expense</Th>
+                <Th>Expense / payee</Th>
                 <Th>Category</Th>
-                <Th>Vendor</Th>
-                <Th>Employee</Th>
                 <Th>Period</Th>
                 <Th>Due</Th>
                 <Th align="right">Days late</Th>
                 <Th align="right">Total</Th>
-                <Th align="right">Paid</Th>
+                <Th align="right">Recorded</Th>
                 <Th align="right">Confirmed</Th>
                 <Th align="right">Remaining</Th>
                 <Th>Status</Th>
@@ -432,11 +473,12 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
                     <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.storeName}</span>
                   </Td>
                   <Td>
-                    <span className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.description}</span>
+                    <span className="block max-w-[260px] line-clamp-2 break-words hyphens-auto text-pretty text-foreground">{row.description}</span>
+                    <span className="mt-1 block max-w-[260px] truncate text-xs text-muted-foreground" title={row.vendor ?? row.employee ?? undefined}>
+                      {[row.vendor ?? row.employee, row.invoiceNumber ? `Invoice ${row.invoiceNumber}` : null].filter(Boolean).join(" · ") || "No payee or invoice reference"}
+                    </span>
                   </Td>
                   <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.category}</Td>
-                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.vendor || "-"}</Td>
-                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.employee || "-"}</Td>
                   <Td className="whitespace-nowrap text-xs">{row.billingPeriod}</Td>
                   <Td className="whitespace-nowrap text-xs">{formatDate(row.dueDate)}</Td>
                   <Td align="right" className={row.daysOverdue > 0 ? "text-xs font-medium text-danger" : "text-xs text-muted-foreground"}>
@@ -452,7 +494,7 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
                 </tr>
               ))}
             </tbody>
-          </Table>
+          </ReportTable>
         )}
       </Card>
     </>
@@ -476,7 +518,7 @@ function AgingTab({ data }: { data: AgingReport | null; }) {
         {data.rows.length === 0 ? (
           <EmptyState title="Nothing is unpaid" />
         ) : (
-          <Table>
+          <ReportTable className="min-w-[720px]">
             <thead>
               <tr>
                 <Th>Store</Th>
@@ -514,7 +556,7 @@ function AgingTab({ data }: { data: AgingReport | null; }) {
                 <Td align="right">{formatCents(data.totals.total ?? 0)}</Td>
               </tr>
             </tbody>
-          </Table>
+          </ReportTable>
         )}
       </Card>
     </>
@@ -537,7 +579,7 @@ function MatrixTab({ data }: { data: MatrixReport | null; }) {
         {data.rows.length === 0 ? (
           <EmptyState title="No expenses for this period" />
         ) : (
-          <Table>
+          <ReportTable className="min-w-[720px]">
             <thead>
               <tr>
                 <Th>Store</Th>
@@ -579,7 +621,7 @@ function MatrixTab({ data }: { data: MatrixReport | null; }) {
                 <Td align="right">{formatCents(data.grand.total)}</Td>
               </tr>
             </tbody>
-          </Table>
+          </ReportTable>
         )}
       </Card>
     </>
@@ -674,7 +716,7 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
         {data.store.recurring.length === 0 ? (
           <EmptyState title="No recurring schedules" />
         ) : (
-          <Table>
+          <ReportTable className="min-w-[520px]">
             <thead>
               <tr>
                 <Th>Schedule</Th>
@@ -693,7 +735,7 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
                 </tr>
               ))}
             </tbody>
-          </Table>
+          </ReportTable>
         )}
       </Card>
     </div>
