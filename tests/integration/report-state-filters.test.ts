@@ -90,6 +90,22 @@ describe("state and store report scope", () => {
     expect(oklahoma.rows[0].total).toBe(200_000);
   });
 
+  it("searches report expenses by description and store", async () => {
+    const byDescription = await getPayableReportRows(fixture.users.admin.auth, {
+      ...reportPeriod,
+      companyId: fixture.companyId,
+      search: "Texas rent",
+    });
+    const byStore = await getPayableReportRows(fixture.users.admin.auth, {
+      ...reportPeriod,
+      companyId: fixture.companyId,
+      search: "Airport",
+    });
+
+    expect(byDescription.map((row) => row.description)).toEqual(["Texas rent"]);
+    expect(byStore.map((row) => row.storeName)).toEqual([fixture.storeB.name]);
+  });
+
   it("includes period-dated recorded and cash-confirmed payments even when paying earlier expenses", async () => {
     const { recordPayment, verifyCashPayment } = await import("@/server/services/payments");
     const novRent = await prisma.payable.create({

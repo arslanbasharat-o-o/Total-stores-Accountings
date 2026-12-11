@@ -136,7 +136,9 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
     cancelledAt: null,
     store: storeScope(user, filters.storeId, filters.storeState),
     ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
-    ...(filters.openOnly ? { paymentStatus: { in: ["UNPAID" as const, "PARTIALLY_PAID" as const] } } : {}),
+    // A fully reversed payment has no paid balance, but it still represents an
+    // open obligation that must return to Expenses to pay.
+    ...(filters.openOnly ? { paymentStatus: { in: ["UNPAID" as const, "PARTIALLY_PAID" as const, "REVERSED" as const] } } : {}),
     ...(filters.readyToPayOnly ? { hasAmount: true } : {}),
     ...(hasDateRange
       ? {

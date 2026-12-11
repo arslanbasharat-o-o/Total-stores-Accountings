@@ -26,3 +26,14 @@ export async function getBooleanSetting(key: SettingKey): Promise<boolean> {
   const value = (await getSetting(key)) as unknown;
   return value === true || value === "true";
 }
+
+export async function getNumberArraySetting(
+  key: "notifications.leadDays" | "notifications.overdueDays",
+): Promise<number[]> {
+  const value = await getSetting(key);
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => (typeof entry === "number" ? entry : Number(entry)))
+    .filter((entry) => Number.isInteger(entry) && entry >= 0)
+    .sort((a, b) => a - b);
+}

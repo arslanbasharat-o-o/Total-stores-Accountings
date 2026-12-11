@@ -8,10 +8,11 @@ import {
   generateRecurringPayables,
   setVariableAmount,
 } from "@/server/services/payables";
-import { recordPayment, reversePayment, verifyCashPayment } from "@/server/services/payments";
+import { deletePayment, recordPayment, reversePayment, verifyCashPayment } from "@/server/services/payments";
 import { listPayables } from "@/server/services/payablesQuery";
 import { getDashboardData } from "@/server/services/reports";
 import { updateStoreBusinessDetails } from "@/server/services/store-business-profile";
+import { createManualSalaries } from "@/server/services/salary";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -187,6 +188,78 @@ describe("Scenario H — reversals reopen the obligation", () => {
     expect(row.paidCents).toBe(0);
     expect(row.reversedCents).toBe(10_000);
     expect(derivePayableStatus(row)).toBe("PAYMENT_REVERSED");
+  });
+
+  it("returns a reversed salary payable to the open expenses list", async () => {
+    const employee = await prisma.employee.create({
+      data: {
+        employeeNumber: "EMP-REV-001",
+        name: "Norma Martinez",
+        storeId: fixture.storeA.id,
+        employmentStartDate: new Date(2024, 0, 1),
+        salaryType: "FIXED",
+        fixedSalaryCents: 120_000,
+      },
+    });
+    const created = await createManualSalaries(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      items: [{
+        employeeId: employee.id,
+        storeId: fixture.storeA.id,
+        periodYear: 2026,
+        periodMonth: 11,
+        netSalaryCents: 120_000,
+      }],
+    });
+    const payableId = created.records[0].payableId;
+    const payment = await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payableId],
+      allocations: [{ payableId, amountCents: 120_000 }],
+      paymentDate: today(),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+
+    await reversePayment(fixture.users.admin.auth, payment.id, "Returned salary payment");
+
+    const open = await listPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      categoryId: fixture.categories.SALARIES,
+      openOnly: true,
+      pageSize: 500,
+    });
+    expect(open.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: payableId,
+        paymentStatus: "REVERSED",
+        status: "PAYMENT_REVERSED",
+        outstandingCents: 120_000,
+      }),
+    ]));
+  });
+});
+
+describe("Scenario I — accidental payments can be removed safely", () => {
+  it("deletes an unconfirmed payment and recalculates its expense", async () => {
+    const payable = await makePayable(10_000);
+    const payment = await recordPayment(fixture.users.admin.auth, {
+      payableIds: [payable.id],
+      allocations: [{ payableId: payable.id, amountCents: 10_000 }],
+      paymentDate: today(),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+
+    await deletePayment(fixture.users.admin.auth, payment.id, "Recorded by mistake");
+
+    expect(await prisma.payment.findUnique({ where: { id: payment.id } })).toBeNull();
+    expect(await prisma.payable.findUniqueOrThrow({ where: { id: payable.id } })).toMatchObject({
+      paidCents: 0,
+      paymentStatus: "UNPAID",
+    });
+    expect(await prisma.auditLog.findFirst({ where: { action: "PAYMENT_DELETED", entityId: payment.id } })).toEqual(
+      expect.objectContaining({ reason: "Recorded by mistake" }),
+    );
   });
 });
 

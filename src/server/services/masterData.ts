@@ -110,7 +110,7 @@ function normalizeRoutingNumber(value: unknown): string | null {
   return digits;
 }
 
-type StoredPrivateEmployeeFields = {
+export type StoredPrivateEmployeeFields = {
   employeeNumber: string;
   ssnEncrypted: string | null;
   dateOfBirthEncrypted: string | null;
@@ -126,7 +126,7 @@ function normalizeDateOfBirth(value: unknown): string | null {
   return parsed.toISOString().slice(0, 10);
 }
 
-function privateEmployeeFields(employeeNumber: string, input: Record<string, unknown>, before?: StoredPrivateEmployeeFields) {
+export function privateEmployeeFields(employeeNumber: string, input: Record<string, unknown>, before?: StoredPrivateEmployeeFields) {
   const update = (field: string) => !before || Object.hasOwn(input, field);
   const ssn = update("ssn") ? normalizeSsn(input.ssn) : null;
   const birth = update("dateOfBirth") ? normalizeDateOfBirth(input.dateOfBirth) : null;
@@ -147,7 +147,7 @@ function hasPrivateEmployeeInput(input: Record<string, unknown>) {
   return ["ssn", "dateOfBirth", "bankAccount", "bankRouting"].some((field) => Object.hasOwn(input, field));
 }
 
-function safeEmployeeAudit<T extends {
+export function safeEmployeeAudit<T extends {
   ssnEncrypted?: string | null;
   dateOfBirthEncrypted?: string | null;
   bankAccountEncrypted?: string | null;
@@ -680,6 +680,57 @@ export async function listCategories(activeOnly = false) {
     orderBy: { sortOrder: "asc" },
     include: { _count: { select: { payables: true, recurring: true } } },
   });
+}
+
+function categoryCodeBase(name: string) {
+  const normalized = name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return normalized.slice(0, 42) || "EXPENSE";
+}
+
+export async function createCategory(auth: AuthUser, input: Record<string, unknown>) {
+  actor(auth, PERMISSIONS.CATEGORY_MANAGE);
+  const name = requireText(input.name, "Category name");
+  if (name.length > 80) throw new ApiError(400, "Category name must be 80 characters or fewer", "invalid");
+
+  const duplicate = await prisma.expenseCategory.findFirst({
+    where: { name: { equals: name, mode: "insensitive" } },
+    select: { id: true },
+  });
+  if (duplicate) throw new ApiError(409, "An expense category with this name already exists", "duplicate_category");
+
+  const base = categoryCodeBase(name);
+  const latest = await prisma.expenseCategory.aggregate({ _max: { sortOrder: true } });
+  let code = base;
+  let suffix = 2;
+  while (await prisma.expenseCategory.findUnique({ where: { code }, select: { id: true } })) {
+    code = `${base.slice(0, Math.max(1, 48 - String(suffix).length - 1))}_${suffix}`;
+    suffix += 1;
+  }
+
+  const category = await prisma.expenseCategory.create({
+    data: {
+      code,
+      name,
+      isSystem: false,
+      active: true,
+      sortOrder: (latest._max.sortOrder ?? 0) + 1,
+    },
+    include: { _count: { select: { payables: true, recurring: true } } },
+  });
+  await writeAudit({
+    userId: auth.id,
+    userEmail: auth.email,
+    action: "CATEGORY_CREATED",
+    entityType: "ExpenseCategory",
+    entityId: category.id,
+    after: category,
+  });
+  return category;
 }
 
 // Recurring templates

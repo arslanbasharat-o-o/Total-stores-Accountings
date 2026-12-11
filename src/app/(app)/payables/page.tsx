@@ -6,6 +6,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
+import { Plus } from "lucide-react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAdjustmentToCents, parseAmountToCents } from "@/lib/money";
 import { formatDate, MONTH_NAMES, toDateInput } from "@/lib/dates";
@@ -106,11 +107,18 @@ const STATUS_OPTIONS = [
   { value: "DUE", label: "Due" },
   { value: "OVERDUE", label: "Overdue" },
   { value: "PARTIALLY_PAID", label: "Partially paid" },
+  { value: "PAYMENT_REVERSED", label: "Payment reversed" },
   { value: "MARKED_PAID", label: "Paid" },
   { value: "AWAITING_BANK_CLEARANCE", label: "Waiting for bank" },
   { value: "BANK_VERIFIED", label: "Confirmed in bank" },
   { value: "CASH_EVIDENCE_VERIFIED", label: "Cash confirmed" },
 ];
+
+const CORE_CATEGORY_CODES = new Set(["RENT", "ELECTRICITY", "INTERNET", "SALARIES"]);
+
+function categoryTabKey(category: Option) {
+  return category.code && CORE_CATEGORY_CODES.has(category.code) ? category.code : `category:${category.id}`;
+}
 
 export default function PayablesPage() {
   return (
@@ -142,6 +150,7 @@ function PayablesPageInner() {
   const [page, setPage] = React.useState(1);
 
   const [createOpen, setCreateOpen] = React.useState(false);
+  const [createCategoryOpen, setCreateCategoryOpen] = React.useState(false);
   const [detailTarget, setDetailTarget] = React.useState<{ id: string; mode?: "view" | "edit" } | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<{ id: string; label: string } | null>(null);
   const [paymentFor, setPaymentFor] = React.useState<string | null>(null);
@@ -152,6 +161,7 @@ function PayablesPageInner() {
   const canDelete = hasPermission(user, PERMISSIONS.PAYABLE_DELETE);
   const canPay = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
   const canViewSchedules = hasPermission(user, PERMISSIONS.RECURRING_VIEW);
+  const canManageCategories = hasPermission(user, PERMISSIONS.CATEGORY_MANAGE);
 
   const coreCategoryMap = React.useMemo(() => {
     const map = new Map<string, Option>();
@@ -321,8 +331,12 @@ function PayablesPageInner() {
     for (const code of ["RENT", "ELECTRICITY", "INTERNET", "SALARIES"] as const) {
       if (coreCategoryMap.get(code)?.id === effectiveCategoryId) return code;
     }
+    if (effectiveCategoryId) {
+      const category = categories.find((entry) => entry.id === effectiveCategoryId);
+      if (category) return categoryTabKey(category);
+    }
     return "ALL";
-  }, [activeTab, canViewSchedules, effectiveCategoryId, coreCategoryMap]);
+  }, [activeTab, canViewSchedules, categories, effectiveCategoryId, coreCategoryMap]);
 
   const billTabs = React.useMemo(() => {
     const items: { key: string; label: string }[] = [];
@@ -334,9 +348,13 @@ function PayablesPageInner() {
     ] as const) {
       if (coreCategoryMap.has(code)) items.push({ key: code, label });
     }
+    for (const category of categories) {
+      if (!category.code || CORE_CATEGORY_CODES.has(category.code)) continue;
+      items.push({ key: categoryTabKey(category), label: category.name });
+    }
     if (canViewSchedules) items.push({ key: "schedules", label: "Schedules" });
     return items;
-  }, [coreCategoryMap, canViewSchedules]);
+  }, [categories, coreCategoryMap, canViewSchedules]);
 
   if (!companyId) return <LoadingBlock />;
 
@@ -364,7 +382,8 @@ function PayablesPageInner() {
         : resolvedTabKey === "INTERNET"
           ? "Add Internet"
           : "Add expense";
-  const canCreateHere = canCreate && ["RENT", "ELECTRICITY", "INTERNET", "ALL"].includes(resolvedTabKey);
+  const canCreateHere = canCreate && !["SALARIES", "schedules"].includes(resolvedTabKey);
+  const activeCategoryCode = categories.find((entry) => entry.id === effectiveCategoryId)?.code ?? resolvedTabKey;
 
   const hasFilters = Boolean(search || storeState || storeId || status || year || month || dateFrom || dateTo);
   const clearFilters = () => {
@@ -385,10 +404,11 @@ function PayablesPageInner() {
       return;
     }
     setActiveTab("all");
-    const cat = coreCategoryMap.get(key);
+    const cat = coreCategoryMap.get(key) ?? categories.find((entry) => categoryTabKey(entry) === key);
     if (cat) {
       setCategoryId(cat.id);
-      window.history.replaceState(null, "", `/payables?category=${encodeURIComponent(key)}`);
+      const queryKey = cat.code && CORE_CATEGORY_CODES.has(cat.code) ? `category=${encodeURIComponent(cat.code)}` : `categoryId=${encodeURIComponent(cat.id)}`;
+      window.history.replaceState(null, "", `/payables?${queryKey}`);
     }
   };
 
@@ -656,10 +676,15 @@ function PayablesPageInner() {
       <PageHeader
         title={pageTitle}
         actions={
-          canCreateHere ? (
+          canCreateHere || canManageCategories ? (
             <div className="flex flex-wrap items-center gap-2">
-              <SpreadsheetImportButton entity="payables" companyId={companyId} onDone={load} />
-              <Button onClick={() => setCreateOpen(true)}>{createLabel}</Button>
+              {canCreateHere && <SpreadsheetImportButton entity="payables" companyId={companyId} onDone={load} />}
+              {canCreateHere && <Button onClick={() => setCreateOpen(true)}>{createLabel}</Button>}
+              {canManageCategories && (
+                <Button variant="secondary" onClick={() => setCreateCategoryOpen(true)}>
+                  <Plus className="size-4" strokeWidth={1.75} /> Add category
+                </Button>
+              )}
             </div>
           ) : undefined
         }
@@ -780,7 +805,20 @@ function PayablesPageInner() {
         companyId={companyId}
         stores={stores}
         defaultCategoryId={effectiveCategoryId}
-        categoryCode={resolvedTabKey}
+        categoryCode={activeCategoryCode}
+      />
+
+      <CreateCategoryModal
+        open={createCategoryOpen}
+        onClose={() => setCreateCategoryOpen(false)}
+        onCreated={(category) => {
+          setCategories((current) => [...current, category].sort((a, b) => a.name.localeCompare(b.name)));
+          setCategoryId(category.id);
+          setActiveTab("all");
+          window.history.replaceState(null, "", `/payables?categoryId=${encodeURIComponent(category.id)}`);
+          setCreateCategoryOpen(false);
+          toast.success(`${category.name} category added`);
+        }}
       />
 
       {detailTarget && (
@@ -816,6 +854,80 @@ function PayablesPageInner() {
         preselectedPayableId={paymentFor ?? undefined}
       />
     </div>
+  );
+}
+
+function CreateCategoryModal({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (category: Option) => void;
+}) {
+  const [name, setName] = React.useState("");
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setName("");
+    setError(null);
+  }, [open]);
+
+  const submit = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("Category name is required.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const category = await api.post<Option>("/api/categories", { name: trimmed });
+      onCreated(category);
+    } catch (err) {
+      const message = formatApiError(err);
+      setError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Add expense category"
+      width="lg"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={loading}>Cancel</Button>
+          <Button onClick={submit} loading={loading}>Add category</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {error && <Alert tone="error">{error}</Alert>}
+        <p className="readable-copy max-w-prose text-xs leading-relaxed text-muted-foreground">
+          The category will appear as its own tab under Expenses, ready for new records.
+        </p>
+        <Field label="Category name" hint="Use a clear name people can recognize in reports and payment forms.">
+          <Input
+            autoFocus
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="e.g. Store meals"
+            maxLength={80}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void submit();
+            }}
+          />
+        </Field>
+      </div>
+    </Modal>
   );
 }
 

@@ -18,12 +18,17 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Add manual single and bulk entry buttons (`Add salary`, `Add in bulk`, `Edit`, and `Record payment` on **Salaries**; `Add in bulk` on **Bills**, **Stores**, and **Employees**; `Record in bulk` on **Payments**; `Add statement` on **Statements**) so records can be created and managed without spreadsheets.
 - Move Get help to a floating assistant launcher across the app with expandable actions, quick prompts, `@` mentions, response depth selection, and live page refresh after confirmed changes.
 - Add category pending cards (`Rent`, `Electricity`, `Internet`, `Salaries`, and active categories) and type breakdowns on **Dashboard**.
+- Add permission-gated custom expense categories that appear as their own **Expenses** tabs and can be used in new expense records.
 - Restore a dedicated **Bank accounts** page (`/bank-accounts`) to create and edit company bank accounts independently of **Statements** and **Match payments**.
 - Merge **Regular bills** schedules and monthly bill generation into **Bills** under the **Schedules** tab alongside category tabs, surface **Rent**, **Electricity**, **Internet**, and **Salaries** directly under **Bills** with dedicated columns (`Landlord`, `Landlord contact`, `Landlord bank`, `Landlord bank account`, `Routing`, `Other info`, utility `Provider`/`Account #`), and move **Payments** into **Bank activity**.
 - Display authorized store, landlord, utility, and employee bank details in plain readable text across **Rent**, **Electricity**, **Internet**, **Stores**, **Employees**, and **Record payment** (which filters by `Payment for` category and auto-loads store/landlord details), and expand master sheet import mapping for regional store tabs and employee master sheets.
 - Consolidate documentation into `DESIGN.md` and `AGENTS.md`, remove **Store supplies** and **Regular bills** clutter from navigation, and remove UI subtitles.
 - Verify store addresses (street number, street line, unit, city, state, and ZIP) with OpenAI and deterministic parsing during store sheet previews/imports, bill creation/imports, and on demand from **Stores**, plus optional bill category auto-classification.
 - Add direct **Edit** actions and edit dialogs across **Bills**, **Payments**, **Supply catalog**, and **Bank accounts** (alongside existing editors on **Stores**, **Employees**, **Regular bills**, and **Users & access**).
+- Add audited deletion for unconfirmed payments, with permission control and automatic expense recalculation; confirmed, reversed, and reconciled payments remain protected in history.
+- Add one-time employee details links so admins can share a seven-day onboarding URL for name confirmation, payroll details, and encrypted bank updates.
+- Add current example tabs, dropdown validations, and clearer instructions to entity and salary sample workbooks.
+- Add due/overdue payable notifications and a mark-all-read action to the notification center.
 - Surface open unpaid **Bills to pay** directly on the **Payments** tab with one-click **Record payment** buttons that pre-select the bill and prompt right away for payment details, and move bill selection above optional memo/proof fields.
 
 ### Changed
@@ -34,6 +39,11 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Redesign Settings tabs and profile access views into compact sections, standardize active roles (`Accountant`, `Admin`, `Developer`, `Store supply user`), and remove the wide role permissions matrix table.
 - Standardize page toolbars into unified pill filter bars with **All states**, **All stores**, date/period pickers, search, secondary **Filters**, and empty-state **Clear filters** actions across Dashboard, Reports, Store supplies, Bills, Payments, Salaries, Stores, Employees, Regular bills, Bank statements, and Match payments.
 - Standardize table row controls into accessible three-dot action menus with compact fixed action columns across financial, store, staff, supply, statement, reconciliation, and access tables.
+- Refresh **Reports** with a searchable, persistent filter surface and responsive sticky-header tables; compact the **Payments** reference column.
+- Simplify the Reports expense table by folding payee and invoice context into the expense cell, removing redundant columns, and enabling horizontal scrolling on narrow screens.
+- Add direction-aware page scrolling: the floating control moves to the top while scrolling down and to the bottom while scrolling up.
+- Remove the redundant Expense description column from the Record payment selection table for a cleaner mobile layout.
+- Separate the Back to top control from the Get help launcher and hide it while the help panel is open.
 
 ### Removed
 
@@ -45,6 +55,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Fixed
 
+- Return fully reversed salary payables to **Expenses to pay** with their outstanding balance, while keeping the payment reversal visible in history.
 - Fix **Dashboard** and **Payments** KPI cards to include payments recorded and cash/bank confirmed within the selected period across all pages rather than truncating at page 1 or showing `$0` when payments settle prior-period items, and add filtered **Paid** / **Remaining** cards on **Salaries**.
 - Fix store monthly rent updates (`Stores` / `updateStore` / `updateStoreBusinessDetails`) to automatically sync active fixed rent templates and open unpaid current/future rent records, fix **Add Rent** amount prefilling when switching stores, fix category table switching for non-core categories, and save `notes` cleanly in **Expense details**.
 - Fix **Statements** import date bounds (`resolveDateBounds`) so end-of-period transactions are accepted, filter statement lists and summary KPIs by the selected period (excluding internal transfers from unmatched counts), support `OptionalPeriodPicker` (`All periods`), fix reversed-match references in statement details, and use valid statement status filter labels.

@@ -22,7 +22,7 @@ describe("downloadable import templates", () => {
 
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
-    expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual(["Import data", "Instructions"]);
+    expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual(["Import data", "Example", "Instructions"]);
   });
 
   it("keeps the salary template aligned with salary import mapping", async () => {
@@ -39,7 +39,7 @@ describe("downloadable import templates", () => {
 
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
-    expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual(["Salary Upload", "Instructions"]);
+    expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual(["Salary Upload", "Example", "Instructions"]);
   });
 
   it("disambiguates regional LA and NM store headers without confusing store and landlord accounts", () => {

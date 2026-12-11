@@ -1746,12 +1746,35 @@ export async function buildSalaryTemplate(): Promise<Buffer> {
   }
   sheet.getColumn("month").alignment = { horizontal: "left" };
 
+  const example = workbook.addWorksheet("Example", {
+    views: [{ state: "frozen", ySplit: 1 }],
+  });
+  example.columns = SALARY_COLUMNS.map((c) => ({
+    header: c.label,
+    key: c.field,
+    width: c.field === "notes" ? 30 : Math.max(16, c.label.length + 4),
+  }));
+  example.addRow([
+    "Alex Morgan", "Downtown Store", 12, 2026, 160, 4200, 0, 250, 0, 0, 0, 4450, "2026-12-31", "Example row — replace before upload",
+  ]);
+  example.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11 };
+  example.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF147D64" } };
+  example.getRow(1).alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+  example.getRow(1).height = 26;
+  example.getRow(2).eachCell((cell) => {
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8F3EF" } };
+    cell.alignment = { vertical: "top", wrapText: true };
+  });
+  for (const field of ["net", "regular", "overtime", "bonus", "commission", "chargeback", "deductions"]) {
+    example.getColumn(field).numFmt = "#,##0.00";
+  }
+
   const note = workbook.addWorksheet("Instructions");
   note.columns = [{ width: 100 }];
   note.addRow(["Salary upload instructions"]);
   note.getRow(1).font = { bold: true, size: 14 };
   note.addRow([""]);
-  note.addRow(["• Use Employee Name and Store Name. If a name appears more than once, add the store name to identify the right person."]);
+  note.addRow(["• Use Employee Name and Store Name. If a name appears more than once, add the store name to identify the right person. The Example sheet is for reference only."]);
   note.addRow(["• Net Salary Payable is optional when an employee has a saved salary rate. Hourly pay uses hours × hourly rate; fixed pay uses the saved monthly rate."]);
   note.addRow(["• You can add overtime, commission, and bonuses. Deductions and chargebacks are subtracted from base pay."]);
   note.addRow(["• A supplied Net Salary Payable is used as entered. Payroll taxes are not calculated."]);

@@ -157,7 +157,7 @@ function EntryLinks({ links }: { links: HelpLink[] }) {
   );
 }
 
-export function HomeAssistant() {
+export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) {
   const { companyId, user, notifyDataChanged } = useApp();
   const [open, setOpen] = React.useState(false);
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
@@ -182,6 +182,10 @@ export function HomeAssistant() {
   const emoji = usePopover();
   const depthPop = usePopover();
   const uid = React.useId();
+
+  React.useEffect(() => {
+    onOpenChange?.(open);
+  }, [onOpenChange, open]);
 
   React.useEffect(() => {
     abortRef.current?.abort();
@@ -430,7 +434,7 @@ export function HomeAssistant() {
           aria-modal="false"
           aria-label="Get help"
           className={cn(
-            "fixed bottom-20 right-4 z-40 flex w-[calc(100vw-2rem)] max-w-sm flex-col rounded-3xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_12px_32px_-12px_rgba(0,0,0,0.12)] sm:bottom-24 sm:right-6",
+            "fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-40 flex w-[calc(100vw-2rem)] max-w-sm flex-col rounded-3xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_12px_32px_-12px_rgba(0,0,0,0.12)] sm:bottom-[calc(6rem+env(safe-area-inset-bottom))] sm:right-6",
             "dark:border-zinc-800 dark:bg-zinc-900 dark:shadow-black/40",
             "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2 motion-safe:duration-150",
           )}
@@ -867,7 +871,7 @@ export function HomeAssistant() {
         aria-controls={`${uid}-panel`}
         aria-label={open ? "Close Get help" : "Get help"}
         onClick={() => setOpen((prev) => !prev)}
-        className="fixed bottom-4 right-4 z-40 inline-flex h-12 items-center gap-2.5 rounded-full border border-zinc-200/80 bg-zinc-900 px-4 text-sm font-medium text-white shadow-[0_6px_24px_-6px_rgba(0,0,0,0.35)] transition-[transform,background-color] duration-150 hover:bg-zinc-800 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:bottom-6 sm:right-6"
+        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex h-12 items-center gap-2.5 rounded-full border border-zinc-200/80 bg-zinc-900 px-4 text-sm font-medium text-white shadow-[0_6px_24px_-6px_rgba(0,0,0,0.35)] transition-[transform,background-color] duration-150 hover:bg-zinc-800 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:bottom-[calc(1.5rem+env(safe-area-inset-bottom))] sm:right-6"
       >
         {open ? (
           <>

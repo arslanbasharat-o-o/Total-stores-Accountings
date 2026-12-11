@@ -429,7 +429,6 @@ export function PaymentForm({
                     <th scope="col" className="w-8 px-3 py-2"><span className="sr-only">Select payable</span></th>
                     <th scope="col" className="whitespace-nowrap px-3 py-2">Store</th>
                     <th scope="col" className="whitespace-nowrap px-3 py-2">Period</th>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2">Expense</th>
                     <th scope="col" className="whitespace-nowrap px-3 py-2">Category</th>
                     <th scope="col" className="whitespace-nowrap px-3 py-2 text-right">Outstanding</th>
                     <th scope="col" className="whitespace-nowrap px-3 py-2 text-right">Pay now</th>
@@ -451,9 +450,6 @@ export function PaymentForm({
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{row.billingPeriod}</td>
-                        <td className="px-3 py-2">
-                          <span className="line-clamp-2 max-w-[240px] break-words hyphens-auto text-pretty text-foreground">{row.description}</span>
-                        </td>
                         <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{row.category}</td>
                         <td className="px-3 py-2 text-right text-xs tabular-nums">{formatCents(row.outstandingCents)}</td>
                         <td className="px-3 py-2 text-right">

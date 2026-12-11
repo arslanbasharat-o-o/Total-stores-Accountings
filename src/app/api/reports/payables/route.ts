@@ -18,6 +18,7 @@ export const GET = withApi(async (req: NextRequest) => {
     state: params.state,
     storeId: params.storeId,
     categoryId: params.categoryId,
+    search: params.search,
     status: params.status,
     paymentStatus: params.paymentStatus,
     bankStatus: params.bankStatus,

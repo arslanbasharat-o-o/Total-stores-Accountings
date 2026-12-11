@@ -5,7 +5,7 @@ import { StateStoreFilter } from "@/components/state-store-filter";
 import { stateCode, US_STATES } from "@/lib/us-states";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus } from "lucide-react";
+import { Copy, Plus } from "lucide-react";
 import { api, formatApiError } from "@/lib/client";
 import { centsToMajorString, formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
@@ -178,6 +178,10 @@ export default function EmployeesPage() {
   const [emailError, setEmailError] = React.useState<string | null>(null);
   const [emailAttempted, setEmailAttempted] = React.useState(false);
   const emailRef = React.useRef<HTMLInputElement>(null);
+  const [profileLinkEmployee, setProfileLinkEmployee] = React.useState<EmployeeRow | null>(null);
+  const [profileLink, setProfileLink] = React.useState<{ url: string; expiresAt: string } | null>(null);
+  const [profileLinkBusy, setProfileLinkBusy] = React.useState(false);
+  const [profileLinkError, setProfileLinkError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (!companyId) return;
@@ -286,6 +290,39 @@ export default function EmployeesPage() {
       toast.error(msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const createProfileLink = async (row: EmployeeRow) => {
+    setProfileLinkEmployee(row);
+    setProfileLink(null);
+    setProfileLinkError(null);
+    setProfileLinkBusy(true);
+    try {
+      const result = await api.post<{ url: string; expiresAt: string }>(`/api/employees/${row.id}/profile-link`);
+      setProfileLink(result);
+      try {
+        await navigator.clipboard.writeText(result.url);
+        toast.success("Employee link copied");
+      } catch {
+        toast.success("Employee link ready to copy");
+      }
+    } catch (err) {
+      const message = formatApiError(err);
+      setProfileLinkError(message);
+      toast.error(message);
+    } finally {
+      setProfileLinkBusy(false);
+    }
+  };
+
+  const copyProfileLink = async () => {
+    if (!profileLink) return;
+    try {
+      await navigator.clipboard.writeText(profileLink.url);
+      toast.success("Employee link copied");
+    } catch {
+      setProfileLinkError("Clipboard access is unavailable. Select the link and copy it manually.");
     }
   };
 
@@ -414,6 +451,7 @@ export default function EmployeesPage() {
             <DropdownMenuLabel>Employee actions</DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => openEdit(row.original)}>Edit employee</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void createProfileLink(row.original)}>Create details link</DropdownMenuItem>
           </RowActions>
         ) : (
           <span className="text-xs text-muted-foreground">-</span>
@@ -648,6 +686,34 @@ export default function EmployeesPage() {
             )}
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(profileLinkEmployee)}
+        onClose={() => { if (!profileLinkBusy) setProfileLinkEmployee(null); }}
+        title={profileLinkEmployee ? `Details link · ${profileLinkEmployee.name}` : "Employee details link"}
+        width="lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setProfileLinkEmployee(null)} disabled={profileLinkBusy}>Close</Button>
+            {profileLink && <Button onClick={() => void copyProfileLink()}><Copy className="size-4" strokeWidth={1.75} /> Copy link</Button>}
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {profileLinkError && <Alert tone="error">{profileLinkError}</Alert>}
+          {profileLinkBusy ? (
+            <p className="text-sm text-muted-foreground">Creating a one-time link…</p>
+          ) : profileLink ? (
+            <>
+              <Alert tone="success">The link was copied when it was created. It expires in seven days and can be used once.</Alert>
+              <Field label="Link to send">
+                <Input value={profileLink.url} readOnly onFocus={(event) => event.currentTarget.select()} />
+              </Field>
+              <p className="text-xs leading-5 text-muted-foreground">The employee confirms their name, contact details, salary type/rate, and bank details. Sensitive bank fields remain encrypted in the system.</p>
+            </>
+          ) : null}
+        </div>
       </Modal>
     </div>
   );

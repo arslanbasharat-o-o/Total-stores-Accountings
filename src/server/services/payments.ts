@@ -456,6 +456,86 @@ export async function reversePayment(user: AuthUser, paymentId: string, reason: 
 }
 
 /**
+ * Delete an accidental, unconfirmed payment while keeping the action audited.
+ * Once a payment has bank/cash evidence or reconciliation history, reversal is
+ * the only safe path because deletion would destroy the matching trail.
+ */
+export async function deletePayment(user: AuthUser, paymentId: string, reason: string) {
+  if (!hasPermission(user, PERMISSIONS.PAYMENT_DELETE)) {
+    throw new ApiError(403, "You do not have permission to delete payments", "forbidden");
+  }
+  if (reason.trim().length < 3) throw new ApiError(400, "A deletion reason is required", "invalid");
+
+  const payment = await prisma.payment.findUnique({
+    where: { id: paymentId },
+    include: {
+      allocations: { include: { payable: { select: { storeId: true, companyId: true } } } },
+      reconciliations: { select: { id: true } },
+      reconciliationAllocations: { select: { id: true } },
+      exceptions: { select: { id: true } },
+    },
+  });
+  if (!payment) throw new ApiError(404, "Payment not found", "not_found");
+  assertCompanyAccess(user, payment.companyId);
+  payment.allocations.forEach((allocation) => {
+    assertStoreAccess(user, allocation.payable.storeId);
+    if (allocation.payable.companyId !== payment.companyId) {
+      throw new ApiError(409, "Payment contains an expense from a different company", "wrong_company");
+    }
+  });
+  if (payment.state === "REVERSED" || payment.state === "FAILED") {
+    throw new ApiError(409, "Reversed or failed payments stay in history; use the audit trail instead", "invalid_state");
+  }
+  if (payment.verifiedCents > 0 || payment.cashVerifiedCents > 0) {
+    throw new ApiError(409, "Confirmed payments cannot be deleted; reverse them to preserve the evidence trail", "verified");
+  }
+  if (payment.reconciliations.length || payment.reconciliationAllocations.length || payment.exceptions.length) {
+    throw new ApiError(409, "Payments with reconciliation history cannot be deleted; reverse them instead", "reconciled");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const payableIds = [...new Set(payment.allocations.map((allocation) => allocation.payableId))].sort();
+    const locks = [`payment-state:${paymentId}`, ...payableIds.map((id) => `payment-payable:${id}`)].sort();
+    for (const lock of locks) await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lock})) IS NOT NULL AS locked`;
+
+    const fresh = await tx.payment.findUnique({
+      where: { id: paymentId },
+      include: {
+        allocations: { include: { payable: { select: { storeId: true, companyId: true } } } },
+        reconciliations: { select: { id: true } },
+        reconciliationAllocations: { select: { id: true } },
+        exceptions: { select: { id: true } },
+      },
+    });
+    if (!fresh) throw new ApiError(404, "Payment not found", "not_found");
+    if (fresh.state === "REVERSED" || fresh.state === "FAILED") throw new ApiError(409, "This payment is no longer deletable", "invalid_state");
+    if (fresh.verifiedCents > 0 || fresh.cashVerifiedCents > 0) throw new ApiError(409, "Confirmed payments cannot be deleted; reverse them instead", "verified");
+    if (fresh.reconciliations.length || fresh.reconciliationAllocations.length || fresh.exceptions.length) {
+      throw new ApiError(409, "Payments with reconciliation history cannot be deleted; reverse them instead", "reconciled");
+    }
+
+    const deleted = await tx.payment.delete({ where: { id: paymentId } });
+    for (const payableId of new Set(fresh.allocations.map((allocation) => allocation.payableId))) {
+      await recalcPayable(tx, payableId);
+    }
+    await writeAudit(
+      {
+        userId: user.id,
+        userEmail: user.email,
+        action: "PAYMENT_DELETED",
+        entityType: "Payment",
+        entityId: paymentId,
+        before: fresh,
+        after: null,
+        reason: reason.trim(),
+      },
+      tx,
+    );
+    return { id: deleted.id };
+  });
+}
+
+/**
  * Cash evidence verification. This is deliberately separate from bank
  * verification and never sets bankStatus to RECONCILED.
  */
