@@ -19,6 +19,9 @@ import {
   Card,
   CardHeader,
   DatePicker,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   EmptyState,
   Field,
   FileName,
@@ -27,6 +30,7 @@ import {
   Modal,
   Money,
   PageHeader,
+  RowActions,
   Select,
   StepProgress,
   StatCard,
@@ -698,7 +702,7 @@ export default function BankStatementsPage() {
                   <Th>Status</Th>
                   <Th>Uploaded</Th>
                   <Th>Uploaded by</Th>
-                  <Th>View</Th>
+                  <Th align="right" className="w-16">Actions</Th>
                 </tr>
               </thead>
               <tbody>
@@ -749,17 +753,14 @@ export default function BankStatementsPage() {
                     <Td className="whitespace-nowrap text-xs text-muted-foreground">
                       {statement.uploadedBy?.name ?? "-"}
                     </Td>
-                    <Td>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void openDetail(statement.id);
-                        }}
-                      >
-                        View
-                      </Button>
+                    <Td align="right">
+                      <div onClick={(event) => event.stopPropagation()}>
+                        <RowActions label={`Open actions for ${statement.fileName}`}>
+                          <DropdownMenuLabel>Statement actions</DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem onSelect={() => void openDetail(statement.id)}>View statement</DropdownMenuItem>
+                        </RowActions>
+                      </div>
                     </Td>
                   </tr>
                 ))}
@@ -805,9 +806,11 @@ export default function BankStatementsPage() {
                       <StatusBadge status={account.covered ? "COVERED" : "MISSING"} />
                     </span>
                     {canAddSource && (
-                      <Button variant="secondary" size="sm" onClick={() => openEditAccount(account)}>
-                        Edit
-                      </Button>
+                      <RowActions label={`Open actions for ${account.nickname}`}>
+                        <DropdownMenuLabel>Bank account actions</DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => openEditAccount(account)}>Edit account</DropdownMenuItem>
+                      </RowActions>
                     )}
                   </div>
                 </li>

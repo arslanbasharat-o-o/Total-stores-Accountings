@@ -19,11 +19,15 @@ import {
   Button,
   Card,
   DataTable,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   Field,
   Input,
   LoadingBlock,
   Modal,
   PageHeader,
+  RowActions,
   Select,
   StatusBadge,
   Textarea,
@@ -438,12 +442,14 @@ export default function StoresPage() {
       header: "Actions",
       enableSorting: false,
       enableHiding: false,
-      meta: { align: "right" },
+      meta: { align: "right", width: "4rem" },
       cell: ({ row }) =>
         canManage ? (
-          <Button variant="secondary" size="sm" onClick={() => openEdit(row.original)}>
-            Edit
-          </Button>
+          <RowActions label={`Open actions for ${row.original.name}`}>
+            <DropdownMenuLabel>Store actions</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => openEdit(row.original)}>Edit store</DropdownMenuItem>
+          </RowActions>
         ) : (
           <span className="text-xs text-muted-foreground">-</span>
         ),

@@ -572,6 +572,8 @@ export async function updatePayment(
   input: {
     paymentDate?: Date;
     method?: string;
+    amountCents?: number;
+    allocations?: PaymentAllocationInput[];
     bankAccountId?: string | null;
     checkNumber?: string | null;
     achReference?: string | null;
@@ -579,7 +581,7 @@ export async function updatePayment(
     memo?: string | null;
   },
 ) {
-  if (!hasPermission(user, PERMISSIONS.PAYMENT_CREATE)) {
+  if (!hasPermission(user, PERMISSIONS.PAYMENT_EDIT)) {
     throw new ApiError(403, "You do not have permission to edit payments", "forbidden");
   }
   if (input.paymentDate && (!(input.paymentDate instanceof Date) || Number.isNaN(input.paymentDate.getTime()))) {
@@ -593,7 +595,22 @@ export async function updatePayment(
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-state:${paymentId}`})) IS NOT NULL AS locked`;
     const current = await tx.payment.findUnique({
       where: { id: paymentId },
-      include: { allocations: { include: { payable: { select: { storeId: true } } } } },
+      include: {
+        allocations: {
+          include: {
+            payable: {
+              select: {
+                companyId: true,
+                storeId: true,
+                cancelledAt: true,
+                hasAmount: true,
+                totalAmountCents: true,
+                paidCents: true,
+              },
+            },
+          },
+        },
+      },
     });
     if (!current) throw new ApiError(404, "Payment not found", "not_found");
     assertCompanyAccess(user, current.companyId);
@@ -603,6 +620,62 @@ export async function updatePayment(
     }
     if (current.verifiedCents > 0 || current.cashVerifiedCents > 0) {
       throw new ApiError(409, "Confirmed or matched payments cannot be edited before reversing verification", "verified");
+    }
+
+    if (input.amountCents !== undefined && (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0 || input.amountCents > MAX_AMOUNT_CENTS)) {
+      throw new ApiError(400, "Payment amount must be a supported positive whole-cent number", "invalid_amount");
+    }
+    if (input.allocations !== undefined) {
+      if (!Array.isArray(input.allocations) || input.allocations.length === 0 || input.allocations.length > 100) {
+        throw new ApiError(400, "A payment needs at least one allocation", "invalid_allocation");
+      }
+      if (input.allocations.some((allocation) =>
+        !allocation || typeof allocation.payableId !== "string" || !allocation.payableId.trim() ||
+        !Number.isSafeInteger(allocation.amountCents) || allocation.amountCents <= 0 || allocation.amountCents > MAX_AMOUNT_CENTS
+      )) {
+        throw new ApiError(400, "Each allocation must contain a payable and a supported positive whole-cent amount", "invalid_allocation");
+      }
+      if (new Set(input.allocations.map((allocation) => allocation.payableId)).size !== input.allocations.length) {
+        throw new ApiError(400, "A payable can only appear once in a payment", "duplicate_allocation");
+      }
+    }
+
+    const nextAllocations = input.allocations ?? (
+      input.amountCents !== undefined
+        ? current.allocations.length === 1
+          ? [{ payableId: current.allocations[0].payableId, amountCents: input.amountCents }]
+          : (() => { throw new ApiError(400, "Provide an amount for each allocation when editing a split payment", "invalid_allocation"); })()
+        : undefined
+    );
+    if (nextAllocations && input.amountCents !== undefined && nextAllocations.reduce((sum, allocation) => sum + allocation.amountCents, 0) !== input.amountCents) {
+      throw new ApiError(400, "Allocations must sum to the payment amount", "allocation_mismatch");
+    }
+
+    const lockedPayableIds = nextAllocations
+      ? [...new Set([...current.allocations.map((allocation) => allocation.payableId), ...nextAllocations.map((allocation) => allocation.payableId)])].sort()
+      : [];
+    for (const payableId of lockedPayableIds) {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-payable:${payableId}`})) IS NOT NULL AS locked`;
+    }
+
+    const nextPayables = lockedPayableIds.length
+      ? await tx.payable.findMany({ where: { id: { in: lockedPayableIds } } })
+      : [];
+    if (nextAllocations && nextPayables.length !== lockedPayableIds.length) {
+      throw new ApiError(404, "One or more payment allocations reference a missing expense", "not_found");
+    }
+    const currentAllocationByPayable = new Map(current.allocations.map((allocation) => [allocation.payableId, allocation.amountCents]));
+    for (const allocation of nextAllocations ?? []) {
+      const payable = nextPayables.find((candidate) => candidate.id === allocation.payableId);
+      if (!payable) throw new ApiError(404, "Payment allocation expense not found", "not_found");
+      if (payable.companyId !== current.companyId) throw new ApiError(400, "Payment allocations must stay within the same company", "wrong_company");
+      assertStoreAccess(user, payable.storeId);
+      if (payable.cancelledAt) throw new ApiError(409, "A cancelled expense cannot receive a payment", "cancelled");
+      if (!payable.hasAmount) throw new ApiError(409, "Enter the expense amount before allocating this payment", "awaiting_amount");
+      const available = outstandingCents(payable) + (currentAllocationByPayable.get(payable.id) ?? 0);
+      if (allocation.amountCents > available) {
+        throw new ApiError(409, `Allocation exceeds the remaining balance of ${available}`, "overpayment");
+      }
     }
 
     const nextMethod = (input.method ?? current.method) as RecordPaymentInput["method"];
@@ -620,7 +693,8 @@ export async function updatePayment(
       if (!account.active && nextBankAccountId !== current.bankAccountId) {
         throw new ApiError(409, "Choose an active bank account", "inactive_account");
       }
-      if (account.storeId && current.allocations.some((allocation) => allocation.payable.storeId !== account.storeId)) {
+      const editedPayables = nextAllocations ? nextPayables : current.allocations.map((allocation) => allocation.payable);
+      if (account.storeId && editedPayables.some((payable) => payable.storeId !== account.storeId)) {
         throw new ApiError(400, "Choose a bank account assigned to these bills or a shared account", "wrong_store_account");
       }
     }
@@ -647,6 +721,7 @@ export async function updatePayment(
       data: {
         ...(input.paymentDate ? { paymentDate: input.paymentDate } : {}),
         method: nextMethod,
+        ...(nextAllocations ? { amountCents: nextAllocations.reduce((sum, allocation) => sum + allocation.amountCents, 0) } : {}),
         bankAccountId: nextBankAccountId,
         checkNumber: nextMethod === "CHECK"
           ? (input.checkNumber === undefined ? current.checkNumber : (input.checkNumber?.trim() || null))
@@ -659,6 +734,14 @@ export async function updatePayment(
       },
     });
 
+    if (nextAllocations) {
+      await tx.paymentAllocation.deleteMany({ where: { paymentId } });
+      await tx.paymentAllocation.createMany({
+        data: nextAllocations.map((allocation) => ({ paymentId, payableId: allocation.payableId, amountCents: allocation.amountCents })),
+      });
+      for (const payableId of lockedPayableIds) await recalcPayable(tx, payableId);
+    }
+
     await writeAudit({
       userId: user.id,
       userEmail: user.email,
@@ -666,7 +749,7 @@ export async function updatePayment(
       entityType: "Payment",
       entityId: paymentId,
       before: current,
-      after: updated,
+      after: nextAllocations ? { ...updated, allocations: nextAllocations } : updated,
     }, tx);
 
     return updated;

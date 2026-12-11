@@ -17,11 +17,15 @@ import {
   Button,
   Card,
   DataTable,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   Field,
   Input,
   LoadingBlock,
   Modal,
   PageHeader,
+  RowActions,
   Select,
   StatCard,
   StatusBadge,
@@ -313,24 +317,22 @@ export default function BankAccountsPage() {
       header: "Actions",
       enableSorting: false,
       enableHiding: false,
-      meta: { align: "right" },
-      cell: ({ row }) => (
-        <div className="flex justify-end gap-1.5">
-          {canViewStatements && (
-            <Link
-              href={`/bank-statements?bankAccountId=${encodeURIComponent(row.original.id)}`}
-              className="inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Statements
-            </Link>
-          )}
-          {canManage && (
-            <Button size="sm" variant="secondary" onClick={() => openEdit(row.original)}>
-              Edit
-            </Button>
-          )}
-        </div>
-      ),
+      meta: { align: "right", width: "4rem" },
+      cell: ({ row }) =>
+        canViewStatements || canManage ? (
+          <RowActions label={`Open actions for ${row.original.nickname}`}>
+            <DropdownMenuLabel>Bank account actions</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {canViewStatements && (
+              <DropdownMenuItem asChild>
+                <Link href={`/bank-statements?bankAccountId=${encodeURIComponent(row.original.id)}`}>View statements</Link>
+              </DropdownMenuItem>
+            )}
+            {canManage && <DropdownMenuItem onSelect={() => openEdit(row.original)}>Edit account</DropdownMenuItem>}
+          </RowActions>
+        ) : (
+          <span className="text-xs text-muted-foreground">—</span>
+        ),
     },
   ];
 

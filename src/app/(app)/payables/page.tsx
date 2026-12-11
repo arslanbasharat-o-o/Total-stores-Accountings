@@ -23,6 +23,9 @@ import {
   Card,
   DataTable,
   DatePicker,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   Field,
   Input,
   LoadingBlock,
@@ -30,6 +33,7 @@ import {
   Money,
   PageHeader,
   Pagination,
+  RowActions,
   Select,
   StatCard,
   StatusBadge,
@@ -37,6 +41,7 @@ import {
   Table,
   Td,
   Th,
+  Textarea,
   toast,
 } from "@/components/ui";
 
@@ -66,6 +71,9 @@ interface PayableRow {
   cashVerifiedCents: number;
   outstandingCents: number;
   hasAmount: boolean;
+  source: string;
+  obligationStatus: string;
+  paymentCount: number;
   status: string;
 }
 
@@ -135,11 +143,13 @@ function PayablesPageInner() {
 
   const [createOpen, setCreateOpen] = React.useState(false);
   const [detailTarget, setDetailTarget] = React.useState<{ id: string; mode?: "view" | "edit" } | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<{ id: string; label: string } | null>(null);
   const [paymentFor, setPaymentFor] = React.useState<string | null>(null);
   const [activeTab, setActiveTab] = React.useState<string>("all");
 
   const canCreate = hasPermission(user, PERMISSIONS.PAYABLE_CREATE);
   const canEdit = hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
+  const canDelete = hasPermission(user, PERMISSIONS.PAYABLE_DELETE);
   const canPay = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
   const canViewSchedules = hasPermission(user, PERMISSIONS.RECURRING_VIEW);
 
@@ -151,13 +161,18 @@ function PayablesPageInner() {
     return map;
   }, [categories]);
 
+  const urlCategoryCode = searchParams.get("category")?.toUpperCase() ?? "";
+  const effectiveCategoryId = categoryId || (urlCategoryCode ? coreCategoryMap.get(urlCategoryCode)?.id ?? "" : "");
+
   React.useEffect(() => {
     const tab = searchParams.get("tab");
     const catCode = searchParams.get("category")?.toUpperCase();
     const cat = searchParams.get("categoryId");
     const st = searchParams.get("status");
+    const q = searchParams.get("search");
     const ss = searchParams.get("storeState");
     const sid = searchParams.get("storeId");
+    const pageParam = Number(searchParams.get("page"));
     const fromParam = searchParams.get("from");
     const toParam = searchParams.get("to");
     const y = Number(searchParams.get("year"));
@@ -178,8 +193,10 @@ function PayablesPageInner() {
       setCategoryId(coreCategoryMap.get("RENT")?.id ?? "");
     }
     setStatus(st ?? "");
+    setSearch(q ?? "");
     setStoreState(ss ?? "");
     setStoreId(sid ?? "");
+    setPage(Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1);
     if (fromParam || toParam) {
       setDateFrom(fromParam ?? "");
       setDateTo(toParam ?? "");
@@ -194,6 +211,54 @@ function PayablesPageInner() {
   }, [searchParams, coreCategoryMap]);
 
   React.useEffect(() => {
+    if (!companyId || (urlCategoryCode && categories.length === 0)) return;
+    const params = new URLSearchParams();
+    if (activeTab === "schedules" && canViewSchedules) {
+      params.set("tab", "schedules");
+    } else {
+      const coreCode = [...coreCategoryMap.entries()].find(([, category]) => category.id === effectiveCategoryId)?.[0];
+      if (coreCode) params.set("category", coreCode);
+      else if (effectiveCategoryId) params.set("categoryId", effectiveCategoryId);
+    }
+    const values: Record<string, string | number> = {
+      search,
+      storeState,
+      storeId,
+      status,
+      year: year || "",
+      month: month || "",
+      from: dateFrom,
+      to: dateTo,
+    };
+    for (const [key, value] of Object.entries(values)) {
+      if (value !== "") params.set(key, String(value));
+    }
+    if (page > 1) params.set("page", String(page));
+    const nextSearch = params.toString();
+    const nextUrl = nextSearch ? `/payables?${nextSearch}` : "/payables";
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }, [
+    activeTab,
+    canViewSchedules,
+    categories.length,
+    companyId,
+    coreCategoryMap,
+    dateFrom,
+    dateTo,
+    effectiveCategoryId,
+    month,
+    page,
+    search,
+    status,
+    storeId,
+    storeState,
+    urlCategoryCode,
+    year,
+  ]);
+
+  React.useEffect(() => {
     if (!companyId) return;
     Promise.all([
       api.get<StoreOption[]>(`/api/stores${queryString({ companyId })}`),
@@ -205,9 +270,6 @@ function PayablesPageInner() {
       })
       .catch(() => undefined);
   }, [companyId]);
-
-  const urlCategoryCode = searchParams.get("category")?.toUpperCase() ?? "";
-  const effectiveCategoryId = categoryId || (urlCategoryCode ? coreCategoryMap.get(urlCategoryCode)?.id ?? "" : "");
 
   const load = React.useCallback(async () => {
     if (!companyId) return;
@@ -304,7 +366,7 @@ function PayablesPageInner() {
           : "Add expense";
   const canCreateHere = canCreate && ["RENT", "ELECTRICITY", "INTERNET", "ALL"].includes(resolvedTabKey);
 
-  const hasFilters = Boolean(search || storeState || storeId || status || month || dateFrom);
+  const hasFilters = Boolean(search || storeState || storeId || status || year || month || dateFrom || dateTo);
   const clearFilters = () => {
     setSearch("");
     setStoreState("");
@@ -386,30 +448,33 @@ function PayablesPageInner() {
       header: "Actions",
       enableSorting: false,
       enableHiding: false,
-      meta: { align: "right" },
+      meta: { align: "right", width: "4rem" },
       cell: ({ row }) => (
-        <div className="flex justify-end gap-1">
-          {canPay && row.original.hasAmount && row.original.outstandingCents > 0 && row.original.status !== "CANCELLED" && (
-            <Button
-              size="sm"
-              onClick={() => setPaymentFor(row.original.id)}
-            >
-              Record payment
-            </Button>
-          )}
-          {canEdit && row.original.verifiedCents === 0 && row.original.status !== "CANCELLED" && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setDetailTarget({ id: row.original.id, mode: "edit" })}
-            >
-              Edit
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" onClick={() => setDetailTarget({ id: row.original.id, mode: "view" })}>
-            View
-          </Button>
-        </div>
+        <RowActions label={`Open actions for ${row.original.description}`}>
+            <DropdownMenuLabel>Expense actions</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setDetailTarget({ id: row.original.id, mode: "view" })}>
+              View details
+            </DropdownMenuItem>
+            {canPay && row.original.hasAmount && row.original.outstandingCents > 0 && row.original.status !== "CANCELLED" && (
+              <DropdownMenuItem onSelect={() => setPaymentFor(row.original.id)}>
+                Record payment
+              </DropdownMenuItem>
+            )}
+            {canEdit && row.original.verifiedCents === 0 && row.original.status !== "CANCELLED" && (
+              <DropdownMenuItem onSelect={() => setDetailTarget({ id: row.original.id, mode: "edit" })}>
+                Edit expense
+              </DropdownMenuItem>
+            )}
+            {canDelete && row.original.paymentCount === 0 && (
+              <DropdownMenuItem
+                onSelect={() => setDeleteTarget({ id: row.original.id, label: `${row.original.storeName} · ${row.original.description}` })}
+                className="text-danger focus:bg-destructive/10 focus:text-danger"
+              >
+                Delete expense
+              </DropdownMenuItem>
+            )}
+        </RowActions>
       ),
     },
   ];
@@ -728,6 +793,18 @@ function PayablesPageInner() {
             setDetailTarget(null);
             setPaymentFor(id);
           }}
+          onRequestDelete={(id, label) => {
+            setDetailTarget(null);
+            setDeleteTarget({ id, label });
+          }}
+        />
+      )}
+
+      {deleteTarget && (
+        <PayableDeleteModal
+          target={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={load}
         />
       )}
 
@@ -974,12 +1051,14 @@ function PayableDetailModal({
   onClose,
   onChanged,
   onRecordPayment,
+  onRequestDelete,
 }: {
   payableId: string;
   initialMode?: "view" | "edit";
   onClose: () => void;
   onChanged: () => void;
   onRecordPayment: (id: string) => void;
+  onRequestDelete?: (id: string, label: string) => void;
 }) {
   const { user, refreshKey } = useApp();
   const [detail, setDetail] = React.useState<Record<string, unknown> | null>(null);
@@ -1149,6 +1228,15 @@ function PayableDetailModal({
             {hasPermission(user, PERMISSIONS.PAYABLE_CANCEL) && row.obligationStatus !== "CANCELLED" && (
               <Button size="sm" variant="danger" onClick={() => setMode("cancel")}>
                 Cancel
+              </Button>
+            )}
+            {onRequestDelete && hasPermission(user, PERMISSIONS.PAYABLE_DELETE) && row.allocations.length === 0 && (
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => onRequestDelete(row.id, `${row.store.name} · ${row.description}`)}
+              >
+                Delete
               </Button>
             )}
             <Button size="sm" variant="secondary" onClick={onClose}>
@@ -1483,6 +1571,66 @@ function PayableDetailModal({
             <p className="text-sm text-muted-foreground">{row.notes}</p>
           </div>
         )}
+      </div>
+    </Modal>
+  );
+}
+
+function PayableDeleteModal({
+  target,
+  onClose,
+  onDeleted,
+}: {
+  target: { id: string; label: string };
+  onClose: () => void;
+  onDeleted: () => void | Promise<void>;
+}) {
+  const [reason, setReason] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const submit = async () => {
+    if (reason.trim().length < 3) {
+      setError("Enter a short reason so the deletion is recorded in the audit log.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api.del(`/api/payables/${target.id}`, { reason: reason.trim() });
+      toast.success("Expense deleted");
+      onClose();
+      await onDeleted();
+    } catch (err) {
+      const message = formatApiError(err);
+      setError(message);
+      toast.error(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={() => { if (!busy) onClose(); }}
+      title="Delete expense"
+      width="md"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Keep expense</Button>
+          <Button variant="danger" onClick={submit} loading={busy} loadingLabel="Deleting…">Delete expense</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {error && <Alert tone="error">{error}</Alert>}
+        <p className="text-sm text-foreground">
+          You are deleting <span className="font-medium">{target.label}</span>. This is available only for expenses with no payment or bank-matching history.
+        </p>
+        <Field label="Reason" hint="Required for the audit log">
+          <Textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Duplicate entry" rows={3} autoFocus />
+        </Field>
       </div>
     </Modal>
   );

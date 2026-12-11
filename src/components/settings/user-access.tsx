@@ -3,8 +3,8 @@
 import { requiresStoreAssignment } from "@/lib/auth/access";
 
 import * as React from "react";
-import { Pencil, Plus, Search } from "lucide-react";
-import { Alert, Button, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, Select, StatusBadge, Table, Td, Th, toast } from "@/components/ui";
+import { Plus, Search } from "lucide-react";
+import { Alert, Button, Card, CardHeader, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, EmptyState, Field, Input, LoadingBlock, Modal, RowActions, Select, StatusBadge, Table, Td, Th, toast } from "@/components/ui";
 import { RoleAccessPreview } from "@/components/settings/access-summary";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { useApp } from "@/components/providers";
@@ -272,7 +272,7 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
                 <Th>Store access</Th>
                 <Th>Last sign-in</Th>
                 <Th>Status</Th>
-                {canManage && <Th align="right">Action</Th>}
+                {canManage && <Th align="right" className="w-16">Actions</Th>}
               </tr>
             </thead>
             <tbody>
@@ -310,16 +310,13 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
                     <Td><AccountState active={item.isActive} /></Td>
                     {canManage && (
                       <Td align="right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => openEdit(item)}
-                          disabled={isSelf}
-                          aria-label={`Edit access for ${item.name}`}
-                          title={isSelf ? "Manage your own account from Profile" : undefined}
-                        >
-                          <Pencil className="size-4" strokeWidth={1.75} /> Edit
-                        </Button>
+                        <RowActions label={`Open actions for ${item.name}`}>
+                          <DropdownMenuLabel>Access actions</DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem onSelect={() => openEdit(item)} disabled={isSelf}>
+                            {isSelf ? "Edit your access from Profile" : "Edit user access"}
+                          </DropdownMenuItem>
+                        </RowActions>
                       </Td>
                     )}
                   </tr>

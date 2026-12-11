@@ -11,6 +11,7 @@ export {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 export { TabNav } from "@/components/ui/tabs";
+export { RowActions } from "@/components/ui/row-actions";
 export { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 export { DatePicker } from "@/components/ui/calendar";
 export { LoadingBlock } from "@/components/ui/skeleton";

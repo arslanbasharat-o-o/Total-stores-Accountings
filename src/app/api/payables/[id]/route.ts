@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, readJson } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
 import { parseDateInput } from "@/lib/dates";
-import { updatePayable } from "@/server/services/payables";
+import { deletePayable, updatePayable } from "@/server/services/payables";
 import { getPayableDetail } from "@/server/services/payablesQuery";
 
 export const runtime = "nodejs";
@@ -36,4 +36,12 @@ export const PATCH = withApi<Ctx>(async (req: NextRequest, ctx) => {
     body.reason as string | undefined,
   );
   return NextResponse.json({ data: updated });
+});
+
+export const DELETE = withApi<Ctx>(async (req: NextRequest, ctx) => {
+  const user = await requireApiUser(PERMISSIONS.PAYABLE_DELETE);
+  const { id } = await ctx.params;
+  const body = await readJson<Record<string, unknown>>(req);
+  const deleted = await deletePayable(user, id, String(body.reason ?? ""));
+  return NextResponse.json({ data: deleted });
 });

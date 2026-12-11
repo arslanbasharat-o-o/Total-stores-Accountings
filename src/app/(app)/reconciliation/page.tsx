@@ -15,6 +15,9 @@ import {
   Button,
   Card,
   CardHeader,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   EmptyState,
   Field,
   Input,
@@ -22,6 +25,7 @@ import {
   Modal,
   Money,
   PageHeader,
+  RowActions,
   Select,
   StatCard,
   StatusBadge,
@@ -271,6 +275,7 @@ export default function ReconciliationPage() {
           ]}
           active={tab}
           onChange={setTab}
+          persistKey="reconciliation.tab"
         />
         <FilterBar active={hasFilters} onClear={clearFilters}>
           <FilterSearch
@@ -344,7 +349,7 @@ export default function ReconciliationPage() {
                   <Th>Score</Th>
                   <Th>Reasons</Th>
                   <Th>Status</Th>
-                  <Th align="right">Actions</Th>
+                  <Th align="right" className="w-16">Actions</Th>
                 </tr>
               </thead>
               <tbody>
@@ -382,18 +387,21 @@ export default function ReconciliationPage() {
                       <StatusBadge status={m.status} />
                     </Td>
                     <Td align="right">
-                      <div className="flex justify-end gap-1">
-                        {m.status === "SUGGESTED" && hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && (
-                          <Button size="sm" onClick={() => confirm(m)}>
-                            Confirm
-                          </Button>
-                        )}
-                        {m.status === "CONFIRMED" && hasPermission(user, PERMISSIONS.RECONCILIATION_REVERSE) && (
-                          <Button size="sm" variant="ghost" onClick={() => setAction({ type: "reverse", match: m })}>
-                            Reverse
-                          </Button>
-                        )}
-                      </div>
+                      {(m.status === "SUGGESTED" && hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE)) ||
+                      (m.status === "CONFIRMED" && hasPermission(user, PERMISSIONS.RECONCILIATION_REVERSE)) ? (
+                        <RowActions label={`Open actions for ${m.payment?.reference ?? m.bankTransaction.description}`}>
+                          <DropdownMenuLabel>Match actions</DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          {m.status === "SUGGESTED" && hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && (
+                            <DropdownMenuItem onSelect={() => void confirm(m)}>Confirm match</DropdownMenuItem>
+                          )}
+                          {m.status === "CONFIRMED" && hasPermission(user, PERMISSIONS.RECONCILIATION_REVERSE) && (
+                            <DropdownMenuItem onSelect={() => setAction({ type: "reverse", match: m })}>Reverse match</DropdownMenuItem>
+                          )}
+                        </RowActions>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
                     </Td>
                   </tr>
                 ))}
@@ -425,7 +433,7 @@ export default function ReconciliationPage() {
                   <Th>Bank account</Th>
                   <Th align="right">Amount</Th>
                   <Th align="right">Remaining</Th>
-                  <Th align="right">Actions</Th>
+                  <Th align="right" className="w-16">Actions</Th>
                 </tr>
               </thead>
               <tbody>
@@ -442,15 +450,15 @@ export default function ReconciliationPage() {
                     <Td align="right">{formatCents(t.debitCents)}</Td>
                     <Td align="right">{formatCents(t.debitCents - t.reconciledCents)}</Td>
                     <Td align="right">
-                      {hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && (
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="secondary" onClick={() => setAction({ type: "missing", tx: t })}>
-                            Record payment
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setAction({ type: "manual", tx: t })}>
-                            Manual match
-                          </Button>
-                        </div>
+                      {hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) ? (
+                        <RowActions label={`Open actions for ${t.description}`}>
+                          <DropdownMenuLabel>Bank entry actions</DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem onSelect={() => setAction({ type: "missing", tx: t })}>Record payment</DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => setAction({ type: "manual", tx: t })}>Manual match</DropdownMenuItem>
+                        </RowActions>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
                       )}
                     </Td>
                   </tr>
@@ -483,7 +491,7 @@ export default function ReconciliationPage() {
                   <Th>Type</Th>
                   <Th align="right">Amount</Th>
                   <Th>Status</Th>
-                  {hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && <Th align="right">Actions</Th>}
+                  {hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && <Th align="right" className="w-16">Actions</Th>}
                 </tr>
               </thead>
               <tbody>
@@ -514,16 +522,14 @@ export default function ReconciliationPage() {
                       {hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && (
                         <Td align="right">
                           {openTx ? (
-                            <div className="flex justify-end gap-1">
-                              <Button size="sm" variant="secondary" onClick={() => setAction({ type: "missing", tx: openTx })}>
-                                Record payment
-                              </Button>
-                              <Button size="sm" variant="ghost" onClick={() => setAction({ type: "manual", tx: openTx })}>
-                                Manual match
-                              </Button>
-                            </div>
+                            <RowActions label={`Open actions for ${e.title}`}>
+                              <DropdownMenuLabel>Review actions</DropdownMenuLabel>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem onSelect={() => setAction({ type: "missing", tx: openTx })}>Record payment</DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => setAction({ type: "manual", tx: openTx })}>Manual match</DropdownMenuItem>
+                            </RowActions>
                           ) : (
-                            <span className="text-xs text-muted-foreground">-</span>
+                            <span className="text-xs text-muted-foreground">—</span>
                           )}
                         </Td>
                       )}
