@@ -53,6 +53,7 @@ export interface EditableSalaryRecord {
   notes: string | null;
   employee: { id: string; name: string };
   store: { id: string; name: string };
+  payable?: { paidCents: number; verifiedCents: number } | null;
 }
 
 function centsToInput(cents: number | null | undefined): string {
@@ -108,6 +109,7 @@ export function ManualSalaryModal({
   editRecord?: EditableSalaryRecord | null;
 }) {
   const isEdit = Boolean(editRecord);
+  const storeLocked = Boolean(editRecord?.payable && (editRecord.payable.paidCents > 0 || editRecord.payable.verifiedCents > 0));
   const [employees, setEmployees] = React.useState<SalaryEmployeeOption[]>([]);
   const [storeId, setStoreId] = React.useState("");
   const [employeeId, setEmployeeId] = React.useState("");
@@ -393,10 +395,10 @@ export function ManualSalaryModal({
               ))}
             </Select>
           </Field>
-          <Field label="Store" hint={employeeId ? "Choose where this employee worked for this month" : "Choose an employee first"}>
+          <Field label="Store" hint={storeLocked ? "A paid salary stays with its original store" : employeeId ? "Choose where this employee worked for this month" : "Choose an employee first"}>
             <Select
               value={storeId}
-              disabled={!employeeId || saving}
+              disabled={!employeeId || saving || storeLocked}
               onChange={(e) => setStoreId(e.target.value)}
             >
               <option value="">Select store…</option>

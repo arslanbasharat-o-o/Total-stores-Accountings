@@ -445,8 +445,6 @@ describe("Salary import — creates salary obligations", () => {
 
     const updated = await updateManualSalary(adminAuth, created.records[1].id, {
       workingHours: 45,
-      regularCents: 90_000,
-      netSalaryCents: 90_000,
       notes: "Adjusted manually",
     });
     expect(updated.netSalaryCents).toBe(90_000);
@@ -454,7 +452,62 @@ describe("Salary import — creates salary obligations", () => {
     expect(updatedPayable.totalAmountCents).toBe(90_000);
   });
 
-  it("rejects an amount edit queued behind a salary payment", async () => {
+  it("shows active employees for a new month and creates the row on first entry", async () => {
+    const employee = await seedEmployee();
+    await prisma.employeeStoreAssignment.create({
+      data: {
+        employeeId: employee.id,
+        storeId: fixture.storeB.id,
+        effectiveFrom: new Date("2026-01-01"),
+        allocationPercent: 100,
+      },
+    });
+
+    const draftRows = await listSalaryRecords(adminAuth, {
+      companyId: fixture.companyId,
+      year: 2027,
+      month: 1,
+    });
+    expect(draftRows).toHaveLength(2);
+    expect(draftRows.every((row) => row.isDraft && row.netSalaryCents === 0)).toBe(true);
+    expect(draftRows.map((row) => row.storeId).sort()).toEqual([fixture.storeA.id, fixture.storeB.id].sort());
+
+    const created = await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [{ employeeId: employee.id, storeId: fixture.storeA.id, periodYear: 2027, periodMonth: 1, bonusCents: 10_000 }],
+    });
+    expect(created.records[0].netSalaryCents).toBe(360_000);
+
+    const afterEntry = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2027, month: 1 });
+    expect(afterEntry.find((row) => row.storeId === fixture.storeA.id)).toMatchObject({ isDraft: false, netSalaryCents: 360_000 });
+    expect(afterEntry.find((row) => row.storeId === fixture.storeB.id)).toMatchObject({ isDraft: true, netSalaryCents: 0 });
+  });
+
+  it("recalculates net pay and records an adjustment when a paid salary changes", async () => {
+    const employee = await seedEmployee();
+    const created = await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [{ employeeId: employee.id, storeId: fixture.storeA.id, periodYear: 2026, periodMonth: 12 }],
+    });
+    await recordPayment(adminAuth, {
+      payableIds: [created.records[0].payableId],
+      amountCents: created.records[0].netSalaryCents,
+      paymentDate: new Date("2026-12-20"),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+    });
+
+    const updated = await updateManualSalary(adminAuth, created.records[0].id, { bonusCents: 50_000 });
+    expect(updated.netSalaryCents).toBe(400_000);
+    const payable = await prisma.payable.findUniqueOrThrow({
+      where: { id: created.records[0].payableId },
+      include: { adjustments: true },
+    });
+    expect(payable).toMatchObject({ totalAmountCents: 400_000, paidCents: 350_000, adjustmentCents: 50_000 });
+    expect(payable.adjustments).toHaveLength(1);
+  });
+
+  it("queues an amount edit behind a salary payment and records an adjustment", async () => {
     const employee = await seedEmployee();
     const created = await createManualSalaries(adminAuth, {
       companyId: fixture.companyId,
@@ -498,12 +551,12 @@ describe("Salary import — creates salary obligations", () => {
     if (lockError) throw lockError;
 
     expect(paymentResult.status).toBe("fulfilled");
-    expect(editResult).toMatchObject({ status: "rejected", reason: { code: "locked_payable" } });
+    expect(editResult.status).toBe("fulfilled");
     const [savedSalary, savedBill] = await Promise.all([
       prisma.salaryRecord.findUniqueOrThrow({ where: { id: salary.id } }),
       prisma.payable.findUniqueOrThrow({ where: { id: salary.payableId } }),
     ]);
-    expect(savedSalary.netSalaryCents).toBe(salary.netSalaryCents);
-    expect(savedBill).toMatchObject({ totalAmountCents: salary.netSalaryCents, paidCents: salary.netSalaryCents });
+    expect(savedSalary.netSalaryCents).toBe(salary.netSalaryCents - 50_000);
+    expect(savedBill).toMatchObject({ totalAmountCents: salary.netSalaryCents - 50_000, paidCents: salary.netSalaryCents, adjustmentCents: -50_000 });
   }, 15_000);
 });

@@ -6,6 +6,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Added
 
+- Add zero-balance salary workbench rows for active employees and assigned stores in each selected month; the first inline entry creates the month-specific salary record.
+- Add a complete multi-rent payment review to the bulk selection flow so every selected expense keeps its own editable payment amount.
 - Add readable Excel-style salary, rent, and employee workbench controls with double-click editing, store-aware salary assignment, rent paid/unpaid tabs, and bulk payment selection.
 - Add an audited rent update endpoint that synchronizes active fixed rent templates and open current/future rent obligations.
 - Add separate Payments tabs for expenses to pay and recorded payments, with independent filters, compact tables, and per-payment action menus.
@@ -36,6 +38,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Changed
 
+- Allow paid-but-not-bank-confirmed salary edits through audited payable adjustments, while bank-confirmed amounts remain protected; component edits now recalculate net pay on the server.
+- Add vertical column separators to shared data tables for clearer row and column scanning.
 - Simplify salary records into component columns with calculated net payable, editable due dates, visible payment/bank states, and a sample upload sheet that uses one real Salary Month date instead of Salary Year or a manually entered net column.
 - Increase shared table spacing and keep the first identity column visible while wide tables scroll horizontally; expose active employee store assignments to salary entry and inline employee store editing.
 - Remove the unused bulk-entry modals, consolidate all outstanding-balance calculations onto the single `outstandingCents` helper (reports, payments, reconciliation), and drop dead invoice/notes state from the bill form.

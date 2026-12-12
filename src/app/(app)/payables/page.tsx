@@ -758,9 +758,7 @@ function PayablesPageInner() {
       );
     },
   };
-  const tableColumns = canPay
-    ? columns.flatMap((column, index) => index === 0 ? [column, selectionColumn] : [column])
-    : columns;
+  const tableColumns = canPay ? [selectionColumn, ...columns] : columns;
 
   return (
     <div>
