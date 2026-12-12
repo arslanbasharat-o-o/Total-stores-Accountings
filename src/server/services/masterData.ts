@@ -8,7 +8,7 @@ import { PERMISSIONS } from "@/lib/constants";
 import { parseDateOnly } from "@/lib/dates";
 import { assertBankAccountAccess, assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
-import { isUSState, normalizeUSState } from "@/lib/us-states";
+import { isUSState, normalizeUSState, stateNamesForFilter } from "@/lib/us-states";
 import { parseStoreAddress, verifyStoreAddressFields } from "@/lib/address";
 import { classifyAndVerifyStoreAddressesWithAI } from "@/server/ai/address";
 import { decryptPrivateField, encryptPrivateField } from "@/server/security/private-fields";
@@ -451,10 +451,32 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
           ? { in: user.storeIds }
           : undefined;
   const and: Prisma.EmployeeWhereInput[] = [
-    { OR: [{ companyId: filters.companyId }, { store: { companyId: filters.companyId } }] },
+    {
+      OR: [
+        { companyId: filters.companyId },
+        { store: { companyId: filters.companyId } },
+        { storeAssignments: { some: { store: { companyId: filters.companyId } } } },
+      ],
+    },
   ];
-  if (storeScope) and.push({ storeId: storeScope });
-  if (filters.state) and.push({ OR: [{ state: filters.state }, { store: { state: filters.state } }] });
+  if (storeScope) {
+    and.push({
+      OR: [
+        { storeId: storeScope },
+        { storeAssignments: { some: { storeId: storeScope } } },
+      ],
+    });
+  }
+  if (filters.state) {
+    const states = stateNamesForFilter(filters.state);
+    and.push({
+      OR: [
+        { state: filters.state },
+        { store: { state: filters.state } },
+        { storeAssignments: { some: { store: { state: { in: states } } } } },
+      ],
+    });
+  }
   if (filters.status) and.push({ status: filters.status as never });
   if (filters.search) {
     and.push({
@@ -466,7 +488,14 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
   }
   const employees = await prisma.employee.findMany({
     where: { AND: and },
-    include: { store: { select: { id: true, name: true, state: true } } },
+    include: {
+      store: { select: { id: true, name: true, state: true } },
+      storeAssignments: {
+        where: { effectiveTo: null },
+        include: { store: { select: { id: true, name: true, state: true } } },
+        orderBy: { effectiveFrom: "asc" },
+      },
+    },
     orderBy: [{ status: "asc" }, { name: "asc" }],
   });
   const canViewSensitive = hasPermission(user, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);
@@ -477,11 +506,14 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
       dateOfBirthEncrypted,
       bankAccountEncrypted,
       bankRoutingEncrypted,
+      storeAssignments,
       ...publicEmployee
     } = employee;
     void employeeNumber;
+    void storeAssignments;
     return {
       ...publicEmployee,
+      assignedStores: employee.storeAssignments.map((assignment) => assignment.store),
       ...(canViewSensitive ? {
         ssn: decryptPrivateField(ssnEncrypted, "employee:" + employeeNumber + ":ssn"),
         dateOfBirth: decryptPrivateField(dateOfBirthEncrypted, "employee:" + employeeNumber + ":date-of-birth"),
@@ -613,12 +645,12 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
         where: { employeeId, storeId: before.storeId, effectiveTo: null },
         data: { effectiveTo },
       });
-      if (nextStoreId) {
-        const assignment = await tx.employeeStoreAssignment.findFirst({
-          where: { employeeId, storeId: nextStoreId, effectiveTo: null },
-        });
-        if (!assignment) await tx.employeeStoreAssignment.create({ data: { employeeId, storeId: nextStoreId, effectiveFrom: new Date(), allocationPercent: 100 } });
-      }
+    }
+    if (nextStoreId && nextStoreId !== before.storeId) {
+      const assignment = await tx.employeeStoreAssignment.findFirst({
+        where: { employeeId, storeId: nextStoreId, effectiveTo: null },
+      });
+      if (!assignment) await tx.employeeStoreAssignment.create({ data: { employeeId, storeId: nextStoreId, effectiveFrom: new Date(), allocationPercent: 100 } });
     }
     const result = await tx.employee.update({
       where: { id: employeeId },

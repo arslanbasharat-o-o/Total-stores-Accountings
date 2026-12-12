@@ -371,6 +371,7 @@ export default function BankAccountsPage() {
             data={filteredRows}
             columns={columns}
             stickyHeader
+            stickyFirstColumn
             emptyTitle={hasFilters ? "No bank accounts match these filters" : "No bank accounts yet"}
             emptyAction={
               hasFilters ? (

@@ -18,6 +18,7 @@ import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import
 import { BillSchedulesPanel } from "@/components/bills/bill-schedules-panel";
 import { OptionalPeriodPicker, PeriodPicker } from "@/components/period-picker";
 import { PaymentForm } from "@/components/payment-form";
+import { InlineEdit } from "@/components/inline-edit";
 import {
   Alert,
   Button,
@@ -48,6 +49,7 @@ import {
 
 interface PayableRow {
   id: string;
+  storeId: string;
   storeName: string;
   category: string;
   categoryCode: string;
@@ -154,6 +156,9 @@ function PayablesPageInner() {
   const [detailTarget, setDetailTarget] = React.useState<{ id: string; mode?: "view" | "edit" } | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<{ id: string; label: string } | null>(null);
   const [paymentFor, setPaymentFor] = React.useState<string | null>(null);
+  const [paymentForIds, setPaymentForIds] = React.useState<string[]>([]);
+  const [selectedPayableIds, setSelectedPayableIds] = React.useState<string[]>([]);
+  const [rentView, setRentView] = React.useState<"all" | "unpaid" | "paid">("all");
   const [activeTab, setActiveTab] = React.useState<string>("all");
 
   const canCreate = hasPermission(user, PERMISSIONS.PAYABLE_CREATE);
@@ -203,6 +208,7 @@ function PayablesPageInner() {
       setCategoryId(coreCategoryMap.get("RENT")?.id ?? "");
     }
     setStatus(st ?? "");
+    setRentView(catCode === "RENT" && st === "PAID" ? "paid" : catCode === "RENT" && st === "UNPAID" ? "unpaid" : "all");
     setSearch(q ?? "");
     setStoreState(ss ?? "");
     setStoreId(sid ?? "");
@@ -322,6 +328,11 @@ function PayablesPageInner() {
   }, [refreshKey, load]);
 
   React.useEffect(() => {
+    const visibleIds = new Set((data?.rows ?? []).map((row) => row.id));
+    setSelectedPayableIds((current) => current.filter((id) => visibleIds.has(id)));
+  }, [data]);
+
+  React.useEffect(() => {
     setPage(1);
   }, [storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo]);
 
@@ -395,6 +406,7 @@ function PayablesPageInner() {
     setMonth("");
     setDateFrom("");
     setDateTo("");
+    setRentView("all");
   };
 
   const selectTab = (key: string) => {
@@ -404,11 +416,40 @@ function PayablesPageInner() {
       return;
     }
     setActiveTab("all");
+    if (key === "RENT") {
+      setRentView("all");
+      setStatus("");
+    }
     const cat = coreCategoryMap.get(key) ?? categories.find((entry) => categoryTabKey(entry) === key);
     if (cat) {
       setCategoryId(cat.id);
       const queryKey = cat.code && CORE_CATEGORY_CODES.has(cat.code) ? `category=${encodeURIComponent(cat.code)}` : `categoryId=${encodeURIComponent(cat.id)}`;
       window.history.replaceState(null, "", `/payables?${queryKey}`);
+    }
+  };
+
+  const openPaymentFor = (ids: string[]) => {
+    const uniqueIds = [...new Set(ids)];
+    if (!uniqueIds.length) return;
+    setPaymentForIds(uniqueIds);
+    setPaymentFor(uniqueIds[0]);
+  };
+
+  const selectRentView = (view: "all" | "unpaid" | "paid") => {
+    setRentView(view);
+    setStatus(view === "paid" ? "PAID" : view === "unpaid" ? "UNPAID" : "");
+  };
+
+  const updateStoreRent = async (storeId: string, value: string) => {
+    try {
+      const cents = parseAmountToCents(value);
+      if (cents <= 0) throw new Error("Monthly rent must be greater than $0.00.");
+      await api.patch(`/api/stores/${storeId}/rent`, { rentAmount: value });
+      toast.success("Monthly rent updated");
+      await load();
+    } catch (err) {
+      toast.error(formatApiError(err));
+      throw err;
     }
   };
 
@@ -444,7 +485,17 @@ function PayablesPageInner() {
       accessorKey: "totalAmountCents",
       header: "Total",
       meta: { align: "right" },
-      cell: ({ row }) => (row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <span className="text-xs text-muted-foreground">No amount</span>),
+      cell: ({ row }) => resolvedTabKey === "RENT" ? (
+        <InlineEdit
+          value={row.original.hasAmount ? (row.original.totalAmountCents / 100).toFixed(2) : ""}
+          displayValue={row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <span className="text-xs text-muted-foreground">Set monthly rent</span>}
+          ariaLabel={`Monthly rent for ${row.original.storeName}`}
+          disabled={!canEdit || row.original.status === "CANCELLED"}
+          onSave={(value) => updateStoreRent(row.original.storeId, value)}
+          inputMode="decimal"
+          placeholder="0.00"
+        />
+      ) : row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <span className="text-xs text-muted-foreground">No amount</span>,
     },
     {
       accessorKey: "paidCents",
@@ -477,7 +528,7 @@ function PayablesPageInner() {
               View details
             </DropdownMenuItem>
             {canPay && row.original.hasAmount && row.original.outstandingCents > 0 && row.original.status !== "CANCELLED" && (
-              <DropdownMenuItem onSelect={() => setPaymentFor(row.original.id)}>
+              <DropdownMenuItem onSelect={() => openPaymentFor([row.original.id])}>
                 Record payment
               </DropdownMenuItem>
             )}
@@ -671,6 +722,46 @@ function PayablesPageInner() {
             ...periodAndMoneyCols,
           ];
 
+  const selectableRows = (data?.rows ?? []).filter(
+    (row) => canPay && row.hasAmount && row.outstandingCents > 0 && row.status !== "CANCELLED" && row.status !== "BANK_VERIFIED",
+  );
+  const allSelectableSelected = selectableRows.length > 0 && selectableRows.every((row) => selectedPayableIds.includes(row.id));
+  const selectionColumn: ColumnDef<PayableRow, unknown> = {
+    id: "select",
+    header: () => (
+      <input
+        type="checkbox"
+        checked={allSelectableSelected}
+        disabled={!selectableRows.length}
+        onChange={(event) => {
+          const ids = selectableRows.map((row) => row.id);
+          setSelectedPayableIds((current) => event.target.checked ? [...new Set([...current, ...ids])] : current.filter((id) => !ids.includes(id)));
+        }}
+        aria-label="Select all payable rows ready for payment"
+        className="size-4 accent-primary"
+      />
+    ),
+    enableSorting: false,
+    enableHiding: false,
+    meta: { align: "center", width: "3rem" },
+    cell: ({ row }) => {
+      const selectable = canPay && row.original.hasAmount && row.original.outstandingCents > 0 && row.original.status !== "CANCELLED" && row.original.status !== "BANK_VERIFIED";
+      return (
+        <input
+          type="checkbox"
+          checked={selectedPayableIds.includes(row.original.id)}
+          disabled={!selectable}
+          onChange={() => setSelectedPayableIds((current) => current.includes(row.original.id) ? current.filter((id) => id !== row.original.id) : [...current, row.original.id])}
+          aria-label={`Select ${row.original.description}`}
+          className="size-4 accent-primary"
+        />
+      );
+    },
+  };
+  const tableColumns = canPay
+    ? columns.flatMap((column, index) => index === 0 ? [column, selectionColumn] : [column])
+    : columns;
+
   return (
     <div>
       <PageHeader
@@ -693,6 +784,19 @@ function PayablesPageInner() {
       <div className="mb-5">
         <TabNav tabs={billTabs} active={resolvedTabKey} onChange={selectTab} />
       </div>
+      {resolvedTabKey === "RENT" && (
+        <div className="mb-4">
+          <TabNav
+            tabs={[
+              { key: "all", label: "All rent" },
+              { key: "unpaid", label: "Unpaid" },
+              { key: "paid", label: "Paid" },
+            ]}
+            active={rentView}
+            onChange={(key) => selectRentView(key as "all" | "unpaid" | "paid")}
+          />
+        </div>
+      )}
 
       {resolvedTabKey === "schedules" && canViewSchedules ? (
         <BillSchedulesPanel onGenerated={load} />
@@ -722,8 +826,9 @@ function PayablesPageInner() {
             <DataTable
               ariaLabel={pageTitle}
               data={data?.rows ?? []}
-              columns={columns}
+              columns={tableColumns}
               stickyHeader
+              stickyFirstColumn
               emptyTitle={hasFilters ? "No records match these filters" : "No records yet"}
               emptyAction={
                 hasFilters ? (
@@ -735,60 +840,70 @@ function PayablesPageInner() {
                 ) : undefined
               }
               toolbar={
-                <FilterBar active={hasFilters} onClear={clearFilters}>
-                  <FilterSearch
-                    value={search}
-                    onChange={setSearch}
-                    placeholder="Search expenses"
-                    ariaLabel="Search expenses"
-                  />
-                  <FilterDivider />
-                  <StateStoreFilter
-                    stores={stores}
-                    state={storeState}
-                    storeId={storeId}
-                    onStateChange={setStoreState}
-                    onStoreChange={setStoreId}
-                  />
-                  <FilterDivider />
-                  <OptionalPeriodPicker
-                    variant="pill"
-                    month={month}
-                    year={year}
-                    from={dateFrom || undefined}
-                    to={dateTo || undefined}
-                    onChange={({ year: y, month: m, from, to }) => {
-                      setYear(y);
-                      setMonth(m);
-                      setDateFrom(from ?? "");
-                      setDateTo(to ?? "");
-                    }}
-                  />
-                  <FilterDivider />
-                  <FilterPanel
-                    active={Boolean(categoryId || status)}
-                    onClear={() => {
-                      setCategoryId("");
-                      setStatus("");
-                    }}
-                  >
-                    <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by category">
-                      <option value="">All categories</option>
-                      {categories.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </Select>
-                    <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by status">
-                      {STATUS_OPTIONS.map((s) => (
-                        <option key={s.value} value={s.value}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </FilterPanel>
-                </FilterBar>
+                <>
+                  {selectedPayableIds.length > 0 && (
+                    <Button variant="secondary" size="sm" onClick={() => openPaymentFor(selectedPayableIds)}>
+                      Record selected ({selectedPayableIds.length})
+                    </Button>
+                  )}
+                  <FilterBar active={hasFilters} onClear={clearFilters}>
+                    <FilterSearch
+                      value={search}
+                      onChange={setSearch}
+                      placeholder="Search expenses"
+                      ariaLabel="Search expenses"
+                    />
+                    <FilterDivider />
+                    <StateStoreFilter
+                      stores={stores}
+                      state={storeState}
+                      storeId={storeId}
+                      onStateChange={setStoreState}
+                      onStoreChange={setStoreId}
+                    />
+                    <FilterDivider />
+                    <OptionalPeriodPicker
+                      variant="pill"
+                      month={month}
+                      year={year}
+                      from={dateFrom || undefined}
+                      to={dateTo || undefined}
+                      onChange={({ year: y, month: m, from, to }) => {
+                        setYear(y);
+                        setMonth(m);
+                        setDateFrom(from ?? "");
+                        setDateTo(to ?? "");
+                      }}
+                    />
+                    <FilterDivider />
+                    <FilterPanel
+                      active={Boolean(categoryId || (resolvedTabKey !== "RENT" && status))}
+                      onClear={() => {
+                        setCategoryId("");
+                        setStatus("");
+                        setRentView("all");
+                      }}
+                    >
+                      <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by category">
+                        <option value="">All categories</option>
+                        {categories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </Select>
+                      {resolvedTabKey !== "RENT" && (
+                        <Select value={status} onChange={(e) => { setStatus(e.target.value); setRentView("all"); }} className="h-10 w-auto text-sm" aria-label="Filter by status">
+                          {STATUS_OPTIONS.map((s) => (
+                            <option key={s.value} value={s.value}>
+                              {s.label}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </FilterPanel>
+                  </FilterBar>
+                </>
               }
             />
             {data && <Pagination page={data.page} pageCount={data.pageCount} total={data.total} onPage={setPage} />}
@@ -829,7 +944,7 @@ function PayablesPageInner() {
           onChanged={load}
           onRecordPayment={(id) => {
             setDetailTarget(null);
-            setPaymentFor(id);
+            openPaymentFor([id]);
           }}
           onRequestDelete={(id, label) => {
             setDetailTarget(null);
@@ -848,10 +963,18 @@ function PayablesPageInner() {
 
       <PaymentForm
         open={Boolean(paymentFor)}
-        onClose={() => setPaymentFor(null)}
-        onSaved={load}
+        onClose={() => {
+          setPaymentFor(null);
+          setPaymentForIds([]);
+          setSelectedPayableIds([]);
+        }}
+        onSaved={async () => {
+          setSelectedPayableIds([]);
+          await load();
+        }}
         companyId={companyId}
         preselectedPayableId={paymentFor ?? undefined}
+        preselectedPayableIds={paymentForIds}
       />
     </div>
   );

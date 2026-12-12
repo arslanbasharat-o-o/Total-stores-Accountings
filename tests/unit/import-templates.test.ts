@@ -31,6 +31,9 @@ describe("downloadable import templates", () => {
     const expectedHeaders = SALARY_COLUMNS.map((column) => column.label);
 
     expect(parsed.headers).toEqual(expectedHeaders);
+    expect(parsed.headers).not.toContain("Salary Year");
+    expect(parsed.headers).not.toContain("Net Salary Payable");
+    expect(parsed.headers).toContain("Salary Month");
     expect(parsed.rows).toEqual([]);
     const mapping = suggestSalaryMapping(parsed.headers);
     for (const field of SALARY_COLUMNS.filter((column) => column.required)) {

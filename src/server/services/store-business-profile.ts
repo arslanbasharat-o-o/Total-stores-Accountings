@@ -241,6 +241,50 @@ export async function syncOpenRentWithStoreRent(
   }
 }
 
+/** Update only the monthly rent source used by the rent workbench. */
+export async function updateStoreRent(auth: AuthUser, storeId: string, value: unknown) {
+  if (!hasPermission(auth, PERMISSIONS.PAYABLE_EDIT)) {
+    throw new ApiError(403, "You do not have permission to edit store rent", "forbidden");
+  }
+  const store = await prisma.store.findUnique({
+    where: { id: storeId },
+    select: { id: true, companyId: true },
+  });
+  if (!store) throw new ApiError(404, "Store not found", "not_found");
+  assertCompanyAccess(auth, store.companyId);
+  assertStoreAccess(auth, store.id);
+
+  const rentAmountCents = parseStoreRent(value);
+  if (rentAmountCents === null) {
+    throw new ApiError(400, "Monthly rent must be a supported positive amount", "invalid_amount");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const before = await tx.storeBusinessProfile.findUnique({
+      where: { storeId },
+      select: { rentAmountCents: true },
+    });
+    const saved = await tx.storeBusinessProfile.upsert({
+      where: { storeId },
+      create: { storeId, rentAmountCents },
+      update: { rentAmountCents },
+      select: { rentAmountCents: true },
+    });
+    await syncOpenRentWithStoreRent(tx, auth, storeId, saved.rentAmountCents);
+    await writeAudit({
+      userId: auth.id,
+      userEmail: auth.email,
+      action: "STORE_RENT_UPDATED",
+      entityType: "StoreBusinessProfile",
+      entityId: storeId,
+      before: { rentAmountCents: before?.rentAmountCents ?? null },
+      after: { rentAmountCents: saved.rentAmountCents },
+      reason: "Updated from the rent workbench",
+    }, tx);
+    return saved;
+  });
+}
+
 export async function updateStoreBusinessDetails(auth: AuthUser, storeId: string, value: unknown, options?: { registerOperatingAccount?: boolean; transaction?: Prisma.TransactionClient }): Promise<StoreBusinessDetails> {
   if (!hasPermission(auth, PERMISSIONS.STORE_DETAILS_MANAGE)) {
     throw new ApiError(403, "You do not have permission to edit private store details", "forbidden");

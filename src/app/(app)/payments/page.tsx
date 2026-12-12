@@ -681,6 +681,7 @@ export default function PaymentsPage() {
                   data={data?.rows ?? []}
                   columns={columns}
                   stickyHeader
+                  stickyFirstColumn
                   emptyTitle={hasFilters ? "No payments match these filters" : "No payments found"}
                   emptyAction={hasFilters ? <Button variant="secondary" onClick={clearFilters}>Clear filters</Button> : undefined}
                   toolbar={

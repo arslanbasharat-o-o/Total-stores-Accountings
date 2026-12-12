@@ -518,6 +518,7 @@ export default function StoresPage() {
             ariaLabel="Stores"
             data={filtered}
             columns={columns}
+            stickyFirstColumn
             emptyTitle={rows.length === 0 ? "No stores yet" : "No stores match these filters"}
             emptyAction={
               rows.length === 0 && canManage ? (
