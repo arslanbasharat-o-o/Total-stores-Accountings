@@ -155,7 +155,7 @@ export function Th({
     <th
       scope="col"
       className={cn(
-        "whitespace-nowrap border-b border-border bg-muted/50 px-5 py-3.5 text-sm font-medium text-muted-foreground",
+        "whitespace-nowrap border-b border-r border-border bg-muted/50 px-5 py-3.5 text-sm font-medium text-muted-foreground last:border-r-0",
         align === "right" && "text-right",
         className,
       )}
@@ -177,7 +177,7 @@ export function Td({
   return (
     <td
       className={cn(
-        "border-b border-border/70 px-5 py-4 align-middle text-card-foreground",
+        "border-b border-r border-border/70 px-5 py-4 align-middle text-card-foreground last:border-r-0",
         align === "right" && "text-right tabular-nums",
         className,
       )}

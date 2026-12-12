@@ -1353,7 +1353,7 @@ export async function createManualSalaries(
   user: AuthUser,
   input: { companyId: string; items: ManualSalaryItemInput[] },
 ) {
-  if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT)) {
+  if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
     throw new ApiError(403, "You do not have permission to add salary records", "forbidden");
   }
   assertCompanyAccess(user, input.companyId);
@@ -1657,13 +1657,33 @@ export async function updateManualSalary(
     throw new ApiError(400, "Working hours must be between 0 and 744 (up to 2 decimal places)", "invalid");
   }
 
-  const regularCents = patch.regularCents === undefined ? existing.regularCents : validateNonNegativeCents(patch.regularCents, "Regular pay", true);
+  const breakdownChanged = [
+    "workingHours",
+    "regularCents",
+    "overtimeCents",
+    "bonusCents",
+    "commissionCents",
+    "chargebackCents",
+    "deductionsCents",
+  ].some((field) => Object.hasOwn(patch, field));
+  let regularCents = patch.regularCents === undefined ? existing.regularCents : validateNonNegativeCents(patch.regularCents, "Regular pay", true);
   const overtimeCents = patch.overtimeCents === undefined ? existing.overtimeCents : validateNonNegativeCents(patch.overtimeCents, "Overtime");
   const bonusCents = patch.bonusCents === undefined ? existing.bonusCents : validateNonNegativeCents(patch.bonusCents, "Bonus");
   const commissionCents = patch.commissionCents === undefined ? existing.commissionCents : validateNonNegativeCents(patch.commissionCents, "Commission");
   const chargebackCents = patch.chargebackCents === undefined ? existing.chargebackCents : validateNonNegativeCents(patch.chargebackCents, "Chargeback");
   const deductionsCents = patch.deductionsCents === undefined ? existing.deductionsCents : validateNonNegativeCents(patch.deductionsCents, "Deductions");
-  const netSalaryCents = patch.netSalaryCents === undefined ? existing.netSalaryCents : Number(patch.netSalaryCents);
+  if (Object.hasOwn(patch, "workingHours") && !Object.hasOwn(patch, "regularCents") && existing.employee.salaryType === "HOURLY" && workingHours !== null && workingHours > 0 && existing.employee.hourlyRateCents) {
+    regularCents = Math.round(workingHours * existing.employee.hourlyRateCents);
+  } else if (breakdownChanged && regularCents === null) {
+    if (existing.employee.salaryType === "HOURLY" && workingHours !== null && workingHours > 0 && existing.employee.hourlyRateCents) {
+      regularCents = Math.round(workingHours * existing.employee.hourlyRateCents);
+    } else if (existing.employee.salaryType === "FIXED" && existing.employee.fixedSalaryCents) {
+      regularCents = existing.employee.fixedSalaryCents;
+    }
+  }
+  const netSalaryCents = breakdownChanged || patch.netSalaryCents === undefined
+    ? (regularCents ?? 0) + (overtimeCents ?? 0) + (bonusCents ?? 0) + (commissionCents ?? 0) - (chargebackCents ?? 0) - (deductionsCents ?? 0)
+    : Number(patch.netSalaryCents);
 
   if (!Number.isSafeInteger(netSalaryCents) || netSalaryCents <= 0 || netSalaryCents > MAX_AMOUNT_CENTS) {
     throw new ApiError(400, "Net salary payable must be greater than $0.00", "invalid_amount");
@@ -1680,13 +1700,11 @@ export async function updateManualSalary(
   }
   const notes = patch.notes === undefined ? existing.notes : (patch.notes?.trim() ? patch.notes.trim().slice(0, 1000) : null);
 
-  if (existing.payable && (existing.payable.paidCents > 0 || existing.payable.verifiedCents > 0)) {
-    if (netSalaryCents !== existing.netSalaryCents) {
-      throw new ApiError(409, "Paid or bank-confirmed salary amounts cannot be changed directly", "locked_payable");
-    }
-    if (nextStoreId !== existing.storeId) {
-      throw new ApiError(409, "Paid or bank-confirmed salary records cannot be moved to another store", "locked_payable");
-    }
+  if (existing.payable?.verifiedCents && netSalaryCents !== existing.netSalaryCents) {
+    throw new ApiError(409, "Bank-confirmed salary amounts cannot be changed directly", "locked_payable");
+  }
+  if (existing.payable && (existing.payable.paidCents > 0 || existing.payable.verifiedCents > 0) && nextStoreId !== existing.storeId) {
+    throw new ApiError(409, "Paid or bank-confirmed salary records cannot be moved to another store", "locked_payable");
   }
 
   return prisma.$transaction(async (tx) => {
@@ -1737,8 +1755,8 @@ export async function updateManualSalary(
         select: { id: true, storeId: true, paidCents: true, verifiedCents: true },
       });
       if (!currentPayable) throw new ApiError(409, "The linked salary bill no longer exists", "missing_payable");
-      if ((currentPayable.paidCents > 0 || currentPayable.verifiedCents > 0) && netSalaryCents !== existing.netSalaryCents) {
-        throw new ApiError(409, "Paid or bank-confirmed salary amounts cannot be changed directly", "locked_payable");
+      if (currentPayable.verifiedCents > 0 && netSalaryCents !== existing.netSalaryCents) {
+        throw new ApiError(409, "Bank-confirmed salary amounts cannot be changed directly", "locked_payable");
       }
     }
     const updated = await tx.salaryRecord.update({
@@ -1770,6 +1788,29 @@ export async function updateManualSalary(
           notes,
         },
       });
+      await recalcPayable(tx, currentPayable.id);
+    } else if (currentPayable && currentPayable.paidCents > 0 && netSalaryCents !== existing.netSalaryCents) {
+      const delta = netSalaryCents - existing.netSalaryCents;
+      await tx.payableAdjustment.create({
+        data: {
+          payableId: currentPayable.id,
+          amountCents: delta,
+          reason: `Salary correction after payment (${periodLabel(existing.periodYear, existing.periodMonth)})`,
+          createdById: user.id,
+        },
+      });
+      await tx.payable.update({
+        where: { id: currentPayable.id },
+        data: {
+          adjustmentCents: { increment: delta },
+          totalAmountCents: { increment: delta },
+          dueDate,
+          notes,
+        },
+      });
+      await recalcPayable(tx, currentPayable.id);
+    } else if (currentPayable) {
+      await tx.payable.update({ where: { id: currentPayable.id }, data: { dueDate, notes } });
       await recalcPayable(tx, currentPayable.id);
     }
     await writeAudit(

@@ -115,7 +115,7 @@ export function DataTable<TData>({
                               : undefined
                         }
                         className={cn(
-                          "whitespace-nowrap border-b border-border bg-muted/50 px-5 py-3.5 text-sm font-medium text-muted-foreground",
+                          "whitespace-nowrap border-b border-r border-border bg-muted/50 px-5 py-3.5 text-sm font-medium text-muted-foreground last:border-r-0",
                           meta?.align === "right" && "text-right",
                           meta?.align === "center" && "text-center",
                           stickyFirstColumn && headerIndex === 0 && "sticky left-0 z-20 bg-muted/90 shadow-[1px_0_0_hsl(var(--border))]",
@@ -164,7 +164,7 @@ export function DataTable<TData>({
                       <td
                         key={cell.id}
                         className={cn(
-                          "border-b border-border/70 px-5 py-4 align-middle text-card-foreground",
+                          "border-b border-r border-border/70 px-5 py-4 align-middle text-card-foreground last:border-r-0",
                           meta?.align === "right" && "text-right tabular-nums",
                           meta?.align === "center" && "text-center",
                           stickyFirstColumn && cellIndex === 0 && "sticky left-0 z-10 bg-card shadow-[1px_0_0_hsl(var(--border))]",

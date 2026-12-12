@@ -368,7 +368,7 @@ export function PaymentForm({
             )}
           </div>
         )}
-        {!expenseMode && preselectedPayableId && (() => {
+        {!expenseMode && preselectedPayableId && (!preselectedPayableIds || preselectedPayableIds.length <= 1) && (() => {
           const preselectedBill = payables.find((row) => row.id === preselectedPayableId);
           if (loadingOptions && !preselectedBill) {
             return <p className="text-sm text-muted-foreground">Loading expense…</p>;
@@ -399,6 +399,52 @@ export function PaymentForm({
             </div>
           );
         })()}
+        {!expenseMode && preselectedPayableIds && preselectedPayableIds.length > 1 && (
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-muted-foreground">
+                Selected expenses · {chosen.length} selected
+              </p>
+              <span className="text-xs tabular-nums text-muted-foreground">{formatCents(totalCents)}</span>
+            </div>
+            {loadingOptions && !chosen.length ? (
+              <p className="rounded-lg border border-border p-4 text-sm text-muted-foreground">Loading selected expenses…</p>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full min-w-[620px] text-left text-sm">
+                  <thead className="bg-muted/40 text-xs font-medium text-muted-foreground">
+                    <tr>
+                      <th scope="col" className="border-r border-border px-3 py-2">Store</th>
+                      <th scope="col" className="border-r border-border px-3 py-2">Period</th>
+                      <th scope="col" className="border-r border-border px-3 py-2">Expense</th>
+                      <th scope="col" className="px-3 py-2 text-right">Pay now</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {payables.filter((row) => preselectedPayableIds.includes(row.id)).map((row) => (
+                      <tr key={row.id} className="border-t border-border/70">
+                        <td className="border-r border-border/70 px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</td>
+                        <td className="border-r border-border/70 px-3 py-2 text-xs text-muted-foreground">{row.billingPeriod}</td>
+                        <td className="border-r border-border/70 px-3 py-2 text-xs text-muted-foreground">{row.description}</td>
+                        <td className="px-3 py-2 text-right">
+                          <Input
+                            type="text"
+                            inputMode="decimal"
+                            value={selected[row.id] ?? ""}
+                            onChange={(e) => setSelected((current) => ({ ...current, [row.id]: e.target.value }))}
+                            aria-label={`Amount to pay for ${row.description}`}
+                            className="h-10 w-28 text-right text-sm tabular-nums"
+                            placeholder="0.00"
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
         {(canEditDetails || expenseMode) && (
           <StorePaymentDetailsForm
             stores={stores}

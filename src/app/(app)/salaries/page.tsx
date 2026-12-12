@@ -57,6 +57,7 @@ interface ChargebackRow {
 }
 
 interface SalaryRecord extends EditableSalaryRecord {
+  isDraft?: boolean;
   status: string;
   employee: { id: string; name: string; status: string; };
   store: { id: string; name: string; };
@@ -255,10 +256,13 @@ export default function SalariesPage() {
   };
 
   const salaryRowEditable = (row: SalaryRecord) =>
-    canEdit && row.status !== "CANCELLED" && (!row.payable || (row.payable.paidCents === 0 && row.payable.verifiedCents === 0));
+    canEdit && row.status !== "CANCELLED" && (!row.payable || row.payable.verifiedCents === 0);
+
+  const salaryStoreEditable = (row: SalaryRecord) =>
+    salaryRowEditable(row) && (!row.payable || (row.payable.paidCents === 0 && row.payable.verifiedCents === 0));
 
   const salaryRowSelectable = (row: SalaryRecord) =>
-    canPay && Boolean(row.payable) && row.status !== "CANCELLED" && row.payable!.paidCents < row.payable!.totalAmountCents && row.payable!.verifiedCents === 0;
+    canPay && !row.isDraft && Boolean(row.payable) && row.status !== "CANCELLED" && row.payable!.paidCents < row.payable!.totalAmountCents && row.payable!.verifiedCents === 0;
 
   const saveSalaryField = async (row: SalaryRecord, field: string, value: string) => {
     try {
@@ -275,8 +279,30 @@ export default function SalariesPage() {
       } else {
         patch[field] = value.trim() ? parseAmountToCents(value) : null;
       }
-      await api.patch(`/api/salaries/${row.id}`, patch);
-      toast.success("Salary record updated");
+      if (row.isDraft) {
+        await api.post("/api/salaries", {
+          companyId,
+          employeeId: row.employee.id,
+          storeId: row.store.id,
+          periodYear: row.periodYear,
+          periodMonth: row.periodMonth,
+          dueDate: field === "dueDate" ? value || null : toDateInput(row.dueDate),
+          workingHours: row.workingHours,
+          regularCents: row.regularCents,
+          overtimeCents: row.overtimeCents,
+          bonusCents: row.bonusCents,
+          commissionCents: row.commissionCents,
+          chargebackCents: row.chargebackCents,
+          deductionsCents: row.deductionsCents,
+          netSalaryCents: null,
+          notes: row.notes,
+          ...patch,
+        });
+        toast.success("Salary record created");
+      } else {
+        await api.patch(`/api/salaries/${row.id}`, patch);
+        toast.success("Salary record updated");
+      }
       await load();
     } catch (err) {
       toast.error(formatApiError(err));
@@ -285,6 +311,7 @@ export default function SalariesPage() {
   };
 
   const saveSalaryStore = async (row: SalaryRecord, storeId: string) => {
+    if (row.isDraft) return;
     try {
       await api.patch(`/api/salaries/${row.id}`, { storeId });
       toast.success("Salary store updated");
@@ -503,7 +530,7 @@ export default function SalariesPage() {
                   const amountCell = (field: string, cents: number | null) => (
                     <InlineEdit
                       value={cents === null ? "" : (cents / 100).toFixed(2)}
-                      displayValue={cents === null ? "—" : formatCents(cents)}
+                      displayValue={cents === null ? (row.isDraft ? formatCents(0) : "—") : formatCents(cents)}
                       ariaLabel={`${field} for ${row.employee.name}`}
                       className="text-right"
                       disabled={!editable}
@@ -532,7 +559,7 @@ export default function SalariesPage() {
                           displayValue={<span className="text-xs text-foreground">{row.store.name}</span>}
                           ariaLabel={`Store for ${row.employee.name} salary`}
                           options={stores.map((store) => ({ value: store.id, label: store.name }))}
-                          disabled={!editable}
+                          disabled={!salaryStoreEditable(row) || Boolean(row.isDraft)}
                           onSave={(value) => saveSalaryStore(row, value)}
                         />
                       </Td>
@@ -567,12 +594,12 @@ export default function SalariesPage() {
                           type="date"
                         />
                       </Td>
-                      <Td><StatusBadge status={row.status} /></Td>
-                      <Td>{row.payable ? <StatusBadge status={row.payable.paymentStatus} /> : <span className="text-xs text-muted-foreground">—</span>}</Td>
+                      <Td>{row.isDraft ? <span className="text-xs text-muted-foreground">Not entered</span> : <StatusBadge status={row.status} />}</Td>
+                      <Td>{row.isDraft ? <span className="text-xs text-muted-foreground">—</span> : row.payable ? <StatusBadge status={row.payable.paymentStatus} /> : <span className="text-xs text-muted-foreground">—</span>}</Td>
                       <Td>{row.payable ? <StatusBadge status={row.payable.bankStatus} /> : <span className="text-xs text-muted-foreground">—</span>}</Td>
                       {(canPay || canEdit) && (
                         <Td align="right">
-                          {((canPay && unpaid && row.payable) || editable) ? (
+                          {(!row.isDraft && ((canPay && unpaid && row.payable) || editable)) ? (
                             <RowActions label={`Open actions for ${row.employee.name} salary`}>
                               <DropdownMenuLabel>Salary actions</DropdownMenuLabel>
                               <DropdownMenuSeparator />
