@@ -465,6 +465,7 @@ export default function SuppliesPage() {
                 ariaLabel="Store orders"
                 data={orders}
                 columns={columns}
+                stickyFirstColumn
                 emptyTitle={emptyState.title}
                 emptyDescription={emptyState.description}
                 toolbar={
@@ -623,6 +624,7 @@ export default function SuppliesPage() {
               ariaLabel="Store orders"
               data={orders}
               columns={columns}
+              stickyFirstColumn
               emptyTitle={emptyState.title}
               emptyDescription={emptyState.description}
               emptyAction={emptyState.action}

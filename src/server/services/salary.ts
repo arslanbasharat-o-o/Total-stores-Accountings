@@ -48,16 +48,14 @@ function validateSalaryImportShape(input: { periodYear: number; periodMonth: num
 export const SALARY_COLUMNS = [
   { field: "employeeName", label: "Employee Name", required: true },
   { field: "storeName", label: "Store Name", required: true },
-  { field: "month", label: "Salary Month", required: false },
-  { field: "year", label: "Salary Year", required: false },
-  { field: "workingHours", label: "Working Hours (Optional)", required: false },
-  { field: "regular", label: "Regular Salary (Optional)", required: false },
-  { field: "overtime", label: "Overtime (Optional)", required: false },
-  { field: "bonus", label: "Bonus (Optional)", required: false },
-  { field: "commission", label: "Commission (Optional)", required: false },
-  { field: "chargeback", label: "Chargeback (Optional)", required: false },
-  { field: "deductions", label: "Deductions (Optional)", required: false },
-  { field: "net", label: "Net Salary Payable", required: false },
+  { field: "month", label: "Salary Month", required: true },
+  { field: "workingHours", label: "Working Hours", required: false },
+  { field: "regular", label: "Regular Salary", required: false },
+  { field: "overtime", label: "Overtime", required: false },
+  { field: "bonus", label: "Bonus", required: false },
+  { field: "commission", label: "Commission", required: false },
+  { field: "chargeback", label: "Chargeback", required: false },
+  { field: "deductions", label: "Deductions", required: false },
   { field: "dueDate", label: "Due Date", required: false },
   { field: "notes", label: "Notes", required: false },
 ] as const;
@@ -1436,8 +1434,8 @@ export async function createManualSalaries(
     }
 
     let netSalaryCents = item.netSalaryCents === undefined || item.netSalaryCents === null ? null : Number(item.netSalaryCents);
-    if (netSalaryCents === null && regularCents !== null) {
-      netSalaryCents = regularCents + overtimeCents + bonusCents + commissionCents - chargebackCents - deductionsCents;
+    if (netSalaryCents === null) {
+      netSalaryCents = (regularCents ?? 0) + overtimeCents + bonusCents + commissionCents - chargebackCents - deductionsCents;
     }
     if (netSalaryCents === null || !Number.isSafeInteger(netSalaryCents) || netSalaryCents <= 0 || netSalaryCents > MAX_AMOUNT_CENTS) {
       throw new ApiError(400, `${rowLabel}Net salary payable must be greater than $0.00`, "invalid_amount");
@@ -1613,7 +1611,7 @@ export async function createManualSalaries(
 export async function updateManualSalary(
   user: AuthUser,
   salaryRecordId: string,
-  patch: Partial<Omit<ManualSalaryItemInput, "employeeId" | "storeId" | "periodYear" | "periodMonth">>,
+  patch: Partial<Omit<ManualSalaryItemInput, "employeeId" | "periodYear" | "periodMonth">>,
 ) {
   if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
     throw new ApiError(403, "You do not have permission to edit salary records", "forbidden");
@@ -1627,6 +1625,27 @@ export async function updateManualSalary(
   assertCompanyAccess(user, existing.store.companyId);
   if (!canAccessStore(user, existing.storeId)) {
     throw new ApiError(403, "You do not have access to this store", "store_forbidden");
+  }
+
+  const nextStoreId = patch.storeId === undefined ? existing.storeId : String(patch.storeId ?? "").trim();
+  if (!nextStoreId) throw new ApiError(400, "Choose a store for this salary record", "invalid_store");
+  if (nextStoreId !== existing.storeId) {
+    const nextStore = await prisma.store.findUnique({
+      where: { id: nextStoreId },
+      select: { id: true, companyId: true, name: true },
+    });
+    if (!nextStore) throw new ApiError(404, "Store not found", "not_found");
+    assertCompanyAccess(user, nextStore.companyId);
+    if (!canAccessStore(user, nextStore.id)) {
+      throw new ApiError(403, "You do not have access to this store", "store_forbidden");
+    }
+    const assignment = await prisma.employeeStoreAssignment.findFirst({
+      where: { employeeId: existing.employeeId, storeId: nextStore.id, effectiveTo: null },
+      select: { id: true },
+    });
+    if (existing.employee.storeId !== nextStore.id && !assignment && !hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE)) {
+      throw new ApiError(403, `${existing.employee.name} is not assigned to ${nextStore.name}`, "employee_store_forbidden");
+    }
   }
 
   const workingHours = patch.workingHours === undefined
@@ -1661,17 +1680,61 @@ export async function updateManualSalary(
   }
   const notes = patch.notes === undefined ? existing.notes : (patch.notes?.trim() ? patch.notes.trim().slice(0, 1000) : null);
 
-  if (existing.payable && (existing.payable.paidCents > 0 || existing.payable.verifiedCents > 0) && netSalaryCents !== existing.netSalaryCents) {
-    throw new ApiError(409, "Paid or bank-confirmed salary amounts cannot be changed directly", "locked_payable");
+  if (existing.payable && (existing.payable.paidCents > 0 || existing.payable.verifiedCents > 0)) {
+    if (netSalaryCents !== existing.netSalaryCents) {
+      throw new ApiError(409, "Paid or bank-confirmed salary amounts cannot be changed directly", "locked_payable");
+    }
+    if (nextStoreId !== existing.storeId) {
+      throw new ApiError(409, "Paid or bank-confirmed salary records cannot be moved to another store", "locked_payable");
+    }
   }
 
   return prisma.$transaction(async (tx) => {
-    let currentPayable: { id: string; paidCents: number; verifiedCents: number } | null = null;
+    if (nextStoreId !== existing.storeId) {
+      const duplicate = await tx.salaryRecord.findUnique({
+        where: {
+          employeeId_storeId_periodYear_periodMonth: {
+            employeeId: existing.employeeId,
+            storeId: nextStoreId,
+            periodYear: existing.periodYear,
+            periodMonth: existing.periodMonth,
+          },
+        },
+        select: { id: true },
+      });
+      if (duplicate && duplicate.id !== existing.id) {
+        throw new ApiError(409, "This employee already has a salary record for that store and month", "duplicate_salary");
+      }
+      if (hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE)) {
+        const assignment = await tx.employeeStoreAssignment.findFirst({
+          where: { employeeId: existing.employeeId, storeId: nextStoreId, effectiveTo: null },
+          select: { id: true },
+        });
+        if (!assignment) {
+          const priorAssignment = await tx.employeeStoreAssignment.findFirst({
+            where: { employeeId: existing.employeeId, storeId: nextStoreId },
+            select: { id: true },
+          });
+          await tx.employeeStoreAssignment.create({
+            data: {
+              employeeId: existing.employeeId,
+              storeId: nextStoreId,
+              effectiveFrom: priorAssignment
+                ? new Date()
+                : new Date(Date.UTC(existing.periodYear, existing.periodMonth - 1, 1, 18)),
+              allocationPercent: 100,
+            },
+          });
+        }
+      }
+    }
+
+    let currentPayable: { id: string; storeId: string; paidCents: number; verifiedCents: number } | null = null;
     if (existing.payable) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-payable:${existing.payable.id}`})) IS NOT NULL AS locked`;
       currentPayable = await tx.payable.findUnique({
         where: { id: existing.payable.id },
-        select: { id: true, paidCents: true, verifiedCents: true },
+        select: { id: true, storeId: true, paidCents: true, verifiedCents: true },
       });
       if (!currentPayable) throw new ApiError(409, "The linked salary bill no longer exists", "missing_payable");
       if ((currentPayable.paidCents > 0 || currentPayable.verifiedCents > 0) && netSalaryCents !== existing.netSalaryCents) {
@@ -1681,6 +1744,7 @@ export async function updateManualSalary(
     const updated = await tx.salaryRecord.update({
       where: { id: existing.id },
       data: {
+        storeId: nextStoreId,
         workingHours: workingHours === null ? null : Math.round(workingHours),
         workingHoursHundredths: workingHours === null ? null : Math.round(workingHours * 100),
         regularCents,
@@ -1698,6 +1762,7 @@ export async function updateManualSalary(
       await tx.payable.update({
         where: { id: currentPayable.id },
         data: {
+          storeId: nextStoreId,
           originalAmountCents: netSalaryCents,
           totalAmountCents: netSalaryCents,
           hasAmount: true,
@@ -1714,8 +1779,8 @@ export async function updateManualSalary(
         action: "SALARY_MANUAL_UPDATED",
         entityType: "SalaryRecord",
         entityId: existing.id,
-        before: { netSalaryCents: existing.netSalaryCents, dueDate: existing.dueDate },
-        after: { netSalaryCents, dueDate },
+        before: { storeId: existing.storeId, netSalaryCents: existing.netSalaryCents, dueDate: existing.dueDate },
+        after: { storeId: nextStoreId, netSalaryCents, dueDate },
       },
       tx,
     );
@@ -1741,10 +1806,12 @@ export async function buildSalaryTemplate(): Promise<Buffer> {
   sheet.getRow(1).height = 26;
   sheet.autoFilter = { from: "A1", to: `${String.fromCharCode(64 + SALARY_COLUMNS.length)}1` };
 
-  for (const field of ["net", "regular", "overtime", "bonus", "commission", "chargeback", "deductions"]) {
+  for (const field of ["regular", "overtime", "bonus", "commission", "chargeback", "deductions"]) {
     sheet.getColumn(field).numFmt = "#,##0.00";
   }
   sheet.getColumn("month").alignment = { horizontal: "left" };
+  sheet.getColumn("month").numFmt = "mmmm yyyy";
+  sheet.getColumn("dueDate").numFmt = "yyyy-mm-dd";
 
   const example = workbook.addWorksheet("Example", {
     views: [{ state: "frozen", ySplit: 1 }],
@@ -1755,7 +1822,7 @@ export async function buildSalaryTemplate(): Promise<Buffer> {
     width: c.field === "notes" ? 30 : Math.max(16, c.label.length + 4),
   }));
   example.addRow([
-    "Alex Morgan", "Downtown Store", 12, 2026, 160, 4200, 0, 250, 0, 0, 0, 4450, "2026-12-31", "Example row — replace before upload",
+    "Alex Morgan", "Downtown Store", new Date(2026, 11, 1), 160, 4200, 0, 250, 0, 0, 0, "2026-12-05", "Example row — replace before upload",
   ]);
   example.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11 };
   example.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF147D64" } };
@@ -1765,9 +1832,11 @@ export async function buildSalaryTemplate(): Promise<Buffer> {
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8F3EF" } };
     cell.alignment = { vertical: "top", wrapText: true };
   });
-  for (const field of ["net", "regular", "overtime", "bonus", "commission", "chargeback", "deductions"]) {
+  for (const field of ["regular", "overtime", "bonus", "commission", "chargeback", "deductions"]) {
     example.getColumn(field).numFmt = "#,##0.00";
   }
+  example.getColumn("month").numFmt = "mmmm yyyy";
+  example.getColumn("dueDate").numFmt = "yyyy-mm-dd";
 
   const note = workbook.addWorksheet("Instructions");
   note.columns = [{ width: 100 }];
@@ -1775,10 +1844,10 @@ export async function buildSalaryTemplate(): Promise<Buffer> {
   note.getRow(1).font = { bold: true, size: 14 };
   note.addRow([""]);
   note.addRow(["• Use Employee Name and Store Name. If a name appears more than once, add the store name to identify the right person. The Example sheet is for reference only."]);
-  note.addRow(["• Net Salary Payable is optional when an employee has a saved salary rate. Hourly pay uses hours × hourly rate; fixed pay uses the saved monthly rate."]);
-  note.addRow(["• You can add overtime, commission, and bonuses. Deductions and chargebacks are subtracted from base pay."]);
-  note.addRow(["• A supplied Net Salary Payable is used as entered. Payroll taxes are not calculated."]);
-  note.addRow(["• Salary Month and Salary Year must match the period selected in the import screen."]);
+  note.addRow(["• Salary Month is a real date column. Enter the first day of the pay month, such as 2026-12-01. The old Salary Year column is no longer used."]);
+  note.addRow(["• Working hours can be blank for fixed-salary employees. Hourly pay uses hours × hourly rate; fixed pay uses the saved monthly rate."]);
+  note.addRow(["• Net Salary Payable is calculated from regular salary + overtime + bonus + commission − chargeback − deductions."]);
+  note.addRow(["• Due Date is the day the salary is expected to be paid. The common choices are the 5th or 20th."]);
   note.addRow(["• Duplicate employee rows in one file are rejected."]);
   note.addRow(["• Re-uploading the same file does not duplicate salary obligations."]);
   note.addRow(["• Due Date accepts YYYY-MM-DD. If blank, the last day of the salary month is used."]);

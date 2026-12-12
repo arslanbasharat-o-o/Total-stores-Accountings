@@ -6,6 +6,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Added
 
+- Add readable Excel-style salary, rent, and employee workbench controls with double-click editing, store-aware salary assignment, rent paid/unpaid tabs, and bulk payment selection.
+- Add an audited rent update endpoint that synchronizes active fixed rent templates and open current/future rent obligations.
 - Add separate Payments tabs for expenses to pay and recorded payments, with independent filters, compact tables, and per-payment action menus.
 - Add the `payment.edit` permission for editing unconfirmed payment details without granting approval, reversal, or bank-matching access.
 - Preserve Payments, Reports, Settings, and Reconciliation tabs plus Payments filters across refreshes, and add a touch-friendly global Back to top control.
@@ -34,6 +36,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Changed
 
+- Simplify salary records into component columns with calculated net payable, editable due dates, visible payment/bank states, and a sample upload sheet that uses one real Salary Month date instead of Salary Year or a manually entered net column.
+- Increase shared table spacing and keep the first identity column visible while wide tables scroll horizontally; expose active employee store assignments to salary entry and inline employee store editing.
 - Remove the unused bulk-entry modals, consolidate all outstanding-balance calculations onto the single `outstandingCents` helper (reports, payments, reconciliation), and drop dead invoice/notes state from the bill form.
 - Remove the generic **All bills** tab and the **Add in bulk** buttons across Bills, Salaries, Stores, and Employees; the Bills page now defaults to **Rent** with dedicated **Add Rent**, **Add Electricity Bill**, and **Add Internet Bill** actions, and the bill form no longer asks for Vendor, Employee, Category, Invoice number, or a duplicate Notes field.
 - Split Store supplies into a catalog, order-queue, and usage-estimate workspace for administrators and a streamlined order-placement screen for store supply users.

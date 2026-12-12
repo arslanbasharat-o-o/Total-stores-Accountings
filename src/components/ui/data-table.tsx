@@ -32,6 +32,7 @@ interface DataTableProps<TData> {
   emptyAction?: React.ReactNode;
   toolbar?: React.ReactNode;
   stickyHeader?: boolean;
+  stickyFirstColumn?: boolean;
 }
 
 export function DataTable<TData>({
@@ -43,6 +44,7 @@ export function DataTable<TData>({
   emptyAction,
   toolbar,
   stickyHeader = false,
+  stickyFirstColumn = false,
 }: DataTableProps<TData>) {
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
@@ -93,11 +95,11 @@ export function DataTable<TData>({
         aria-label={`Scrollable ${ariaLabel} table`}
         tabIndex={0}
       >
-          <table aria-label={ariaLabel} className="w-full min-w-[720px] border-collapse text-left text-sm">
+          <table aria-label={ariaLabel} className="w-full min-w-[960px] border-collapse text-left text-sm">
             <thead className={cn(stickyHeader && "sticky top-0 z-10 bg-card")}>
               {table.getHeaderGroups().map((headerGroup) => (
                 <tr key={headerGroup.id}>
-                  {headerGroup.headers.map((header) => {
+                  {headerGroup.headers.map((header, headerIndex) => {
                     const canSort = header.column.getCanSort();
                     const sorted = header.column.getIsSorted();
                     const meta = header.column.columnDef.meta as { align?: "left" | "right" | "center"; width?: string } | undefined;
@@ -113,9 +115,10 @@ export function DataTable<TData>({
                               : undefined
                         }
                         className={cn(
-                          "whitespace-nowrap border-b border-border bg-muted/50 px-4 py-3 text-xs font-medium text-muted-foreground",
+                          "whitespace-nowrap border-b border-border bg-muted/50 px-5 py-3.5 text-sm font-medium text-muted-foreground",
                           meta?.align === "right" && "text-right",
                           meta?.align === "center" && "text-center",
+                          stickyFirstColumn && headerIndex === 0 && "sticky left-0 z-20 bg-muted/90 shadow-[1px_0_0_hsl(var(--border))]",
                         )}
                         style={meta?.width ? { width: meta.width } : undefined}
                       >
@@ -155,15 +158,16 @@ export function DataTable<TData>({
                 </tr>
               ) : table.getRowModel().rows.map((row) => (
                 <tr key={row.id} className="transition-colors duration-100 hover:bg-muted/40">
-                  {row.getVisibleCells().map((cell) => {
+                  {row.getVisibleCells().map((cell, cellIndex) => {
                     const meta = cell.column.columnDef.meta as { align?: "left" | "right" | "center"; width?: string } | undefined;
                     return (
                       <td
                         key={cell.id}
                         className={cn(
-                          "border-b border-border/70 px-4 py-3 align-middle text-card-foreground",
+                          "border-b border-border/70 px-5 py-4 align-middle text-card-foreground",
                           meta?.align === "right" && "text-right tabular-nums",
                           meta?.align === "center" && "text-center",
+                          stickyFirstColumn && cellIndex === 0 && "sticky left-0 z-10 bg-card shadow-[1px_0_0_hsl(var(--border))]",
                         )}
                         style={meta?.width ? { width: meta.width } : undefined}
                       >

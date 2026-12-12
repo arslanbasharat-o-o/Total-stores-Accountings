@@ -12,7 +12,7 @@ export const PATCH = withApi(async (req: NextRequest, context: { params: Promise
     throw new ApiError(403, "You do not have permission to edit salary records", "forbidden");
   }
   const { id } = await context.params;
-  const body = await readJson<Partial<Omit<ManualSalaryItemInput, "employeeId" | "storeId" | "periodYear" | "periodMonth">>>(req);
+  const body = await readJson<Partial<Omit<ManualSalaryItemInput, "employeeId" | "periodYear" | "periodMonth">>>(req);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new ApiError(400, "Invalid salary update", "invalid");
   }

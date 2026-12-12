@@ -14,6 +14,7 @@ import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { EMAIL_ERROR, OPTIONAL_EMAIL_HINT, isValidEmail } from "@/lib/validation";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
+import { InlineSelect } from "@/components/inline-edit";
 import {
   Alert,
   Button,
@@ -64,6 +65,7 @@ interface EmployeeRow {
   employmentStartDate: string | null;
   notes: string | null;
   store: { id: string; name: string; state?: string | null } | null;
+  assignedStores?: { id: string; name: string; state?: string | null }[];
 }
 
 interface EmployeeFormState {
@@ -337,7 +339,7 @@ export default function EmployeesPage() {
       (row.email ?? "").toLowerCase().includes(q) ||
       (row.phone ?? "").toLowerCase().includes(q) ||
       (row.address ?? "").toLowerCase().includes(q) ||
-      (row.store?.name ?? "").toLowerCase().includes(q)
+      [row.store?.name ?? "", ...(row.assignedStores ?? []).map((store) => store.name)].join(" ").toLowerCase().includes(q)
     );
   });
   const hasEmployeeFilters = Boolean(query || stateFilter || storeFilter || statusFilter);
@@ -346,6 +348,18 @@ export default function EmployeesPage() {
     setStateFilter("");
     setStoreFilter("");
     setStatusFilter("");
+  };
+
+  const updateEmployeeStore = async (employeeId: string, nextStoreId: string) => {
+    try {
+      await api.patch(`/api/employees/${employeeId}`, { storeId: nextStoreId || null });
+      toast.success("Employee store updated");
+      await load();
+    } catch (err) {
+      const message = formatApiError(err);
+      toast.error(message);
+      throw err;
+    }
   };
 
   const columns: ColumnDef<EmployeeRow, unknown>[] = [
@@ -378,7 +392,16 @@ export default function EmployeesPage() {
       id: "store",
       accessorFn: (r) => r.store?.name ?? "",
       header: "Store",
-      cell: ({ row }) => <span className="whitespace-nowrap">{row.original.store?.name ?? "-"}</span>,
+      cell: ({ row }) => (
+        <InlineSelect
+          value={row.original.store?.id ?? ""}
+          displayValue={<span className="whitespace-nowrap">{row.original.store?.name ?? "Unassigned"}</span>}
+          ariaLabel={`Store for ${row.original.name}`}
+          options={[{ value: "", label: "Unassigned" }, ...stores.map((store) => ({ value: store.id, label: store.name }))]}
+          disabled={!canManage}
+          onSave={(value) => updateEmployeeStore(row.original.id, value)}
+        />
+      ),
     },
     {
       accessorKey: "salaryType",
@@ -486,6 +509,7 @@ export default function EmployeesPage() {
             ariaLabel="Employees"
             data={filtered}
             columns={columns}
+            stickyFirstColumn
             emptyTitle={hasEmployeeFilters ? "No employees match those filters" : "No employees yet"}
             emptyAction={hasEmployeeFilters ? <Button variant="secondary" onClick={clearEmployeeFilters}>Clear filters</Button> : canManage ? <Button onClick={openCreate}>New employee</Button> : undefined}
             toolbar={

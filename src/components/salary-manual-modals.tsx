@@ -20,7 +20,9 @@ import {
 export interface SalaryEmployeeOption {
   id: string;
   name: string;
-  storeId: string;
+  storeId: string | null;
+  state?: string | null;
+  assignedStores?: SalaryStoreOption[];
   status: string;
   salaryType: "FIXED" | "HOURLY";
   fixedSalaryCents: number | null;
@@ -30,6 +32,7 @@ export interface SalaryEmployeeOption {
 export interface SalaryStoreOption {
   id: string;
   name: string;
+  state?: string | null;
 }
 
 export interface EditableSalaryRecord {
@@ -119,7 +122,6 @@ export function ManualSalaryModal({
   const [chargeback, setChargeback] = React.useState("");
   const [deductions, setDeductions] = React.useState("");
   const [net, setNet] = React.useState("");
-  const [netEditedManually, setNetEditedManually] = React.useState(false);
   const [notes, setNotes] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -149,12 +151,11 @@ export function ManualSalaryModal({
       setChargeback(centsToInput(editRecord.chargebackCents));
       setDeductions(centsToInput(editRecord.deductionsCents));
       setNet(centsToInput(editRecord.netSalaryCents));
-      setNetEditedManually(true);
       setNotes(editRecord.notes ?? "");
     } else {
       const y = currentDate.getFullYear();
       const m = currentDate.getMonth() + 1;
-      setStoreId(stores.length === 1 ? stores[0].id : "");
+      setStoreId("");
       setEmployeeId("");
       setPeriodYear(y);
       setPeriodMonth(m);
@@ -167,16 +168,23 @@ export function ManualSalaryModal({
       setChargeback("");
       setDeductions("");
       setNet("");
-      setNetEditedManually(false);
       setNotes("");
     }
   }, [open, editRecord, stores]);
 
-  const filteredEmployees = React.useMemo(
-    () => (storeId ? employees.filter((e) => e.storeId === storeId || e.id === employeeId) : employees),
-    [employees, storeId, employeeId],
-  );
+  const filteredEmployees = employees;
   const selectedEmployee = employees.find((e) => e.id === employeeId) ?? null;
+
+  const availableStores = React.useMemo(() => {
+    if (!selectedEmployee) return isEdit ? stores : [];
+    const assignedIds = new Set([
+      ...(selectedEmployee.assignedStores ?? []).map((store) => store.id),
+      ...(selectedEmployee.storeId ? [selectedEmployee.storeId] : []),
+      ...(editRecord?.storeId ? [editRecord.storeId] : []),
+    ]);
+    const assigned = assignedIds.size ? stores.filter((store) => assignedIds.has(store.id)) : stores;
+    return assigned.length ? assigned : stores;
+  }, [editRecord?.storeId, isEdit, selectedEmployee, stores]);
 
   const updateNetFromBreakdown = (next: {
     regular?: string;
@@ -186,7 +194,6 @@ export function ManualSalaryModal({
     chargeback?: string;
     deductions?: string;
   }) => {
-    if (netEditedManually) return;
     const computed = computeNetInput({
       regular: next.regular ?? regular,
       overtime: next.overtime ?? overtime,
@@ -202,9 +209,13 @@ export function ManualSalaryModal({
   const onSelectEmployee = (nextEmployeeId: string) => {
     setEmployeeId(nextEmployeeId);
     const emp = employees.find((e) => e.id === nextEmployeeId);
-    setNetEditedManually(false);
     if (!emp) return;
-    if (!storeId) setStoreId(emp.storeId);
+    const employeeStoreIds = new Set([
+      ...(emp.assignedStores ?? []).map((store) => store.id),
+      ...(emp.storeId ? [emp.storeId] : []),
+    ]);
+    const employeeStores = employeeStoreIds.size ? stores.filter((store) => employeeStoreIds.has(store.id)) : stores;
+    setStoreId((current) => current && employeeStores.some((store) => store.id === current) ? current : employeeStores[0]?.id ?? "");
     if (emp.salaryType === "FIXED" && emp.fixedSalaryCents) {
       const reg = centsToInput(emp.fixedSalaryCents);
       setRegular(reg);
@@ -233,9 +244,7 @@ export function ManualSalaryModal({
       if (Number.isFinite(parsedHours) && parsedHours >= 0) {
         const reg = centsToInput(Math.round(parsedHours * selectedEmployee.hourlyRateCents));
         setRegular(reg);
-        if (!netEditedManually) {
-          setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
-        }
+        setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
       }
     }
   };
@@ -244,6 +253,10 @@ export function ManualSalaryModal({
     setError(null);
     if (!employeeId) {
       setError("Choose an employee.");
+      return;
+    }
+    if (!storeId) {
+      setError("Choose the store where this employee worked.");
       return;
     }
     let workingHours: number | null = null;
@@ -287,6 +300,7 @@ export function ManualSalaryModal({
       if (isEdit && editRecord) {
         await api.patch(`/api/salaries/${editRecord.id}`, {
           dueDate: dueDate || null,
+          storeId,
           workingHours,
           regularCents,
           overtimeCents,
@@ -304,7 +318,7 @@ export function ManualSalaryModal({
         await api.post("/api/salaries", {
           companyId,
           employeeId,
-          storeId: storeId || selectedEmployee?.storeId || undefined,
+          storeId,
           periodYear,
           periodMonth,
           dueDate: dueDate || null,
@@ -330,7 +344,6 @@ export function ManualSalaryModal({
           setChargeback("");
           setDeductions("");
           setNet("");
-          setNetEditedManually(false);
           setNotes("");
         } else {
           onClose();
@@ -370,43 +383,26 @@ export function ManualSalaryModal({
       <div className="space-y-3">
         {error && <Alert tone="error">{error}</Alert>}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Store">
-            <Select
-              value={storeId}
-              disabled={isEdit}
-              onChange={(e) => {
-                setStoreId(e.target.value);
-                if (employeeId) {
-                  const emp = employees.find((item) => item.id === employeeId);
-                  if (emp && e.target.value && emp.storeId !== e.target.value) setEmployeeId("");
-                }
-              }}
-            >
-              <option value="">Select store…</option>
-              {stores.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
+          <Field label="Employee">
+            <Select value={employeeId} disabled={isEdit} onChange={(e) => onSelectEmployee(e.target.value)}>
+              <option value="">Select employee first…</option>
+              {filteredEmployees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.name}
                 </option>
               ))}
             </Select>
           </Field>
-          <Field
-            label="Employee"
-            hint={
-              selectedEmployee
-                ? selectedEmployee.salaryType === "FIXED" && selectedEmployee.fixedSalaryCents
-                  ? `Fixed ${formatCents(selectedEmployee.fixedSalaryCents)}/mo`
-                  : selectedEmployee.salaryType === "HOURLY" && selectedEmployee.hourlyRateCents
-                    ? `Hourly ${formatCents(selectedEmployee.hourlyRateCents)}/hr`
-                    : selectedEmployee.salaryType
-                : undefined
-            }
-          >
-            <Select value={employeeId} disabled={isEdit} onChange={(e) => onSelectEmployee(e.target.value)}>
-              <option value="">Select employee…</option>
-              {filteredEmployees.map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {emp.name}
+          <Field label="Store" hint={employeeId ? "Choose where this employee worked for this month" : "Choose an employee first"}>
+            <Select
+              value={storeId}
+              disabled={!employeeId || saving}
+              onChange={(e) => setStoreId(e.target.value)}
+            >
+              <option value="">Select store…</option>
+              {availableStores.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
                 </option>
               ))}
             </Select>
@@ -503,15 +499,7 @@ export function ManualSalaryModal({
             />
           </Field>
           <Field label="Net salary payable">
-            <Input
-              value={net}
-              onChange={(e) => {
-                setNetEditedManually(true);
-                setNet(e.target.value);
-              }}
-              placeholder="0.00"
-              inputMode="decimal"
-            />
+            <Input value={net} readOnly aria-readonly="true" placeholder="Calculated automatically" className="bg-muted/50" />
           </Field>
         </div>
 

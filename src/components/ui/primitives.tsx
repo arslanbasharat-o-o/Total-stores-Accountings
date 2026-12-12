@@ -137,7 +137,7 @@ Textarea.displayName = "Textarea";
 export function Table({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <div className="overflow-x-auto">
-      <table className={cn("w-full border-collapse text-left text-sm", className)}>{children}</table>
+      <table className={cn("w-full min-w-[900px] border-collapse text-left text-sm", className)}>{children}</table>
     </div>
   );
 }
@@ -155,7 +155,7 @@ export function Th({
     <th
       scope="col"
       className={cn(
-        "whitespace-nowrap border-b border-border bg-muted/50 px-4 py-3 text-xs font-medium text-muted-foreground",
+        "whitespace-nowrap border-b border-border bg-muted/50 px-5 py-3.5 text-sm font-medium text-muted-foreground",
         align === "right" && "text-right",
         className,
       )}
@@ -177,7 +177,7 @@ export function Td({
   return (
     <td
       className={cn(
-        "border-b border-border/70 px-4 py-3 align-middle text-card-foreground",
+        "border-b border-border/70 px-5 py-4 align-middle text-card-foreground",
         align === "right" && "text-right tabular-nums",
         className,
       )}

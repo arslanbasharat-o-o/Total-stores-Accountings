@@ -59,12 +59,14 @@ export function PaymentForm({
   onSaved,
   companyId,
   preselectedPayableId,
+  preselectedPayableIds,
 }: {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
   companyId: string;
   preselectedPayableId?: string;
+  preselectedPayableIds?: string[];
 }) {
   const { user } = useApp();
   const canEditDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
@@ -109,9 +111,14 @@ export function PaymentForm({
       const openPayables = payableData.rows.filter(
         (row) => row.hasAmount && row.outstandingCents > 0 && row.status !== "CANCELLED" && row.status !== "BANK_VERIFIED",
       );
-      if (preselectedPayableId && !openPayables.some((row) => row.id === preselectedPayableId)) {
+      const requestedIds = [...new Set([
+        ...(preselectedPayableIds ?? []),
+        ...(preselectedPayableId ? [preselectedPayableId] : []),
+      ])];
+      const missingId = requestedIds.find((id) => !openPayables.some((row) => row.id === id));
+      if (missingId) {
         const single = await api.get<Omit<PayableOption, "category"> & { store?: { name: string }; category?: string | { name: string; code?: string }; billingYear?: number; billingMonth?: number }>(
-          `/api/payables/${encodeURIComponent(preselectedPayableId)}`,
+          `/api/payables/${encodeURIComponent(missingId)}`,
         ).catch(() => null);
         if (single && single.hasAmount && single.outstandingCents > 0 && single.status !== "CANCELLED") {
           openPayables.unshift({
@@ -135,18 +142,19 @@ export function PaymentForm({
       setCategories(categoryData);
       setAccounts(accountData.filter((account) => account.active));
       setSelected((current) => {
-        if (preselectedPayableId) {
-          const target = openPayables.find((p) => p.id === preselectedPayableId);
-          if (target) return { [target.id]: (target.outstandingCents / 100).toFixed(2) };
-        }
-        return current;
+        const initial = requestedIds.reduce<Record<string, string>>((result, id) => {
+          const target = openPayables.find((p) => p.id === id);
+          if (target) result[target.id] = (target.outstandingCents / 100).toFixed(2);
+          return result;
+        }, {});
+        return Object.keys(initial).length ? initial : current;
       });
     } catch (err) {
       setError(formatApiError(err));
     } finally {
       setLoadingOptions(false);
     }
-  }, [companyId, preselectedPayableId]);
+  }, [companyId, preselectedPayableId, preselectedPayableIds]);
 
   React.useEffect(() => {
     if (open) {
