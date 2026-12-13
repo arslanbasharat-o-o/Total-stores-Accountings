@@ -7,6 +7,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 ### Added
 
 - Add zero-balance salary workbench rows for active employees and assigned stores in each selected month; the first inline entry creates the month-specific salary record.
+- Add zero-balance monthly rows for active stores on Rent, Electricity, and Internet so empty periods are ready for entry.
 - Add a complete multi-rent payment review to the bulk selection flow so every selected expense keeps its own editable payment amount.
 - Add readable Excel-style salary, rent, and employee workbench controls with double-click editing, store-aware salary assignment, rent paid/unpaid tabs, and bulk payment selection.
 - Add an audited rent update endpoint that synchronizes active fixed rent templates and open current/future rent obligations.
@@ -64,6 +65,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Fixed
 
+- Show active stores across selected expense months and create the payable on the first inline amount entry, including date-range filters.
 - Return fully reversed salary payables to **Expenses to pay** with their outstanding balance, while keeping the payment reversal visible in history.
 - Fix **Dashboard** and **Payments** KPI cards to include payments recorded and cash/bank confirmed within the selected period across all pages rather than truncating at page 1 or showing `$0` when payments settle prior-period items, and add filtered **Paid** / **Remaining** cards on **Salaries**.
 - Fix store monthly rent updates (`Stores` / `updateStore` / `updateStoreBusinessDetails`) to automatically sync active fixed rent templates and open unpaid current/future rent records, fix **Add Rent** amount prefilling when switching stores, fix category table switching for non-core categories, and save `notes` cleanly in **Expense details**.
