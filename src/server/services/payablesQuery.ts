@@ -1,8 +1,9 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { accessibleStoreFilter, canAccessStore, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
-import { periodLabel } from "@/lib/dates";
+import { periodEnd, periodLabel, periodStart } from "@/lib/dates";
 import { derivePayableStatus } from "@/lib/status";
 import { awaitingClearanceCents, outstandingCents } from "@/server/services/payables";
 import { assertCompanyAccess } from "@/server/access";
@@ -109,9 +110,118 @@ interface PayableListFilters {
   dir?: "asc" | "desc";
 }
 
-function storeScope(user: AuthUser, storeId?: string, storeState?: string) {
+interface BillingPeriod {
+  year: number;
+  month: number;
+  start: Date;
+  end: Date;
+}
+
+const MONTHLY_DRAFT_CATEGORY_CODES = new Set(["RENT", "ELECTRICITY", "INTERNET"]);
+
+function requestedBillingPeriods(filters: Pick<PayableListFilters, "year" | "month" | "from" | "to">): BillingPeriod[] {
+  if (filters.from || filters.to) {
+    const rawFrom = filters.from ?? filters.to!;
+    const rawTo = filters.to ?? filters.from!;
+    const from = rawFrom.getTime() <= rawTo.getTime() ? rawFrom : rawTo;
+    const to = rawFrom.getTime() <= rawTo.getTime() ? rawTo : rawFrom;
+    const cursor = new Date(from.getFullYear(), from.getMonth(), 1);
+    const end = new Date(to.getFullYear(), to.getMonth(), 1);
+    const periods: BillingPeriod[] = [];
+    while (cursor <= end && periods.length < 120) {
+      const year = cursor.getFullYear();
+      const month = cursor.getMonth() + 1;
+      periods.push({ year, month, start: periodStart(year, month), end: periodEnd(year, month) });
+      cursor.setMonth(cursor.getMonth() + 1);
+    }
+    return periods;
+  }
+  if (filters.year && filters.month) {
+    return [{
+      year: filters.year,
+      month: filters.month,
+      start: periodStart(filters.year, filters.month),
+      end: periodEnd(filters.year, filters.month),
+    }];
+  }
+  return [];
+}
+
+function storeIsActiveForPeriod(store: { openingDate: Date | null; closingDate: Date | null }, period: BillingPeriod) {
+  if (store.openingDate && store.openingDate > period.end) return false;
+  if (store.closingDate && store.closingDate < period.start) return false;
+  return true;
+}
+
+function matchesDraftSearch(search: string | undefined, values: (string | null | undefined)[]) {
+  if (!search) return true;
+  const term = search.trim().toLowerCase();
+  if (!term) return true;
+  return values.some((value) => value?.toLowerCase().includes(term));
+}
+
+function payeeFields(
+  code: string | null | undefined,
+  storePayee: StorePayeeSummary | null,
+  vendorName: string | null,
+  employeeName: string | null,
+  notes: string | null,
+) {
+  const landlordCompany = code === "RENT" ? storePayee?.landlordCompany ?? null : null;
+  const landlordName = code === "RENT" ? storePayee?.landlordName ?? null : null;
+  const landlordInfo = code === "RENT" ? storePayee?.landlordInfo ?? null : null;
+  const landlordBankName = code === "RENT" ? storePayee?.landlordBankName ?? null : null;
+  const landlordBankAccount = code === "RENT" ? storePayee?.landlordBankAccount ?? null : null;
+  const landlordBankRouting = code === "RENT" ? storePayee?.landlordBankRouting ?? null : null;
+  const landlordBank = code === "RENT" ? storePayee?.landlordBank ?? null : null;
+  const payeeName =
+    code === "RENT"
+      ? landlordCompany ?? landlordName ?? vendorName
+      : code === "ELECTRICITY"
+        ? storePayee?.electricityProvider ?? vendorName
+        : code === "INTERNET"
+          ? storePayee?.internetProvider ?? vendorName
+          : code === "ALARM"
+            ? storePayee?.securityProvider ?? vendorName
+            : code === "SALARIES"
+              ? employeeName ?? vendorName
+              : vendorName ?? employeeName;
+  const payeeAccount =
+    code === "RENT"
+      ? landlordBank
+      : code === "ELECTRICITY"
+        ? storePayee?.electricityAccount ?? null
+        : code === "INTERNET"
+          ? storePayee?.internetAccount ?? null
+          : code === "ALARM"
+            ? storePayee?.securityAccount ?? null
+            : null;
+  const payeeOtherInfo =
+    code === "RENT"
+      ? landlordInfo && landlordInfo !== landlordName ? landlordInfo : notes
+      : code === "ELECTRICITY"
+        ? storePayee?.electricityLogin ?? notes
+        : code === "INTERNET"
+          ? storePayee?.internetUsername ?? notes
+          : notes;
+
+  return {
+    landlordCompany,
+    landlordName,
+    landlordInfo,
+    landlordBankName,
+    landlordBankAccount,
+    landlordBankRouting,
+    landlordBank,
+    payeeName,
+    payeeAccount,
+    payeeOtherInfo,
+  };
+}
+
+function storeScope(user: AuthUser, storeId?: string, storeState?: string): Prisma.StoreWhereInput {
   const accessible = accessibleStoreFilter(user);
-  const clauses: Record<string, unknown>[] = [];
+  const clauses: Prisma.StoreWhereInput[] = [];
   if (accessible.id) clauses.push({ id: accessible.id });
   if (storeId) {
     if (!canAccessStore(user, storeId)) throw new ApiError(403, "You do not have access to this store", "store_forbidden");
@@ -131,6 +241,13 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
   const maxPageSize = filters.openOnly ? 500 : 200;
   const pageSize = Math.min(maxPageSize, Math.max(1, filters.pageSize ?? 50));
   const hasDateRange = Boolean(filters.from || filters.to);
+  const requestedCategory = filters.categoryId
+    ? await prisma.expenseCategory.findUnique({ where: { id: filters.categoryId }, select: { id: true, code: true, name: true } })
+    : null;
+  const requestedPeriods =
+    !filters.openOnly && !filters.readyToPayOnly && requestedCategory?.code && MONTHLY_DRAFT_CATEGORY_CODES.has(requestedCategory.code)
+      ? requestedBillingPeriods(filters)
+      : [];
   const where = {
     companyId: filters.companyId,
     cancelledAt: null,
@@ -178,48 +295,26 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
     orderBy: { dueDate: "asc" },
   });
 
-  const payeeMap = await loadStorePayeeMap(user, all.map((p) => p.storeId));
+  const draftStores = requestedPeriods.length
+    ? await prisma.store.findMany({
+        where: {
+          companyId: filters.companyId,
+          status: { not: "CLOSED" },
+          ...storeScope(user, filters.storeId, filters.storeState),
+        },
+        select: { id: true, code: true, name: true, openingDate: true, closingDate: true },
+        orderBy: { code: "asc" },
+      })
+    : [];
+  const payeeMap = await loadStorePayeeMap(user, [
+    ...all.map((p) => p.storeId),
+    ...draftStores.map((store) => store.id),
+  ]);
 
   const mapped = all.map((p) => {
     const storePayee = payeeMap.get(p.storeId) ?? null;
     const code = p.category.code;
-    const landlordCompany = code === "RENT" ? storePayee?.landlordCompany ?? null : null;
-    const landlordName = code === "RENT" ? storePayee?.landlordName ?? null : null;
-    const landlordInfo = code === "RENT" ? storePayee?.landlordInfo ?? null : null;
-    const landlordBankName = code === "RENT" ? storePayee?.landlordBankName ?? null : null;
-    const landlordBankAccount = code === "RENT" ? storePayee?.landlordBankAccount ?? null : null;
-    const landlordBankRouting = code === "RENT" ? storePayee?.landlordBankRouting ?? null : null;
-    const landlordBank = code === "RENT" ? storePayee?.landlordBank ?? null : null;
-    const payeeName =
-      code === "RENT"
-        ? landlordCompany ?? landlordName ?? p.vendor?.name ?? null
-        : code === "ELECTRICITY"
-          ? storePayee?.electricityProvider ?? p.vendor?.name ?? null
-          : code === "INTERNET"
-            ? storePayee?.internetProvider ?? p.vendor?.name ?? null
-            : code === "ALARM"
-              ? storePayee?.securityProvider ?? p.vendor?.name ?? null
-              : code === "SALARIES"
-                ? p.employee?.name ?? p.vendor?.name ?? null
-                : p.vendor?.name ?? p.employee?.name ?? null;
-    const payeeAccount =
-      code === "RENT"
-        ? landlordBank
-        : code === "ELECTRICITY"
-          ? storePayee?.electricityAccount ?? null
-          : code === "INTERNET"
-            ? storePayee?.internetAccount ?? null
-            : code === "ALARM"
-              ? storePayee?.securityAccount ?? null
-              : null;
-    const payeeOtherInfo =
-      code === "RENT"
-        ? (landlordInfo && landlordInfo !== landlordName ? landlordInfo : p.notes ?? null)
-        : code === "ELECTRICITY"
-          ? storePayee?.electricityLogin ?? p.notes ?? null
-          : code === "INTERNET"
-            ? storePayee?.internetUsername ?? p.notes ?? null
-            : p.notes ?? null;
+    const fields = payeeFields(code, storePayee, p.vendor?.name ?? null, p.employee?.name ?? null, p.notes);
 
     return {
       id: p.id,
@@ -230,16 +325,7 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
       categoryCode: p.category.code,
       vendor: p.vendor?.name ?? null,
       employee: p.employee?.name ?? null,
-      landlordCompany,
-      landlordName,
-      landlordInfo,
-      landlordBankName,
-      landlordBankAccount,
-      landlordBankRouting,
-      landlordBank,
-      payeeName,
-      payeeAccount,
-      payeeOtherInfo,
+      ...fields,
       description: p.description,
       billingPeriod: periodLabel(p.billingYear, p.billingMonth),
       billingYear: p.billingYear,
@@ -260,10 +346,57 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
       duplicateSuspected: p.duplicateSuspected,
       status: derivePayableStatus(p),
       paymentCount: p._count.allocations,
+      isDraft: false,
     };
   });
 
-  const statusFiltered = filters.status ? mapped.filter((row) => row.status === filters.status || row.paymentStatus === filters.status || row.bankStatus === filters.status) : mapped;
+  const existingKeys = new Set(all.map((payable) => `${payable.storeId}:${payable.categoryId}:${payable.billingYear}:${payable.billingMonth}`));
+  const draftRows = requestedCategory && requestedPeriods.length
+    ? draftStores.flatMap((store) => requestedPeriods.flatMap((period) => {
+        if (!storeIsActiveForPeriod(store, period)) return [];
+        const key = `${store.id}:${requestedCategory.id}:${period.year}:${period.month}`;
+        if (existingKeys.has(key)) return [];
+        const fields = payeeFields(requestedCategory.code, payeeMap.get(store.id) ?? null, null, null, null);
+        const description = `${periodLabel(period.year, period.month)} ${requestedCategory.name.toLowerCase()} - ${store.name}`;
+        if (!matchesDraftSearch(filters.search, [store.code, store.name, requestedCategory.name, fields.payeeName, fields.payeeAccount, fields.payeeOtherInfo, description])) return [];
+        return [{
+          id: `draft:${key}`,
+          storeId: store.id,
+          storeName: store.name,
+          categoryId: requestedCategory.id,
+          category: requestedCategory.name,
+          categoryCode: requestedCategory.code,
+          vendor: null,
+          employee: null,
+          ...fields,
+          description,
+          billingPeriod: periodLabel(period.year, period.month),
+          billingYear: period.year,
+          billingMonth: period.month,
+          invoiceNumber: null,
+          dueDate: period.end,
+          totalAmountCents: 0,
+          paidCents: 0,
+          verifiedCents: 0,
+          cashVerifiedCents: 0,
+          outstandingCents: 0,
+          awaitingClearanceCents: 0,
+          obligationStatus: "AWAITING_AMOUNT",
+          paymentStatus: "UNPAID",
+          bankStatus: "UNRECONCILED",
+          hasAmount: false,
+          source: "MONTHLY_DRAFT",
+          duplicateSuspected: false,
+          status: "AWAITING_AMOUNT" as const,
+          paymentCount: 0,
+          isDraft: true as const,
+        }];
+      }))
+    : [];
+  const rows = [...mapped, ...draftRows];
+  const statusFiltered = filters.status
+    ? rows.filter((row) => row.status === filters.status || row.paymentStatus === filters.status || row.bankStatus === filters.status)
+    : rows;
 
   const sortKey = filters.sort ?? "dueDate";
   const dir = filters.dir ?? "asc";

@@ -614,3 +614,77 @@ describe("Scenario E — landlord details on bills and dashboard category pendin
     expect(openList.rows.some((r) => r.id === openRent.id && r.totalAmountCents === 245_000)).toBe(true);
   });
 });
+
+describe("Monthly expense workbench", () => {
+  it("shows active stores for empty months and materializes each category on entry", async () => {
+    const internetCategory = await prisma.expenseCategory.create({
+      data: { code: "INTERNET", name: "Internet", sortOrder: 4 },
+    });
+
+    const rentDrafts = await listPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      categoryId: fixture.categories.RENT,
+      year: 2027,
+      month: 1,
+    });
+    expect(rentDrafts.rows).toHaveLength(2);
+    expect(rentDrafts.rows.every((row) => row.isDraft && row.hasAmount === false && row.totalAmountCents === 0)).toBe(true);
+
+    await createPayable(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      storeId: fixture.storeA.id,
+      categoryId: fixture.categories.RENT,
+      billingYear: 2027,
+      billingMonth: 1,
+      dueDate: new Date(2027, 0, 31),
+      description: "January rent - Downtown",
+      amountCents: 250_000,
+      source: "MANUAL",
+    });
+
+    const afterRentEntry = await listPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      categoryId: fixture.categories.RENT,
+      year: 2027,
+      month: 1,
+    });
+    expect(afterRentEntry.rows.find((row) => row.storeId === fixture.storeA.id)).toMatchObject({ isDraft: false, totalAmountCents: 250_000 });
+    expect(afterRentEntry.rows.find((row) => row.storeId === fixture.storeB.id)).toMatchObject({ isDraft: true, totalAmountCents: 0 });
+
+    const range = await listPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      categoryId: fixture.categories.RENT,
+      from: new Date(2026, 11, 1),
+      to: new Date(2027, 0, 31, 23, 59, 59),
+    });
+    expect(range.rows).toHaveLength(4);
+    expect(range.rows.filter((row) => row.isDraft)).toHaveLength(3);
+    expect(new Set(range.rows.map((row) => `${row.storeId}:${row.billingYear}:${row.billingMonth}`)).size).toBe(4);
+
+    const electricityDrafts = await listPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      categoryId: fixture.categories.ELECTRICITY,
+      year: 2027,
+      month: 1,
+    });
+    const internetDrafts = await listPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      categoryId: internetCategory.id,
+      year: 2027,
+      month: 1,
+    });
+    expect(electricityDrafts.rows).toHaveLength(2);
+    expect(internetDrafts.rows).toHaveLength(2);
+    expect(electricityDrafts.rows.every((row) => row.isDraft)).toBe(true);
+    expect(internetDrafts.rows.every((row) => row.isDraft)).toBe(true);
+
+    const openOnly = await listPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      categoryId: fixture.categories.ELECTRICITY,
+      year: 2027,
+      month: 1,
+      openOnly: true,
+    });
+    expect(openOnly.rows).toHaveLength(0);
+  });
+});

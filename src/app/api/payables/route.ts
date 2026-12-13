@@ -39,7 +39,10 @@ export const GET = withApi(async (req: NextRequest) => {
 });
 
 export const POST = withApi(async (req: NextRequest) => {
-  const user = await requireApiUser(PERMISSIONS.PAYABLE_CREATE);
+  const user = await requireApiUser(PERMISSIONS.PAYABLE_VIEW);
+  if (!hasPermission(user, PERMISSIONS.PAYABLE_CREATE) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
+    throw new ApiError(403, "You do not have permission to create payables", "forbidden");
+  }
   const body = await readJson<Record<string, unknown>>(req);
   const companyId = String(body.companyId ?? "");
   const storeId = String(body.storeId ?? "");

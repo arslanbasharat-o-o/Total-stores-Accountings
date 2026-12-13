@@ -178,7 +178,9 @@ export async function recalcPayable(tx: Tx, payableId: string): Promise<Payable>
 }
 
 export async function createPayable(user: AuthUser, input: CreatePayableInput, transaction?: Prisma.TransactionClient): Promise<Payable> {
-  if (!hasPermission(user, PERMISSIONS.PAYABLE_CREATE)) throw new ApiError(403, "You do not have permission to create payables", "forbidden");
+  if (!hasPermission(user, PERMISSIONS.PAYABLE_CREATE) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
+    throw new ApiError(403, "You do not have permission to create payables", "forbidden");
+  }
   assertStore(user, input.storeId);
   assertCompanyAccess(user, input.companyId);
   if (!Number.isInteger(input.billingYear) || input.billingYear < 2000 || input.billingYear > 2100 || !Number.isInteger(input.billingMonth) || input.billingMonth < 1 || input.billingMonth > 12) {

@@ -51,6 +51,7 @@ interface PayableRow {
   id: string;
   storeId: string;
   storeName: string;
+  categoryId: string;
   category: string;
   categoryCode: string;
   vendor: string | null;
@@ -67,6 +68,8 @@ interface PayableRow {
   payeeOtherInfo: string | null;
   description: string;
   billingPeriod: string;
+  billingYear: number;
+  billingMonth: number;
   dueDate: string;
   totalAmountCents: number;
   paidCents: number;
@@ -78,6 +81,7 @@ interface PayableRow {
   obligationStatus: string;
   paymentCount: number;
   status: string;
+  isDraft?: boolean;
 }
 
 interface ListResponse {
@@ -441,11 +445,36 @@ function PayablesPageInner() {
   };
 
   const updateStoreRent = async (storeId: string, value: string) => {
+    const cents = parseAmountToCents(value);
+    if (cents <= 0) throw new Error("Monthly rent must be greater than $0.00.");
+    await api.patch(`/api/stores/${storeId}/rent`, { rentAmount: value });
+  };
+
+  const savePayableAmount = async (row: PayableRow, value: string) => {
     try {
       const cents = parseAmountToCents(value);
-      if (cents <= 0) throw new Error("Monthly rent must be greater than $0.00.");
-      await api.patch(`/api/stores/${storeId}/rent`, { rentAmount: value });
-      toast.success("Monthly rent updated");
+      if (cents <= 0) throw new Error("Amount must be greater than $0.00.");
+      if (row.categoryCode === "RENT") await updateStoreRent(row.storeId, value);
+
+      if (row.isDraft) {
+        await api.post("/api/payables", {
+          companyId,
+          storeId: row.storeId,
+          categoryId: row.categoryId,
+          billingYear: row.billingYear,
+          billingMonth: row.billingMonth,
+          dueDate: row.dueDate,
+          description: row.description,
+          amountCents: cents,
+          source: "MANUAL",
+        });
+      } else {
+        await api.patch(`/api/payables/${row.id}`, {
+          amountCents: cents,
+          reason: "Updated from monthly expense table",
+        });
+      }
+      toast.success(row.isDraft ? "Record added" : "Record updated");
       await load();
     } catch (err) {
       toast.error(formatApiError(err));
@@ -456,7 +485,9 @@ function PayablesPageInner() {
   const storeCol: ColumnDef<PayableRow, unknown> = {
     accessorKey: "storeName",
     header: "Store",
-    cell: ({ row }) => (
+    cell: ({ row }) => row.original.isDraft ? (
+      <span className="block whitespace-nowrap text-xs font-medium text-foreground">{row.original.storeName}</span>
+    ) : (
       <button
         type="button"
         onClick={() => setDetailTarget({ id: row.original.id })}
@@ -485,17 +516,19 @@ function PayablesPageInner() {
       accessorKey: "totalAmountCents",
       header: "Total",
       meta: { align: "right" },
-      cell: ({ row }) => resolvedTabKey === "RENT" ? (
+      cell: ({ row }) => row.original.categoryCode === "SALARIES" ? (
+        row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <span className="text-xs text-muted-foreground">No amount</span>
+      ) : (
         <InlineEdit
           value={row.original.hasAmount ? (row.original.totalAmountCents / 100).toFixed(2) : ""}
-          displayValue={row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <span className="text-xs text-muted-foreground">Set monthly rent</span>}
-          ariaLabel={`Monthly rent for ${row.original.storeName}`}
-          disabled={!canEdit || row.original.status === "CANCELLED"}
-          onSave={(value) => updateStoreRent(row.original.storeId, value)}
+          displayValue={row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <span className="text-xs text-muted-foreground">Set amount</span>}
+          ariaLabel={`Amount for ${row.original.storeName}`}
+          disabled={!canEdit || row.original.status === "CANCELLED" || row.original.verifiedCents > 0}
+          onSave={(value) => savePayableAmount(row.original, value)}
           inputMode="decimal"
           placeholder="0.00"
         />
-      ) : row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <span className="text-xs text-muted-foreground">No amount</span>,
+      ),
     },
     {
       accessorKey: "paidCents",
@@ -520,7 +553,9 @@ function PayablesPageInner() {
       enableSorting: false,
       enableHiding: false,
       meta: { align: "right", width: "4rem" },
-      cell: ({ row }) => (
+      cell: ({ row }) => row.original.isDraft ? (
+        <span className="text-xs text-muted-foreground">Not entered</span>
+      ) : (
         <RowActions label={`Open actions for ${row.original.description}`}>
             <DropdownMenuLabel>Expense actions</DropdownMenuLabel>
             <DropdownMenuSeparator />
