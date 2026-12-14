@@ -5,7 +5,7 @@ import { ROLE_DEFAULT_PERMISSIONS } from "@/lib/constants";
 import { toDateInput } from "@/lib/dates";
 import { recordManualPayment } from "@/server/services/manual-payment";
 import { updatePayment, verifyCashPayment } from "@/server/services/payments";
-import { createSupplyItem, getSupplies, placeSupplyOrder, updateSupplyItem, updateSupplyOrder } from "@/server/services/supplies";
+import { createSupplyItem, getSupplies, placeSupplyOrder, setSupplyItemActive, updateSupplyItem, updateSupplyOrder } from "@/server/services/supplies";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
 
 let fixture: BaseFixture;
@@ -50,6 +50,33 @@ describe("Store supply orders", () => {
     expect(result.stores.map((store) => store.id)).toEqual([storeA.id]);
     expect(result.orders).toHaveLength(3);
     expect(result.report).toEqual([expect.objectContaining({ dayRequested: 30, historyDays: 31, next30: 59, next60: 117 })]);
+  });
+
+  it("archives a supply from new orders while preserving its order history", async () => {
+    const { companyId, storeA, users } = fixture;
+    const item = await createSupplyItem(users.admin.auth, companyId, "Paper towels", "case");
+    const order = await placeSupplyOrder(users.admin.auth, companyId, storeA.id, [{ itemId: item.id, quantity: 2 }], randomUUID());
+
+    await setSupplyItemActive(users.admin.auth, companyId, item.id, false);
+
+    const adminView = await getSupplies(users.admin.auth, { companyId, day: toDateInput(new Date()) });
+    expect(adminView.items).toContainEqual(expect.objectContaining({ id: item.id, active: false }));
+    expect(adminView.orders.find((entry) => entry.id === order.id)?.lines).toContainEqual(
+      expect.objectContaining({ itemId: item.id, quantity: 2 }),
+    );
+
+    const requester = {
+      ...users.storeManager.auth,
+      roleKey: "SUPPLY_REQUESTER" as const,
+      permissions: ROLE_DEFAULT_PERMISSIONS.SUPPLY_REQUESTER,
+      storeIds: [storeA.id],
+    };
+    expect((await getSupplies(requester, { companyId })).items.some((entry) => entry.id === item.id)).toBe(false);
+    await expect(placeSupplyOrder(users.admin.auth, companyId, storeA.id, [{ itemId: item.id, quantity: 1 }], randomUUID()))
+      .rejects.toMatchObject({ code: "invalid_item" });
+
+    await setSupplyItemActive(users.admin.auth, companyId, item.id, true);
+    expect((await getSupplies(requester, { companyId })).items).toContainEqual(expect.objectContaining({ id: item.id, active: true }));
   });
 });
 

@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { Check, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input, Select } from "@/components/ui";
 
@@ -66,13 +65,17 @@ export function InlineEdit({
   const [saving, setSaving] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const committing = React.useRef(false);
+  const canceling = React.useRef(false);
 
   React.useEffect(() => {
     if (!editing) setDraft(value);
   }, [editing, value]);
 
   React.useEffect(() => {
-    if (editing) inputRef.current?.focus();
+    if (editing) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
   }, [editing]);
 
   const start = () => {
@@ -83,8 +86,10 @@ export function InlineEdit({
 
   const cancel = () => {
     if (saving) return;
+    canceling.current = true;
     setDraft(value);
     setEditing(false);
+    requestAnimationFrame(() => { canceling.current = false; });
   };
 
   const commit = async () => {
@@ -100,6 +105,9 @@ export function InlineEdit({
     try {
       await onSave(next);
       setEditing(false);
+    } catch {
+      // The caller reports the save error. Keep the field open so it can be corrected.
+      requestAnimationFrame(() => inputRef.current?.focus());
     } finally {
       setSaving(false);
       committing.current = false;
@@ -126,12 +134,15 @@ export function InlineEdit({
   }
 
   return (
-    <div className="flex min-w-32 items-center gap-1">
+    <div className="min-w-32">
       <Input
         ref={inputRef}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => void commit()}
+        onBlur={() => {
+          if (canceling.current) return;
+          void commit();
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
@@ -149,26 +160,6 @@ export function InlineEdit({
         disabled={saving}
         className="h-9 min-w-0 px-2 text-sm"
       />
-      <button
-        type="button"
-        className="inline-flex size-9 shrink-0 items-center justify-center rounded-md text-success hover:bg-success/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => void commit()}
-        disabled={saving}
-        aria-label={`Save ${ariaLabel}`}
-      >
-        <Check className="size-4" aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={cancel}
-        disabled={saving}
-        aria-label={`Cancel ${ariaLabel}`}
-      >
-        <X className="size-4" aria-hidden="true" />
-      </button>
     </div>
   );
 }
@@ -189,6 +180,7 @@ export function InlineSelect({
   const [saving, setSaving] = React.useState(false);
   const selectRef = React.useRef<HTMLButtonElement>(null);
   const committing = React.useRef(false);
+  const canceling = React.useRef(false);
 
   React.useEffect(() => {
     if (!editing) setDraft(value);
@@ -209,8 +201,10 @@ export function InlineSelect({
 
   const cancel = () => {
     if (saving) return;
+    canceling.current = true;
     setDraft(value);
     setEditing(false);
+    requestAnimationFrame(() => { canceling.current = false; });
   };
 
   const commit = async (next = draft) => {
@@ -225,6 +219,9 @@ export function InlineSelect({
     try {
       await onSave(next);
       setEditing(false);
+    } catch {
+      // The caller reports the save error. Keep the selection open for a retry.
+      requestAnimationFrame(() => selectRef.current?.focus());
     } finally {
       setSaving(false);
       committing.current = false;
@@ -251,7 +248,7 @@ export function InlineSelect({
   }
 
   return (
-    <div className="flex min-w-40 items-center gap-1">
+    <div className="min-w-40">
       <Select
         ref={selectRef}
         value={draft}
@@ -266,7 +263,10 @@ export function InlineSelect({
             cancel();
           }
         }}
-        onBlur={() => void commit()}
+        onBlur={() => {
+          if (canceling.current) return;
+          void commit();
+        }}
         aria-label={ariaLabel}
         disabled={saving}
         className="h-9 min-w-0 text-sm"
@@ -277,16 +277,6 @@ export function InlineSelect({
           </option>
         ))}
       </Select>
-      <button
-        type="button"
-        className="inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={cancel}
-        disabled={saving}
-        aria-label={`Cancel ${ariaLabel}`}
-      >
-        <X className="size-4" aria-hidden="true" />
-      </button>
     </div>
   );
 }

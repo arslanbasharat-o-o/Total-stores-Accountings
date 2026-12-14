@@ -698,8 +698,11 @@ export async function generateRecurringPayables(
       startDate: { lte: pEnd },
       OR: [{ endDate: null }, { endDate: { gte: pStart } }],
       store: {
-        status: { not: "CLOSED" },
-        OR: [{ closingDate: null }, { closingDate: { gte: pStart } }],
+        AND: [
+          { OR: [{ status: "ACTIVE" }, { status: "CLOSED", closingDate: { gte: pStart } }] },
+          { OR: [{ openingDate: { lte: pEnd } }, { openingDate: null, createdAt: { lte: pEnd } }] },
+          { OR: [{ closingDate: null }, { closingDate: { gte: pStart } }] },
+        ],
       },
     },
     include: { store: true, category: true, vendor: true },

@@ -40,6 +40,7 @@ interface SupplyItem {
   id: string;
   name: string;
   unit: string;
+  active: boolean;
 }
 
 interface Order {
@@ -93,6 +94,7 @@ export default function SuppliesPage() {
   const [amounts, setAmounts] = React.useState<Record<string, string>>({});
   const [item, setItem] = React.useState({ name: "", unit: "" });
   const [editingItemId, setEditingItemId] = React.useState<string | null>(null);
+  const [itemActionId, setItemActionId] = React.useState<string | null>(null);
   const requestId = React.useRef(crypto.randomUUID());
 
   const load = React.useCallback(async () => {
@@ -147,6 +149,7 @@ export default function SuppliesPage() {
     ) ?? [];
   const catalogItems =
     data?.items.filter((entry) => matchesSearch(`${entry.name} ${entry.unit}`)) ?? [];
+  const activeItems = data?.items.filter((entry) => entry.active) ?? [];
 
   const openOrders = orders.filter((order) => order.status === "SUBMITTED");
   const fulfilledThisMonth = orders.filter(
@@ -235,9 +238,26 @@ export default function SuppliesPage() {
     }
   };
 
-  const emptyState = !data?.items.length
+  const setCatalogItemActive = async (entry: SupplyItem, active: boolean) => {
+    if (!companyId || itemActionId) return;
+    setItemActionId(entry.id);
+    setError("");
+    try {
+      await api.post("/api/supplies", { companyId, action: "setItemActive", id: entry.id, active });
+      toast.success(active ? "Supply restored" : "Supply archived");
+      await load();
+    } catch (err) {
+      const message = formatApiError(err);
+      setError(message);
+      toast.error(message);
+    } finally {
+      setItemActionId(null);
+    }
+  };
+
+  const emptyState = !activeItems.length
     ? {
-        title: "No supplies in the catalog",
+        title: "No active supplies in the catalog",
         description: manage
           ? "Add supplies before stores can place orders."
           : "Your workspace has no supplies to order yet.",
@@ -352,7 +372,7 @@ export default function SuppliesPage() {
                   ) : undefined
                 }
               />
-              {data.items.length === 0 ? (
+              {activeItems.length === 0 ? (
                 <EmptyState
                   title="No supplies available to order"
                   description="Ask your administrator to add supply items to the catalog."
@@ -404,7 +424,7 @@ export default function SuppliesPage() {
                           </tr>
                         </thead>
                         <tbody>
-                          {data.items.map((entry) => (
+                          {activeItems.map((entry) => (
                             <tr key={entry.id} className="hover:bg-muted/30">
                               <Td className="font-medium text-foreground">{entry.name}</Td>
                               <Td className="text-xs text-muted-foreground">{entry.unit}</Td>
@@ -512,7 +532,7 @@ export default function SuppliesPage() {
             )}
             {canOrder && (
               <Button
-                disabled={!activeStores.length || !data?.items.length}
+                disabled={!activeStores.length || !activeItems.length}
                 onClick={() => openDialog("order")}
               >
                 <Package className="size-4" /> Place order
@@ -536,20 +556,11 @@ export default function SuppliesPage() {
               value={fulfilledThisMonth.length}
               tone={fulfilledThisMonth.length ? "success" : "default"}
             />
-            <StatCard label="Catalog items" value={data.items.length} />
+            <StatCard label="Active catalog items" value={activeItems.length} />
           </div>
 
           <Card className="mb-6 overflow-hidden">
-            <CardHeader
-              title="Supply catalog"
-              action={
-                manage ? (
-                  <Button variant="secondary" size="sm" onClick={() => openDialog("item")}>
-                    <Plus className="size-4" /> Add supply
-                  </Button>
-                ) : undefined
-              }
-            />
+            <CardHeader title="Supply catalog" />
             {catalogItems.length === 0 ? (
               <EmptyState
                 title={data.items.length ? "No supplies match your search" : "No supplies in the catalog"}
@@ -576,6 +587,7 @@ export default function SuppliesPage() {
                   <tr>
                     <Th>Supply</Th>
                     <Th>Unit</Th>
+                    <Th>Status</Th>
                     <Th align="right">Open requested</Th>
                     <Th align="right">Fulfilled this month</Th>
                     <Th align="right">Total ordered</Th>
@@ -593,6 +605,11 @@ export default function SuppliesPage() {
                       <tr key={entry.id} className="hover:bg-muted/30">
                         <Td className="font-medium text-foreground">{entry.name}</Td>
                         <Td className="text-xs text-muted-foreground">{entry.unit}</Td>
+                        <Td>
+                          <span className={entry.active ? "text-xs text-success" : "text-xs text-muted-foreground"}>
+                            {entry.active ? "Active" : "Archived"}
+                          </span>
+                        </Td>
                         <Td align="right" className="tabular-nums">
                           {metrics.openQty}
                         </Td>
@@ -607,7 +624,16 @@ export default function SuppliesPage() {
                             <RowActions label={`Open actions for ${entry.name}`}>
                               <DropdownMenuLabel>Catalog actions</DropdownMenuLabel>
                               <DropdownMenuSeparator />
-                              <DropdownMenuItem onSelect={() => openDialog("item", entry)}>Edit supply</DropdownMenuItem>
+                              {entry.active && (
+                                <DropdownMenuItem onSelect={() => openDialog("item", entry)}>Edit supply</DropdownMenuItem>
+                              )}
+                              <DropdownMenuItem
+                                disabled={itemActionId === entry.id}
+                                onSelect={() => void setCatalogItemActive(entry, !entry.active)}
+                                className={entry.active ? "text-danger focus:bg-destructive/10 focus:text-danger" : undefined}
+                              >
+                                {entry.active ? "Archive supply" : "Restore supply"}
+                              </DropdownMenuItem>
                             </RowActions>
                           </Td>
                         )}
@@ -801,7 +827,7 @@ export default function SuppliesPage() {
               ))}
             </Select>
           </Field>
-          {(data?.items ?? []).map((entry) => (
+          {activeItems.map((entry) => (
             <Field key={entry.id} label={`${entry.name} (${entry.unit})`}>
               <Input
                 min={0}

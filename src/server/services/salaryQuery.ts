@@ -5,6 +5,7 @@ import { ApiError } from "@/lib/errors";
 import { assertCompanyAccess } from "@/server/access";
 import { periodEnd, periodStart } from "@/lib/dates";
 import { stateNamesForFilter } from "@/lib/us-states";
+import { storeIsAvailableForPeriod } from "@/server/services/store-period";
 
 interface DraftSalaryRow {
   id: string;
@@ -206,14 +207,15 @@ export async function listSalaryRecords(
     prisma.store.findMany({
       where: {
         companyId: filters.companyId,
-        status: "ACTIVE",
+        status: { in: ["ACTIVE", "CLOSED"] },
         ...(scopedStoreIds ? { id: { in: scopedStoreIds } } : {}),
       },
-      select: { id: true, name: true, state: true },
+      select: { id: true, name: true, state: true, status: true, openingDate: true, closingDate: true, createdAt: true },
       orderBy: { name: "asc" },
     }),
   ]);
 
+  const draftStoresById = new Map(draftStores.map((store) => [store.id, store]));
   const existingKeys = new Set(records.map((record) => `${record.employeeId}:${record.storeId}:${record.periodYear}:${record.periodMonth}`));
   const draftRows: DraftSalaryRow[] = [];
   for (const employee of employees) {
@@ -222,11 +224,15 @@ export async function listSalaryRecords(
       const employeeEnded = employee.employmentEndDate ? employee.employmentEndDate < period.start : false;
       if (!employeeStarted || employeeEnded) continue;
 
-      const candidateStores = new Map<string, { id: string; name: string; state: string | null }>();
-      if (employee.store) candidateStores.set(employee.store.id, employee.store);
+      const candidateStores = new Map<string, (typeof draftStores)[number]>();
+      if (employee.store) {
+        const store = draftStoresById.get(employee.store.id);
+        if (store) candidateStores.set(store.id, store);
+      }
       for (const assignment of employee.storeAssignments) {
         const assignmentActive = assignment.effectiveFrom <= period.end && (!assignment.effectiveTo || assignment.effectiveTo >= period.start);
-        if (assignmentActive) candidateStores.set(assignment.store.id, assignment.store);
+        const store = draftStoresById.get(assignment.store.id);
+        if (assignmentActive && store) candidateStores.set(store.id, store);
       }
       if (candidateStores.size === 0 && !employee.storeId && employee.state) {
         for (const store of draftStores) {
@@ -235,6 +241,7 @@ export async function listSalaryRecords(
       }
 
       for (const store of candidateStores.values()) {
+        if (!storeIsAvailableForPeriod(store, period)) continue;
         const key = `${employee.id}:${store.id}:${period.year}:${period.month}`;
         if (existingKeys.has(key)) continue;
         if (filters.status && filters.status !== "PENDING") continue;
