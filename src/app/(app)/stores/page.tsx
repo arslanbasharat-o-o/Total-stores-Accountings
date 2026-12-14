@@ -412,13 +412,13 @@ export default function StoresPage() {
       id: "city",
       accessorFn: (r) => r.city ?? "",
       header: "City",
-      cell: ({ row }) => row.original.city || "-",
+      cell: ({ row }) => row.original.city || "—",
     },
     {
       id: "state",
       accessorFn: (r) => r.state ?? "",
       header: "State",
-      cell: ({ row }) => row.original.state || "-",
+      cell: ({ row }) => row.original.state || "—",
     },
     {
       id: "addressLine1",
@@ -444,7 +444,7 @@ export default function StoresPage() {
       id: "postalCode",
       accessorFn: (r) => r.postalCode ?? "",
       header: "ZIP",
-      cell: ({ row }) => <span className="text-xs tabular-nums">{row.original.postalCode || "-"}</span>,
+      cell: ({ row }) => <span className="text-xs tabular-nums">{row.original.postalCode || "—"}</span>,
     },
     {
       id: "employees",
@@ -487,7 +487,7 @@ export default function StoresPage() {
           )}
           </RowActions>
         ) : (
-          <span className="text-xs text-muted-foreground">-</span>
+          <span className="text-xs text-muted-foreground">—</span>
         ),
     },
   ];
@@ -603,7 +603,7 @@ export default function StoresPage() {
                       <option value="CLOSED">Closed</option>
                     </Select>
                     <label className="flex min-h-10 cursor-pointer items-center gap-2 px-1 text-sm">
-                      <input type="checkbox" checked={missingIdOnly} onChange={(event) => setMissingIdOnly(event.target.checked)} className="size-4 accent-primary" />
+                      <input type="checkbox" checked={missingIdOnly} onChange={(event) => setMissingIdOnly(event.target.checked)} className="size-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
                       Missing Store ID
                     </label>
                   </FilterPanel>
@@ -728,7 +728,7 @@ export default function StoresPage() {
           </div>
           {canManageDetails && (
             <section className="space-y-4 border-t border-border pt-4">
-              <h3 className="text-sm font-semibold text-foreground">Bank, landlord and service details</h3>
+              <h3 className="text-sm font-medium text-foreground">Bank, landlord and service details</h3>
               {businessDetails === "ready" ? (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="EIN">

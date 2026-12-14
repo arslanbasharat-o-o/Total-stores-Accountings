@@ -9,6 +9,7 @@ interface InlineEditBaseProps {
   displayValue?: React.ReactNode;
   ariaLabel: string;
   disabled?: boolean;
+  align?: "left" | "right";
   className?: string;
   onSave: (value: string) => Promise<void>;
 }
@@ -18,6 +19,7 @@ function InlineDisplay({
   displayValue,
   ariaLabel,
   disabled,
+  align = "left",
   className,
   onDoubleClick,
   onKeyDown,
@@ -29,7 +31,8 @@ function InlineDisplay({
     <button
       type="button"
       className={cn(
-        "min-h-9 max-w-full rounded-md px-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "-mx-1.5 inline-flex min-h-9 max-w-[calc(100%+0.75rem)] items-center rounded-md px-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        align === "right" ? "justify-end text-right tabular-nums" : "justify-start text-left",
         !disabled && "cursor-text hover:bg-primary/10",
         disabled && "cursor-default",
         className,
@@ -50,6 +53,7 @@ export function InlineEdit({
   displayValue,
   ariaLabel,
   disabled = false,
+  align = "left",
   className,
   onSave,
   inputMode,
@@ -121,6 +125,7 @@ export function InlineEdit({
         displayValue={displayValue}
         ariaLabel={ariaLabel}
         disabled={disabled}
+        align={align}
         className={className}
         onDoubleClick={start}
         onKeyDown={(event) => {
@@ -158,7 +163,7 @@ export function InlineEdit({
         inputMode={inputMode}
         type={type}
         disabled={saving}
-        className="h-9 w-full min-w-0 max-w-full px-2 text-sm"
+        className={cn("h-9 w-full min-w-0 max-w-full px-2 text-sm", align === "right" && "text-right tabular-nums")}
       />
     </div>
   );
@@ -170,6 +175,7 @@ export function InlineSelect({
   ariaLabel,
   options,
   disabled = false,
+  align = "left",
   className,
   onSave,
 }: InlineEditBaseProps & {
@@ -235,6 +241,7 @@ export function InlineSelect({
         displayValue={displayValue}
         ariaLabel={ariaLabel}
         disabled={disabled}
+        align={align}
         className={className}
         onDoubleClick={start}
         onKeyDown={(event) => {

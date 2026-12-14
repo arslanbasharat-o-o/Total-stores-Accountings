@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Package, Plus, Trash2 } from "lucide-react";
+import { Package, Plus } from "lucide-react";
 import { useApp } from "@/components/providers";
 import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
@@ -362,7 +362,7 @@ export default function SuppliesPage() {
       cell: ({ row }) => (
         <span className="block max-w-[420px] whitespace-normal break-words hyphens-auto text-pretty text-xs">
           {row.original.lines
-            .map(({ item: lineItem }) => `${lineItem.name}${lineItem.description ? ` — ${lineItem.description}` : ""}`)
+            .map(({ item: lineItem }) => `${lineItem.name}${lineItem.description ? `: ${lineItem.description}` : ""}`)
             .join(" · ")}
         </span>
       ),
@@ -399,7 +399,7 @@ export default function SuppliesPage() {
                   </DropdownMenuItem>
                 </RowActions>
               ) : (
-                <span className="text-xs text-muted-foreground">-</span>
+                <span className="text-xs text-muted-foreground">—</span>
               ),
           },
         ]
@@ -469,31 +469,26 @@ export default function SuppliesPage() {
 
                     <SupplyItemPicker items={activeItems} value={selectedItemIds} onChange={setSelectedItemIds} />
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                      <span className="text-xs text-muted-foreground">
-                        Select each item the store needs, then send the order.
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {lines.length > 0 && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={saving}
-                            onClick={() => setSelectedItemIds([])}
-                          >
-                            Clear items
-                          </Button>
-                        )}
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      {lines.length > 0 && (
                         <Button
-                          type="submit"
-                          loading={saving}
-                          loadingLabel="Sending…"
-                          disabled={!orderStore || !lines.length}
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={saving}
+                          onClick={() => setSelectedItemIds([])}
                         >
-                          <Package className="size-4" /> Send order
+                          Clear items
                         </Button>
-                      </div>
+                      )}
+                      <Button
+                        type="submit"
+                        loading={saving}
+                        loadingLabel="Sending…"
+                        disabled={!orderStore || !lines.length}
+                      >
+                        <Package className="size-4" /> Send order
+                      </Button>
                     </div>
                   </div>
                 </form>
@@ -593,7 +588,7 @@ export default function SuppliesPage() {
                 }
               />
             ) : (
-              <Table className="[&_td]:py-2 [&_th]:py-2">
+              <Table>
                 <thead>
                   <tr>
                     <Th>Supply</Th>
@@ -618,9 +613,7 @@ export default function SuppliesPage() {
                         <Td className="font-medium text-foreground">{entry.name}</Td>
                         <Td className="max-w-md whitespace-normal text-xs text-muted-foreground">{entry.description}</Td>
                         <Td>
-                          <span className={entry.active ? "text-xs text-success" : "text-xs text-muted-foreground"}>
-                            {entry.active ? "Active" : "Archived"}
-                          </span>
+                          <StatusBadge status={entry.active ? "ACTIVE" : "INACTIVE"} label={entry.active ? "Active" : "Archived"} />
                         </Td>
                         <Td align="right" className="tabular-nums">
                           {metrics.openOrders}
@@ -652,7 +645,7 @@ export default function SuppliesPage() {
                                   onSelect={() => setDeleteTarget(entry)}
                                   className="text-danger focus:bg-destructive/10 focus:text-danger"
                                 >
-                                  <Trash2 className="mr-2 size-4" /> Delete permanently
+                                  Delete permanently
                                 </DropdownMenuItem>
                               )}
                             </RowActions>
@@ -710,7 +703,7 @@ export default function SuppliesPage() {
           <Card className="overflow-hidden">
             <CardHeader title="Estimated usage and forecast" />
             {report.length ? (
-              <Table className="[&_td]:py-2 [&_th]:py-2">
+              <Table>
                 <thead>
                   <tr>
                     <Th>Store</Th>
@@ -797,7 +790,7 @@ export default function SuppliesPage() {
               onChange={(event) => setItem({ ...item, description: event.target.value })}
               maxLength={500}
               rows={3}
-              placeholder="Describe the item stores should request."
+              placeholder="e.g. Thermal receipt paper rolls"
             />
           </Field>
         </div>

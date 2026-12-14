@@ -187,10 +187,12 @@ export function Table({
   children,
   className,
   scrollClassName,
+  toolbar,
 }: {
   children: React.ReactNode;
   className?: string;
   scrollClassName?: string;
+  toolbar?: React.ReactNode;
 }) {
   const tableId = React.useId();
   const columnLabels = tableHeaderLabels(children);
@@ -206,24 +208,32 @@ export function Table({
 
   return (
     <div>
-      {columnLabels.length > 0 && (
-        <div className="flex justify-end border-b border-border px-3 py-2">
-          <ColumnVisibilityMenu
-            columns={columnLabels.map((label, index) => ({
-              id: String(index),
-              label,
-              visible: !hidden.has(index),
-            }))}
-            onChange={(id, visible) => {
-              const index = Number(id);
-              setVisibility((current) => {
-                const next = current.signature === signature ? new Set(current.hidden) : new Set<number>();
-                if (visible) next.delete(index);
-                else next.add(index);
-                return { signature, hidden: next };
-              });
-            }}
-          />
+      {(toolbar || columnLabels.length > 0) && (
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-3 border-b border-border px-5 py-3",
+            toolbar ? "justify-between" : "justify-end",
+          )}
+        >
+          {toolbar && <div className="flex flex-wrap items-center gap-2">{toolbar}</div>}
+          {columnLabels.length > 0 && (
+            <ColumnVisibilityMenu
+              columns={columnLabels.map((label, index) => ({
+                id: String(index),
+                label,
+                visible: !hidden.has(index),
+              }))}
+              onChange={(id, visible) => {
+                const index = Number(id);
+                setVisibility((current) => {
+                  const next = current.signature === signature ? new Set(current.hidden) : new Set<number>();
+                  if (visible) next.delete(index);
+                  else next.add(index);
+                  return { signature, hidden: next };
+                });
+              }}
+            />
+          )}
         </div>
       )}
       {hiddenRules && <style>{hiddenRules}</style>}

@@ -4,6 +4,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Align table toolbars, inline editors, sidebar headers, and filter bars across all pages and unify interface copy, tokens, and status styling.
 - Preserve Store and Employee as the first default data columns, combine salary filters, and prevent overlapping sticky headers.
 - Reorder table columns, manage employee status and documents, separate unpaid salaries from blank periods, and carry rent forward on monthly views.
 

@@ -12,6 +12,7 @@ import { formatCents, parseAdjustmentToCents, parseAmountToCents } from "@/lib/m
 import { formatDate, MONTH_NAMES, toDateInput } from "@/lib/dates";
 import { formatStoreAddress, verifyStoreAddressFields } from "@/lib/address";
 import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
+import { statusStyle } from "@/lib/status";
 import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
@@ -364,11 +365,6 @@ function PayablesPageInner() {
     return "ALL";
   }, [activeTab, canViewSchedules, categories, effectiveCategoryId, coreCategoryMap]);
 
-  const billTabs = React.useMemo(
-    () => canViewSchedules ? [{ key: "schedules", label: "Schedules" }] : [],
-    [canViewSchedules],
-  );
-
   if (!companyId) return <LoadingBlock />;
 
   if (missingCategory) return <Alert tone="warning">{urlCategoryCode} is unavailable. Check the active expense categories.</Alert>;
@@ -531,6 +527,7 @@ function PayablesPageInner() {
           value={row.original.hasAmount ? (row.original.totalAmountCents / 100).toFixed(2) : ""}
           displayValue={row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <span className="text-xs text-muted-foreground">Set amount</span>}
           ariaLabel={`Amount for ${row.original.storeName}`}
+          align="right"
           disabled={!canEdit || row.original.status === "CANCELLED" || row.original.verifiedCents > 0}
           onSave={(value) => savePayableAmount(row.original, value)}
           inputMode="decimal"
@@ -553,7 +550,11 @@ function PayablesPageInner() {
     {
       accessorKey: "status",
       header: "Status",
-      cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      cell: ({ row }) => row.original.isDraft ? (
+        <span className="text-xs text-muted-foreground">Not entered</span>
+      ) : (
+        <StatusBadge status={row.original.status} />
+      ),
     },
     {
       id: "actions",
@@ -562,7 +563,7 @@ function PayablesPageInner() {
       enableHiding: false,
       meta: { align: "right", width: "4rem" },
       cell: ({ row }) => row.original.isDraft ? (
-        <span className="text-xs text-muted-foreground">Not entered</span>
+        <span className="text-xs text-muted-foreground">—</span>
       ) : (
         <RowActions label={`Open actions for ${row.original.description}`}>
             <DropdownMenuLabel>Expense actions</DropdownMenuLabel>
@@ -606,7 +607,7 @@ function PayablesPageInner() {
                 title={row.original.landlordCompany ?? row.original.vendor ?? undefined}
                 className="block max-w-[240px] whitespace-normal break-words text-xs font-medium text-foreground"
               >
-                {row.original.landlordCompany ?? row.original.vendor ?? "-"}
+                {row.original.landlordCompany ?? row.original.vendor ?? "—"}
               </span>
             ),
           },
@@ -619,7 +620,7 @@ function PayablesPageInner() {
                 title={row.original.landlordName ?? undefined}
                 className="block max-w-[240px] whitespace-normal break-words text-xs text-muted-foreground"
               >
-                {row.original.landlordName ?? "-"}
+                {row.original.landlordName ?? "—"}
               </span>
             ),
           },
@@ -632,7 +633,7 @@ function PayablesPageInner() {
                 title={row.original.landlordBankName ?? undefined}
                 className="block max-w-[180px] truncate whitespace-nowrap text-xs text-foreground"
               >
-                {row.original.landlordBankName ?? "-"}
+                {row.original.landlordBankName ?? "—"}
               </span>
             ),
           },
@@ -642,7 +643,7 @@ function PayablesPageInner() {
             header: "Landlord bank account",
             cell: ({ row }) => (
               <span className="whitespace-nowrap text-xs text-foreground tabular-nums">
-                {row.original.landlordBankAccount ?? "-"}
+                {row.original.landlordBankAccount ?? "—"}
               </span>
             ),
           },
@@ -652,7 +653,7 @@ function PayablesPageInner() {
             header: "Routing",
             cell: ({ row }) => (
               <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                {row.original.landlordBankRouting ?? "-"}
+                {row.original.landlordBankRouting ?? "—"}
               </span>
             ),
           },
@@ -670,7 +671,7 @@ function PayablesPageInner() {
                   title={row.original.payeeName ?? row.original.vendor ?? undefined}
                   className="block max-w-[220px] whitespace-normal break-words text-xs font-medium text-foreground"
                 >
-                  {row.original.payeeName ?? row.original.vendor ?? "-"}
+                  {row.original.payeeName ?? row.original.vendor ?? "—"}
                 </span>
               ),
             },
@@ -680,7 +681,7 @@ function PayablesPageInner() {
               header: "Account #",
               cell: ({ row }) => (
                 <span className="whitespace-nowrap text-xs text-foreground tabular-nums">
-                  {row.original.payeeAccount ?? "-"}
+                  {row.original.payeeAccount ?? "—"}
                 </span>
               ),
             },
@@ -693,7 +694,7 @@ function PayablesPageInner() {
                   title={row.original.payeeOtherInfo ?? undefined}
                   className="block max-w-[220px] whitespace-normal break-words text-xs text-muted-foreground"
                 >
-                  {row.original.payeeOtherInfo ?? "-"}
+                  {row.original.payeeOtherInfo ?? "—"}
                 </span>
               ),
             },
@@ -718,7 +719,7 @@ function PayablesPageInner() {
                   title={[row.original.payeeName, row.original.landlordName].filter(Boolean).join(" · ")}
                 >
                   <p className="text-xs font-medium text-foreground">
-                    {row.original.payeeName ?? row.original.vendor ?? row.original.employee ?? "-"}
+                    {row.original.payeeName ?? row.original.vendor ?? row.original.employee ?? "—"}
                   </p>
                   {row.original.categoryCode === "RENT" && row.original.landlordCompany && row.original.landlordName && (
                     <p className="text-xs text-muted-foreground">{row.original.landlordName}</p>
@@ -735,7 +736,7 @@ function PayablesPageInner() {
                   title={row.original.payeeAccount ?? undefined}
                   className="block max-w-[220px] whitespace-normal break-words text-xs text-foreground tabular-nums"
                 >
-                  {row.original.payeeAccount ?? "-"}
+                  {row.original.payeeAccount ?? "—"}
                 </span>
               ),
             },
@@ -748,7 +749,7 @@ function PayablesPageInner() {
                   title={row.original.payeeOtherInfo ?? undefined}
                   className="block max-w-[220px] whitespace-normal break-words text-xs text-muted-foreground"
                 >
-                  {row.original.payeeOtherInfo ?? "-"}
+                  {row.original.payeeOtherInfo ?? "—"}
                 </span>
               ),
             },
@@ -771,7 +772,7 @@ function PayablesPageInner() {
           setSelectedPayableIds((current) => event.target.checked ? [...new Set([...current, ...ids])] : current.filter((id) => !ids.includes(id)));
         }}
         aria-label="Select all payable rows ready for payment"
-        className="size-4 accent-primary"
+        className="size-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
     ),
     enableSorting: false,
@@ -786,7 +787,7 @@ function PayablesPageInner() {
           disabled={!selectable}
           onChange={() => setSelectedPayableIds((current) => current.includes(row.original.id) ? current.filter((id) => id !== row.original.id) : [...current, row.original.id])}
           aria-label={`Select ${row.original.description}`}
-          className="size-4 accent-primary"
+          className="size-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
       );
     },
@@ -798,13 +799,24 @@ function PayablesPageInner() {
       <PageHeader
         title={pageTitle}
         actions={
-          canCreateHere || canManageCategories ? (
+          canCreateHere || canManageCategories || canViewSchedules ? (
             <div className="flex flex-wrap items-center gap-2">
+              {canViewSchedules && (
+                resolvedTabKey === "schedules" ? (
+                  <Button variant="secondary" onClick={() => selectTab("RENT")}>
+                    View expenses
+                  </Button>
+                ) : (
+                  <Button variant="secondary" onClick={() => selectTab("schedules")}>
+                    Schedules
+                  </Button>
+                )
+              )}
               {canCreateHere && <SpreadsheetImportButton entity="payables" companyId={companyId} onDone={load} />}
               {canCreateHere && <Button onClick={() => setCreateOpen(true)}>{createLabel}</Button>}
               {canManageCategories && (
                 <Button variant="secondary" onClick={() => setCreateCategoryOpen(true)}>
-                  <Plus className="size-4" strokeWidth={1.75} /> Add category
+                  <Plus className="size-4" strokeWidth={1.5} /> Add category
                 </Button>
               )}
             </div>
@@ -812,13 +824,8 @@ function PayablesPageInner() {
         }
       />
 
-      {billTabs.length > 0 && (
-        <div className="mb-5">
-          <TabNav tabs={billTabs} active={resolvedTabKey} onChange={selectTab} />
-        </div>
-      )}
       {resolvedTabKey === "RENT" && (
-        <div className="mb-4">
+        <div className="mb-5">
           <TabNav
             tabs={[
               { key: "upcoming", label: "Upcoming rents" },
@@ -1069,7 +1076,7 @@ function CreateCategoryModal({
       <div className="space-y-4">
         {error && <Alert tone="error">{error}</Alert>}
         <p className="readable-copy max-w-prose text-xs leading-relaxed text-muted-foreground">
-          The category will appear as its own tab under Expenses, ready for new records.
+          The category becomes available in Expenses filters and new expense forms.
         </p>
         <Field label="Category name" hint="Use a clear name people can recognize in reports and payment forms.">
           <Input
@@ -1299,7 +1306,7 @@ function CreatePayableModal({
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {detailRows.filter(([, value]) => value).map(([label, value]) => (
                 <div key={label} className="min-w-0">
-                  <p className="text-[11px] text-muted-foreground">{label}</p>
+                  <p className="text-xs text-muted-foreground">{label}</p>
                   <p className="break-words text-xs text-foreground">{value}</p>
                 </div>
               ))}
@@ -1307,7 +1314,7 @@ function CreatePayableModal({
           </div>
         )}
         <Field label="Description">
-          <Input value={form.description} onChange={(e) => update("description", e.target.value)} placeholder="e.g. November rent - Store 010" />
+          <Input value={form.description} onChange={(e) => update("description", e.target.value)} placeholder="e.g. November rent, Store 010" />
         </Field>
       </div>
     </Modal>
@@ -1637,7 +1644,7 @@ function PayableDetailModal({
           <div>
             <p className="text-xs font-medium text-muted-foreground">Stages</p>
             <p className="text-xs text-muted-foreground">
-              Obligation {row.obligationStatus} · Payment {row.paymentStatus} · Bank {row.bankStatus}
+              Obligation {statusStyle(row.obligationStatus).label} · Payment {statusStyle(row.paymentStatus).label} · Bank {statusStyle(row.bankStatus).label}
             </p>
           </div>
         </div>

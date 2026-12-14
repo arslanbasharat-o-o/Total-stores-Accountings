@@ -403,278 +403,280 @@ export default function SalariesPage() {
       <Card className="mb-6 overflow-hidden">
         <CardHeader title="Employee chargebacks" />
         {chargebacks.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-muted-foreground">No chargebacks for this period.</p>
+          <EmptyState title="No chargebacks for this period" />
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Employee</Th>
-                  <Th>State</Th>
-                  <Th>Deduction period</Th>
-                  <Th align="right">Amount</Th>
-                  <Th>Status</Th>
-                  <Th align="right" className="w-16">Actions</Th>
+          <Table>
+            <thead>
+              <tr>
+                <Th>Employee</Th>
+                <Th>State</Th>
+                <Th>Deduction period</Th>
+                <Th align="right">Amount</Th>
+                <Th>Status</Th>
+                <Th align="right" className="w-16">Actions</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {chargebacks.map((row) => (
+                <tr key={row.id}>
+                  <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.employee.state ?? "—"}</Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                    {MONTH_NAMES[row.deductionMonth - 1]} {row.deductionYear}
+                  </Td>
+                  <Td align="right" className="whitespace-nowrap text-xs tabular-nums">{formatCents(row.amountCents)}</Td>
+                  <Td className="whitespace-nowrap"><StatusBadge status={row.status} /></Td>
+                  <Td align="right">
+                    {row.status === "PENDING" || row.status === "APPROVED" ? (
+                      <RowActions label={`Open actions for ${row.employee.name} chargeback`}>
+                        <DropdownMenuLabel>Chargeback actions</DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        {row.status === "PENDING" && (
+                          <DropdownMenuItem onSelect={() => void updateChargeback(row.id, "APPROVED")}>Approve chargeback</DropdownMenuItem>
+                        )}
+                        {row.status === "APPROVED" && (
+                          <DropdownMenuItem onSelect={() => void updateChargeback(row.id, "REVERSED")}>Reverse chargeback</DropdownMenuItem>
+                        )}
+                      </RowActions>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </Td>
                 </tr>
-              </thead>
-              <tbody>
-                {chargebacks.map((row) => (
-                  <tr key={row.id}>
-                    <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
-                    <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.employee.state ?? "-"}</Td>
-                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
-                      {MONTH_NAMES[row.deductionMonth - 1]} {row.deductionYear}
-                    </Td>
-                    <Td align="right" className="whitespace-nowrap text-xs tabular-nums">{formatCents(row.amountCents)}</Td>
-                    <Td className="whitespace-nowrap text-xs"><StatusBadge status={row.status} /></Td>
-                    <Td align="right">
-                      {row.status === "PENDING" || row.status === "APPROVED" ? (
-                        <RowActions label={`Open actions for ${row.employee.name} chargeback`}>
-                          <DropdownMenuLabel>Chargeback actions</DropdownMenuLabel>
-                          <DropdownMenuSeparator />
-                          {row.status === "PENDING" && (
-                            <DropdownMenuItem onSelect={() => void updateChargeback(row.id, "APPROVED")}>Approve chargeback</DropdownMenuItem>
-                          )}
-                          {row.status === "APPROVED" && (
-                            <DropdownMenuItem onSelect={() => void updateChargeback(row.id, "REVERSED")}>Reverse chargeback</DropdownMenuItem>
-                          )}
-                        </RowActions>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          </div>
+              ))}
+            </tbody>
+          </Table>
         )}
       </Card>
 
       <Card className="mb-6 overflow-hidden">
         <CardHeader title="Salary records" />
-        <div className="border-b border-border px-5 py-3">
-          <div className="flex flex-wrap items-center gap-3">
-            {selectedSalaryIds.length > 0 && (
-              <Button variant="secondary" size="sm" onClick={() => openSalaryPayments(selectedSalaryIds)}>
-                Record selected ({selectedSalaryIds.length})
-              </Button>
-            )}
-            <FilterBar active={hasFilters} onClear={clearFilters}>
-              <FilterSearch
-                value={search}
-                onChange={setSearch}
-                placeholder="Search employees"
-                ariaLabel="Search salary records by employee"
-              />
-              <FilterDivider />
-              <StateStoreFilter
-                stores={stores}
-                state={storeState}
-                storeId={storeId}
-                onStateChange={setStoreState}
-                onStoreChange={setStoreId}
-              />
-              <FilterDivider />
-              <OptionalPeriodPicker
-                variant="pill"
-                month={month}
-                year={year}
-                from={dateFrom || undefined}
-                to={dateTo || undefined}
-                onChange={({ year: y, month: m, from, to }) => {
-                  setYear(y);
-                  setMonth(m);
-                  setDateFrom(from ?? "");
-                  setDateTo(to ?? "");
-                }}
-              />
-              <FilterDivider />
-              <FilterPanel active={Boolean(periodIndex || status)} onClear={() => { setPeriodIndex(""); setStatus(""); }}>
-                <Select value={String(periodIndex)} onChange={(e) => setPeriodIndex(e.target.value ? Number(e.target.value) : "")} className="h-10 w-auto text-sm" aria-label="Filter by salary pay period">
-                  <option value="">Both halves of the month</option>
-                  <option value="1">1–15 · due 16th</option>
-                  <option value="2">16–month end · due next 1st</option>
-                </Select>
-                <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by salary status">
-                  <option value="">All statuses</option>
-                  <option value="UNPAID">Unpaid</option>
-                  <option value="PAID">Paid</option>
-                  <option value="REVERSED">Reversed</option>
-                </Select>
-              </FilterPanel>
-            </FilterBar>
-          </div>
-        </div>
         {loading && !data ? (
           <LoadingBlock />
-        ) : !data || data.records.length === 0 ? (
-          <EmptyState
-            title={hasFilters ? "No salary records match these filters" : "No salary records"}
-            action={
-              hasFilters ? (
-                <Button variant="secondary" onClick={clearFilters}>
-                  Clear filters
-                </Button>
-              ) : canImport ? (
-                <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
-                  Add salary
-                </Button>
-              ) : undefined
-            }
-          />
         ) : (
-          <div className="overflow-x-auto">
-            <Table className="min-w-[1700px] 2xl:[&_th]:px-4 2xl:[&_td]:px-4">
-              <thead>
-                <tr>
-                  {canPay && (
-                    <Th className="w-12 text-center">
-                      <input
-                        type="checkbox"
-                        checked={allSelectableSalariesSelected}
-                        disabled={!selectableSalaryRows.length}
-                        onChange={(event) => {
-                          const ids = selectableSalaryRows.map((row) => row.id);
-                          setSelectedSalaryIds((current) => event.target.checked ? [...new Set([...current, ...ids])] : current.filter((id) => !ids.includes(id)));
-                        }}
-                        aria-label="Select all salary records ready for payment"
-                        className="size-4 accent-primary"
-                      />
-                    </Th>
-                  )}
-                  <Th>Employee</Th>
-                  <Th align="right">Rate</Th>
-                  <Th>Store</Th>
-                  <Th>Pay period</Th>
-                  <Th align="right">Hours</Th>
-                  <Th align="right">Regular</Th>
-                  <Th align="right">Overtime</Th>
-                  <Th align="right">Bonus</Th>
-                  <Th align="right">Commission</Th>
-                  <Th align="right">Chargeback</Th>
-                  <Th align="right">Deductions</Th>
-                  <Th align="right">Net payable</Th>
-                  <Th>Due</Th>
-                  <Th>Payment</Th>
-                  <Th>Bank match</Th>
-                  {(canPay || canEdit) && <Th align="right" className="w-16">Actions</Th>}
-                </tr>
-              </thead>
-              <tbody>
-                {data.records.map((row) => {
-                  const unpaid = row.payable && row.payable.paidCents < row.payable.totalAmountCents && row.status !== "CANCELLED" && row.payable.paymentStatus !== "REVERSED" && row.payable.verifiedCents === 0;
-                  const paymentStatus = row.status === "CANCELLED"
-                    ? "CANCELLED"
-                    : row.payable?.paymentStatus ?? (row.status === "PAID" ? "PAID" : "UNPAID");
-                  const editable = salaryRowEditable(row);
-                  const amountCell = (field: string, cents: number | null) => (
-                    <InlineEdit
-                      value={cents === null ? "" : (cents / 100).toFixed(2)}
-                      displayValue={cents === null ? (row.isDraft ? formatCents(0) : "—") : formatCents(cents)}
-                      ariaLabel={`${field} for ${row.employee.name}`}
-                      className="text-right"
-                      disabled={!editable}
-                      onSave={(value) => saveSalaryField(row, field, value)}
-                      inputMode="decimal"
+          <Table
+            className="min-w-[1700px]"
+            toolbar={
+              <>
+                {selectedSalaryIds.length > 0 && (
+                  <Button variant="secondary" size="sm" onClick={() => openSalaryPayments(selectedSalaryIds)}>
+                    Record selected ({selectedSalaryIds.length})
+                  </Button>
+                )}
+                <FilterBar active={hasFilters} onClear={clearFilters}>
+                  <FilterSearch
+                    value={search}
+                    onChange={setSearch}
+                    placeholder="Search employees"
+                    ariaLabel="Search salary records by employee"
+                  />
+                  <FilterDivider />
+                  <StateStoreFilter
+                    stores={stores}
+                    state={storeState}
+                    storeId={storeId}
+                    onStateChange={setStoreState}
+                    onStoreChange={setStoreId}
+                  />
+                  <FilterDivider />
+                  <OptionalPeriodPicker
+                    variant="pill"
+                    month={month}
+                    year={year}
+                    from={dateFrom || undefined}
+                    to={dateTo || undefined}
+                    onChange={({ year: y, month: m, from, to }) => {
+                      setYear(y);
+                      setMonth(m);
+                      setDateFrom(from ?? "");
+                      setDateTo(to ?? "");
+                    }}
+                  />
+                  <FilterDivider />
+                  <FilterPanel active={Boolean(periodIndex || status)} onClear={() => { setPeriodIndex(""); setStatus(""); }}>
+                    <Select value={String(periodIndex)} onChange={(e) => setPeriodIndex(e.target.value ? Number(e.target.value) : "")} className="h-10 w-auto text-sm" aria-label="Filter by salary pay period">
+                      <option value="">Both halves of the month</option>
+                      <option value="1">1–15 · due 16th</option>
+                      <option value="2">16–month end · due next 1st</option>
+                    </Select>
+                    <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by salary status">
+                      <option value="">All statuses</option>
+                      <option value="UNPAID">Unpaid</option>
+                      <option value="PAID">Paid</option>
+                      <option value="REVERSED">Reversed</option>
+                    </Select>
+                  </FilterPanel>
+                </FilterBar>
+              </>
+            }
+          >
+            <thead>
+              <tr>
+                {canPay && (
+                  <Th className="w-12 text-center">
+                    <input
+                      type="checkbox"
+                      checked={allSelectableSalariesSelected}
+                      disabled={!selectableSalaryRows.length}
+                      onChange={(event) => {
+                        const ids = selectableSalaryRows.map((row) => row.id);
+                        setSelectedSalaryIds((current) => event.target.checked ? [...new Set([...current, ...ids])] : current.filter((id) => !ids.includes(id)));
+                      }}
+                      aria-label="Select all salary records ready for payment"
+                      className="size-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     />
-                  );
-                  return (
-                    <tr key={row.id} className="hover:bg-muted/40">
-                      {canPay && (
-                        <Td className="text-center">
-                          <input
-                            type="checkbox"
-                            checked={selectedSalaryIds.includes(row.id)}
-                            disabled={!salaryRowSelectable(row)}
-                            onChange={() => setSelectedSalaryIds((current) => current.includes(row.id) ? current.filter((id) => id !== row.id) : [...current, row.id])}
-                            aria-label={`Select ${row.employee.name} salary`}
-                            className="size-4 accent-primary"
-                          />
-                        </Td>
-                      )}
-                      <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
-                      <Td align="right" className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-                        {row.employee.salaryType === "HOURLY"
-                          ? row.employee.hourlyRateCents === null ? "—" : `${formatCents(row.employee.hourlyRateCents)}/hr`
-                          : row.employee.fixedSalaryCents === null ? "—" : `${formatCents(row.employee.fixedSalaryCents)}/mo`}
-                      </Td>
-                      <Td className="whitespace-nowrap">
-                        <InlineSelect
-                          value={row.store.id}
-                          displayValue={<span className="text-xs text-foreground">{row.store.name}</span>}
-                          ariaLabel={`Store for ${row.employee.name} salary`}
-                          options={stores.map((store) => ({ value: store.id, label: store.name }))}
-                          disabled={!salaryStoreEditable(row) || Boolean(row.isDraft)}
-                          onSave={(value) => saveSalaryStore(row, value)}
+                  </Th>
+                )}
+                <Th>Employee</Th>
+                <Th align="right">Rate</Th>
+                <Th>Store</Th>
+                <Th>Pay period</Th>
+                <Th align="right">Hours</Th>
+                <Th align="right">Regular</Th>
+                <Th align="right">Overtime</Th>
+                <Th align="right">Bonus</Th>
+                <Th align="right">Commission</Th>
+                <Th align="right">Chargeback</Th>
+                <Th align="right">Deductions</Th>
+                <Th align="right">Net payable</Th>
+                <Th>Due</Th>
+                <Th>Payment</Th>
+                <Th>Bank match</Th>
+                {(canPay || canEdit) && <Th align="right" className="w-16">Actions</Th>}
+              </tr>
+            </thead>
+            <tbody>
+              {!data || data.records.length === 0 ? (
+                <tr>
+                  <td colSpan={15 + (canPay ? 1 : 0) + (canPay || canEdit ? 1 : 0)} className="p-0">
+                    <EmptyState
+                      title={hasFilters ? "No salary records match these filters" : "No salary records"}
+                      action={
+                        hasFilters ? (
+                          <Button variant="secondary" onClick={clearFilters}>
+                            Clear filters
+                          </Button>
+                        ) : canImport ? (
+                          <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
+                            Add salary
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  </td>
+                </tr>
+              ) : data.records.map((row) => {
+                const unpaid = row.payable && row.payable.paidCents < row.payable.totalAmountCents && row.status !== "CANCELLED" && row.payable.paymentStatus !== "REVERSED" && row.payable.verifiedCents === 0;
+                const paymentStatus = row.status === "CANCELLED"
+                  ? "CANCELLED"
+                  : row.payable?.paymentStatus ?? (row.status === "PAID" ? "PAID" : "UNPAID");
+                const editable = salaryRowEditable(row);
+                const amountCell = (field: string, cents: number | null) => (
+                  <InlineEdit
+                    value={cents === null ? "" : (cents / 100).toFixed(2)}
+                    displayValue={cents === null ? (row.isDraft ? formatCents(0) : "—") : formatCents(cents)}
+                    ariaLabel={`${field} for ${row.employee.name}`}
+                    align="right"
+                    disabled={!editable}
+                    onSave={(value) => saveSalaryField(row, field, value)}
+                    inputMode="decimal"
+                  />
+                );
+                return (
+                  <tr key={row.id} className="hover:bg-muted/40">
+                    {canPay && (
+                      <Td className="text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedSalaryIds.includes(row.id)}
+                          disabled={!salaryRowSelectable(row)}
+                          onChange={() => setSelectedSalaryIds((current) => current.includes(row.id) ? current.filter((id) => id !== row.id) : [...current, row.id])}
+                          aria-label={`Select ${row.employee.name} salary`}
+                          className="size-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         />
                       </Td>
-                      <Td className="whitespace-nowrap text-xs text-muted-foreground">
-                        {salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)}
-                      </Td>
+                    )}
+                    <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
+                    <Td align="right" className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                      {row.employee.salaryType === "HOURLY"
+                        ? row.employee.hourlyRateCents === null ? "—" : `${formatCents(row.employee.hourlyRateCents)}/hr`
+                        : row.employee.fixedSalaryCents === null ? "—" : `${formatCents(row.employee.fixedSalaryCents)}/mo`}
+                    </Td>
+                    <Td className="whitespace-nowrap">
+                      <InlineSelect
+                        value={row.store.id}
+                        displayValue={<span className="text-xs text-foreground">{row.store.name}</span>}
+                        ariaLabel={`Store for ${row.employee.name} salary`}
+                        options={stores.map((store) => ({ value: store.id, label: store.name }))}
+                        disabled={!salaryStoreEditable(row) || Boolean(row.isDraft)}
+                        onSave={(value) => saveSalaryStore(row, value)}
+                      />
+                    </Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                      {salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)}
+                    </Td>
+                    <Td align="right">
+                      <InlineEdit
+                        value={row.workingHours === null ? "" : String(row.workingHours)}
+                        displayValue={row.workingHours === null ? "—" : row.workingHours.toFixed(2)}
+                        ariaLabel={`Working hours for ${row.employee.name}`}
+                        align="right"
+                        disabled={!editable}
+                        onSave={(value) => saveSalaryField(row, "workingHours", value)}
+                        inputMode="decimal"
+                      />
+                    </Td>
+                    <Td align="right">{amountCell("regularCents", row.regularCents)}</Td>
+                    <Td align="right">{amountCell("overtimeCents", row.overtimeCents)}</Td>
+                    <Td align="right">{amountCell("bonusCents", row.bonusCents)}</Td>
+                    <Td align="right">{amountCell("commissionCents", row.commissionCents)}</Td>
+                    <Td align="right">{amountCell("chargebackCents", row.chargebackCents)}</Td>
+                    <Td align="right">{amountCell("deductionsCents", row.deductionsCents)}</Td>
+                    <Td align="right" className="font-medium">{formatCents(row.netSalaryCents)}</Td>
+                    <Td className="whitespace-nowrap">
+                      <InlineEdit
+                        value={toDateInput(row.dueDate)}
+                        displayValue={formatDate(row.dueDate)}
+                        ariaLabel={`Due date for ${row.employee.name}`}
+                        disabled={!editable}
+                        onSave={(value) => saveSalaryField(row, "dueDate", value)}
+                        type="date"
+                      />
+                    </Td>
+                    <Td>
+                      {row.isDraft ? (
+                        <span className="text-xs text-muted-foreground">Not entered</span>
+                      ) : (
+                        <StatusBadge status={paymentStatus} />
+                      )}
+                    </Td>
+                    <Td>{row.payable ? <StatusBadge status={row.payable.bankStatus} /> : <span className="text-xs text-muted-foreground">—</span>}</Td>
+                    {(canPay || canEdit) && (
                       <Td align="right">
-                        <InlineEdit
-                          value={row.workingHours === null ? "" : String(row.workingHours)}
-                          displayValue={row.workingHours === null ? "—" : row.workingHours.toFixed(2)}
-                          ariaLabel={`Working hours for ${row.employee.name}`}
-                          className="text-right"
-                          disabled={!editable}
-                          onSave={(value) => saveSalaryField(row, "workingHours", value)}
-                          inputMode="decimal"
-                        />
+                        {(!row.isDraft && ((canPay && unpaid && row.payable) || editable)) ? (
+                          <RowActions label={`Open actions for ${row.employee.name} salary`}>
+                            <DropdownMenuLabel>Salary actions</DropdownMenuLabel>
+                            <DropdownMenuSeparator />
+                            {canPay && unpaid && row.payable && (
+                              <DropdownMenuItem onSelect={() => openSalaryPayments([row.id])}>Record payment</DropdownMenuItem>
+                            )}
+                            {editable && (
+                              <DropdownMenuItem onSelect={() => {
+                                setEditRecord(row);
+                                setManualOpen(true);
+                              }}>
+                                Edit salary
+                              </DropdownMenuItem>
+                            )}
+                          </RowActions>
+                        ) : <span className="text-xs text-muted-foreground">—</span>}
                       </Td>
-                      <Td align="right">{amountCell("regularCents", row.regularCents)}</Td>
-                      <Td align="right">{amountCell("overtimeCents", row.overtimeCents)}</Td>
-                      <Td align="right">{amountCell("bonusCents", row.bonusCents)}</Td>
-                      <Td align="right">{amountCell("commissionCents", row.commissionCents)}</Td>
-                      <Td align="right">{amountCell("chargebackCents", row.chargebackCents)}</Td>
-                      <Td align="right">{amountCell("deductionsCents", row.deductionsCents)}</Td>
-                      <Td align="right" className="font-medium">{formatCents(row.netSalaryCents)}</Td>
-                      <Td className="whitespace-nowrap">
-                        <InlineEdit
-                          value={toDateInput(row.dueDate)}
-                          displayValue={formatDate(row.dueDate)}
-                          ariaLabel={`Due date for ${row.employee.name}`}
-                          disabled={!editable}
-                          onSave={(value) => saveSalaryField(row, "dueDate", value)}
-                          type="date"
-                        />
-                      </Td>
-                      <Td>
-                        {row.isDraft ? (
-                          <span className="text-xs text-muted-foreground">Not entered</span>
-                        ) : (
-                          <StatusBadge status={paymentStatus} />
-                        )}
-                      </Td>
-                      <Td>{row.payable ? <StatusBadge status={row.payable.bankStatus} /> : <span className="text-xs text-muted-foreground">—</span>}</Td>
-                      {(canPay || canEdit) && (
-                        <Td align="right">
-                          {(!row.isDraft && ((canPay && unpaid && row.payable) || editable)) ? (
-                            <RowActions label={`Open actions for ${row.employee.name} salary`}>
-                              <DropdownMenuLabel>Salary actions</DropdownMenuLabel>
-                              <DropdownMenuSeparator />
-                              {canPay && unpaid && row.payable && (
-                                <DropdownMenuItem onSelect={() => openSalaryPayments([row.id])}>Record payment</DropdownMenuItem>
-                              )}
-                              {editable && (
-                                <DropdownMenuItem onSelect={() => {
-                                  setEditRecord(row);
-                                  setManualOpen(true);
-                                }}>
-                                  Edit salary
-                                </DropdownMenuItem>
-                              )}
-                            </RowActions>
-                          ) : <span className="text-xs text-muted-foreground">—</span>}
-                        </Td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </Table>
-          </div>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
         )}
       </Card>
 
@@ -708,7 +710,7 @@ export default function SalariesPage() {
                   <Td align="right">{row._count.rows}</Td>
                   <Td align="right">{row._count.salaryRecords}</Td>
                   <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{formatDate(row.createdAt)}</Td>
-                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.uploadedBy?.name ?? "-"}</Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.uploadedBy?.name ?? "—"}</Td>
                 </tr>
               ))}
             </tbody>

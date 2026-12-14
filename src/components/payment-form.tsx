@@ -492,7 +492,7 @@ export function PaymentForm({
                   {filtered.map((row) => {
                     const active = selected[row.id] !== undefined;
                     return (
-                      <tr key={row.id} className={active ? "bg-primary/10 [&>td]:border-y [&>td]:border-primary/40 [&>td:first-child]:border-l-2 [&>td:first-child]:border-l-primary" : "hover:bg-muted/40"}>
+                      <tr key={row.id} className={active ? "bg-primary/10" : "hover:bg-muted/40"}>
                         <Td className="px-3 py-2">
                           <input
                             type="checkbox"

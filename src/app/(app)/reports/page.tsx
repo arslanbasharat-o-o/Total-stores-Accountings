@@ -273,17 +273,6 @@ export default function ReportsPage() {
     setPeriod({ year: current.getFullYear(), month: current.getMonth() + 1 });
   };
 
-  const periodSummary = period.from && period.to
-    ? `${period.from} – ${period.to}`
-    : `${period.month}/${period.year}`;
-  const filterSummary = [
-    periodSummary,
-    state ? "State selected" : "All states",
-    storeId ? stores.find((store) => store.id === storeId)?.name ?? "Store selected" : "All stores",
-    categoryId ? categories.find((category) => category.id === categoryId)?.name ?? "Category selected" : "All categories",
-    tab === "payables" && search ? `Search: ${search}` : null,
-  ].filter(Boolean).join(" · ");
-
   return (
     <div>
       <PageHeader
@@ -323,18 +312,8 @@ export default function ReportsPage() {
         />
       </div>
 
-      <div className="mb-6 rounded-xl border border-border bg-card p-3 shadow-neu sm:p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">Report filters</p>
-            <p className="mt-1 truncate text-xs text-muted-foreground" title={filterSummary}>{filterSummary}</p>
-          </div>
-          <Button variant="secondary" size="sm" onClick={load} loading={loading}>
-            <RefreshCw className="size-4" strokeWidth={1.75} />
-            Refresh
-          </Button>
-        </div>
-        <FilterBar className="mt-3 w-full rounded-lg bg-muted/20 shadow-none" active={hasFilters} onClear={clearFilters}>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <FilterBar active={hasFilters} onClear={clearFilters}>
           {tab === "payables" && (
             <FilterSearch
               value={search}
@@ -391,6 +370,10 @@ export default function ReportsPage() {
             </>
           )}
         </FilterBar>
+        <Button variant="secondary" size="sm" onClick={load} loading={loading}>
+          <RefreshCw className="size-4" strokeWidth={1.5} />
+          Refresh
+        </Button>
       </div>
 
       {loading && !dataForTab(tab, { payables, aging, matrix, comparison, profile }) ? (
@@ -429,7 +412,7 @@ function dataForTab(
 
 function ReportTable({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className="overflow-x-auto [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-card/95 [&_thead_th]:text-foreground [&_thead_th]:backdrop-blur-sm">
+    <div className="[&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-muted">
       <Table className={cn("min-w-[760px]", className)}>{children}</Table>
     </div>
   );
@@ -482,7 +465,7 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
                   <Td className="whitespace-nowrap text-xs">{row.billingPeriod}</Td>
                   <Td className="whitespace-nowrap text-xs">{formatDate(row.dueDate)}</Td>
                   <Td align="right" className={row.daysOverdue > 0 ? "text-xs font-medium text-danger" : "text-xs text-muted-foreground"}>
-                    {row.daysOverdue > 0 ? `${row.daysOverdue}d` : "-"}
+                    {row.daysOverdue > 0 ? `${row.daysOverdue}d` : "—"}
                   </Td>
                   <Td align="right">{formatCents(row.totalAmountCents)}</Td>
                   <Td align="right">{formatCents(row.paidCents)}</Td>
@@ -601,7 +584,7 @@ function MatrixTab({ data }: { data: MatrixReport | null; }) {
                     const cell = row.cells[c.key];
                     return (
                       <Td key={c.key} align="right" className={cell.count === 0 ? "text-muted-foreground" : ""}>
-                        {cell.count === 0 ? "-" : formatCents(cell.total)}
+                        {cell.count === 0 ? "—" : formatCents(cell.total)}
                         {cell.count > 0 && cell.total === 0 && <span className="ml-1 text-xs text-warning">var</span>}
                       </Td>
                     );
@@ -677,7 +660,7 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
           <div className="grid gap-3 p-5 text-sm sm:grid-cols-2">
             <div>
               <p className="text-xs font-medium text-muted-foreground">Location</p>
-              <p className="text-foreground">{[data.store.city, data.store.state].filter(Boolean).join(", ") || "-"}</p>
+              <p className="text-foreground">{[data.store.city, data.store.state].filter(Boolean).join(", ") || "—"}</p>
             </div>
             <div>
               <p className="text-xs font-medium text-muted-foreground">Status</p>
@@ -685,7 +668,7 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
             </div>
             <div>
               <p className="text-xs font-medium text-muted-foreground">Manager</p>
-              <p className="text-foreground">{data.store.manager?.name ?? "-"}</p>
+              <p className="text-foreground">{data.store.manager?.name ?? "—"}</p>
             </div>
             <div>
               <p className="text-xs font-medium text-muted-foreground">Active employees</p>
@@ -696,16 +679,18 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
 
         <Card>
           <CardHeader title="Monthly expense history" />
-          <div className="space-y-2 p-5">
+          <div className="p-5">
             {data.monthly.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No billing history</p>
+              <EmptyState title="No billing history" />
             ) : (
-              data.monthly.map((m) => (
-                <div key={m.key} className="flex items-center justify-between text-sm">
-                  <span className="text-xs text-muted-foreground">{m.key}</span>
-                  <span className="text-foreground tabular-nums">{formatCents(m.value)}</span>
-                </div>
-              ))
+              <div className="space-y-2">
+                {data.monthly.map((m) => (
+                  <div key={m.key} className="flex items-center justify-between text-sm">
+                    <span className="text-xs text-muted-foreground">{m.key}</span>
+                    <span className="text-foreground tabular-nums">{formatCents(m.value)}</span>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </Card>
@@ -731,7 +716,7 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
                   <Td className="text-xs text-muted-foreground">
                     {r.category.name}
                   </Td>
-                  <Td className="text-xs">{r.vendor?.name ?? "-"}</Td>
+                  <Td className="text-xs">{r.vendor?.name ?? "—"}</Td>
                 </tr>
               ))}
             </tbody>

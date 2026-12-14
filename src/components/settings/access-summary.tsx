@@ -122,7 +122,7 @@ export function RoleAccessPreview({ roleKey }: { roleKey: string }) {
           )}
         </div>
         <span className="text-xs text-muted-foreground">
-          {scoped ? "Assigned stores only" : "All stores unless scoped"}
+          {scoped ? "Assigned stores only" : "All stores"}
         </span>
       </div>
       <dl className="mt-2.5 grid gap-2 sm:grid-cols-2">

@@ -38,7 +38,7 @@ export function Badge({ children, className, tone, ...props }: BadgeProps) {
 export function StatusBadge({ status, label }: { status: string | null | undefined; label?: string }) {
   const style = statusStyle(status);
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-foreground">
       <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", style.dot)} aria-hidden="true" />
       <span>{label ?? style.label}</span>
     </span>

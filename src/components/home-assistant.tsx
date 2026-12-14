@@ -9,6 +9,7 @@ import {
   ChevronDown,
   FileText,
   Image as ImageIcon,
+  MessageSquare,
   Paperclip,
   RotateCcw,
   Smile,
@@ -88,14 +89,14 @@ const STARTER_PROMPTS: { prompt: string; permission?: string }[] = [
 
 function LevelBars({ level, className }: { level: 1 | 2 | 3; className?: string }) {
   return (
-    <span aria-hidden className={cn("flex h-3 items-end gap-[2px]", className)}>
+    <span aria-hidden className={cn("flex h-3 items-end gap-0.5", className)}>
       {[1, 2, 3].map((i) => (
         <span
           key={i}
           className={cn(
-            "w-[3px] rounded-full",
+            "w-0.5 rounded-full",
             i === 1 ? "h-1.5" : i === 2 ? "h-2.5" : "h-3",
-            i <= level ? "bg-zinc-800 dark:bg-zinc-100" : "bg-zinc-300 dark:bg-zinc-600",
+            i <= level ? "bg-foreground" : "bg-border",
           )}
         />
       ))}
@@ -135,10 +136,10 @@ function usePopover() {
 }
 
 const POPOVER =
-  "absolute bottom-full z-30 mb-2 rounded-xl border border-zinc-200 bg-white p-1 shadow-lg shadow-zinc-200/50 dark:border-zinc-800 dark:bg-zinc-900 dark:shadow-black/40";
+  "absolute bottom-full z-30 mb-2 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-float";
 
 const TOOL_BTN =
-  "grid h-8 w-8 place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400/60 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200";
+  "grid h-8 w-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function EntryLinks({ links }: { links: HelpLink[] }) {
   if (links.length === 0) return null;
@@ -434,23 +435,23 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
           aria-modal="false"
           aria-label="Get help"
           className={cn(
-            "fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-40 flex w-[calc(100vw-2rem)] max-w-sm flex-col rounded-3xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_12px_32px_-12px_rgba(0,0,0,0.12)] sm:bottom-[calc(6rem+env(safe-area-inset-bottom))] sm:right-6",
-            "dark:border-zinc-800 dark:bg-zinc-900 dark:shadow-black/40",
+            "fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-40 flex w-[calc(100vw-2rem)] max-w-sm flex-col rounded-xl border border-border bg-card p-4 text-card-foreground shadow-float sm:bottom-[calc(6rem+env(safe-area-inset-bottom))] sm:right-6",
             "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2 motion-safe:duration-150",
           )}
         >
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2">
-              <span className="grid h-7 w-7 place-items-center rounded-lg bg-zinc-900 dark:bg-zinc-100">
-                <span className="h-2.5 w-2.5 rounded-full border-2 border-white dark:border-zinc-900" />
+              <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground">
+                <MessageSquare className="h-4 w-4" strokeWidth={1.5} />
               </span>
-              <span className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Get help</span>
+              <span className="text-sm font-medium text-foreground">Get help</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <span className="flex items-center gap-1.5 text-[11px] text-zinc-400 dark:text-zinc-500">
-                <span className={cn("h-1.5 w-1.5 rounded-full", sending ? "motion-safe:animate-pulse bg-amber-400" : "bg-emerald-400")} />
-                {sending ? "Thinking" : "Online"}
-              </span>
+              {sending && (
+                <span className="text-xs text-muted-foreground" role="status">
+                  Thinking…
+                </span>
+              )}
               {(messages.length > 0 || pending) && (
                 <button
                   type="button"
@@ -484,7 +485,7 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
           >
             {messages.length === 0 ? (
               <div className="space-y-3 py-1">
-                <p className="text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-300">
+                <p className="text-ui leading-relaxed text-muted-foreground">
                   Ask about rent, utilities, salaries, payments, stores, employees, or supplies. I can create or fix records after you confirm them.
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -497,7 +498,7 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                         type="button"
                         disabled={!companyId || sending}
                         onClick={() => void send(item.prompt)}
-                        className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-left text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400/60 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                        className="rounded-lg border border-border bg-muted/50 px-2.5 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         {item.prompt}
                       </button>
@@ -512,7 +513,7 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                       {m.attachments.map((a) => (
                         <span
                           key={a.id}
-                          className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-0.5 text-[11px] text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400"
+                          className="flex items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-xs text-muted-foreground"
                         >
                           <FileText className="h-3 w-3" />
                           {a.name}
@@ -523,12 +524,12 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                   {m.text && (
                     <div
                       className={cn(
-                        "max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-[13px] leading-relaxed",
+                        "max-w-[85%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-ui leading-relaxed",
                         m.role === "user"
-                          ? "rounded-br-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                          ? "rounded-br-sm bg-secondary text-secondary-foreground"
                           : m.stopped
-                            ? "rounded-bl-md border border-dashed border-zinc-200 text-zinc-400 dark:border-zinc-700 dark:text-zinc-500"
-                            : "rounded-bl-md bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200",
+                            ? "rounded-bl-sm border border-dashed border-border text-muted-foreground"
+                            : "rounded-bl-sm bg-muted text-foreground",
                       )}
                     >
                       {m.text.split(/(@\w+)/g).map((part, i) =>
@@ -537,7 +538,7 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                             key={i}
                             className={cn(
                               "font-medium",
-                              m.role === "user" ? "text-sky-300 dark:text-sky-600" : "text-sky-600 dark:text-sky-400",
+                              m.role === "user" ? "underline underline-offset-2" : "text-primary",
                             )}
                           >
                             {part}
@@ -556,21 +557,19 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
             {sending && (
               <div className="flex items-start">
                 <span
-                  className="flex items-center gap-1 rounded-2xl rounded-bl-md bg-zinc-100 px-3 py-2.5 dark:bg-zinc-800"
+                  className="rounded-xl rounded-bl-sm bg-muted px-3 py-2 text-xs text-muted-foreground"
                   aria-label="Assistant is thinking"
                 >
-                  <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 motion-safe:animate-pulse dark:bg-zinc-500" />
-                  <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 motion-safe:animate-pulse [animation-delay:150ms] dark:bg-zinc-500" />
-                  <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 motion-safe:animate-pulse [animation-delay:300ms] dark:bg-zinc-500" />
+                  Working…
                 </span>
               </div>
             )}
 
             {pending && (
-              <div className="space-y-2.5 rounded-2xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/70">
+              <div className="space-y-2.5 rounded-xl border border-border bg-muted/40 p-3">
                 <div>
-                  <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Confirm this change</p>
-                  <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-zinc-900 dark:text-zinc-100">
+                  <p className="text-xs font-medium text-muted-foreground">Confirm this change</p>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground">
                     {pending.summary}
                   </p>
                 </div>
@@ -607,10 +606,8 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
 
           <div
             className={cn(
-              "relative mt-3 rounded-2xl border bg-zinc-50/70 transition-colors",
-              "focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-zinc-900/[0.04]",
-              "dark:bg-zinc-800/40 dark:focus-within:border-zinc-600 dark:focus-within:bg-zinc-900 dark:focus-within:ring-white/[0.04]",
-              "border-zinc-200 dark:border-zinc-700",
+              "relative mt-3 rounded-xl border border-border bg-input shadow-neu-inset transition-colors",
+              "focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
             )}
           >
             {mentionOpen && (
@@ -630,11 +627,11 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                       onClick={() => pickMention(m)}
                       className={cn(
                         "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
-                        i === activeMention ? "bg-zinc-100 dark:bg-zinc-800" : "hover:bg-zinc-50 dark:hover:bg-zinc-800/60",
+                        i === activeMention ? "bg-muted" : "hover:bg-muted/60",
                       )}
                     >
-                      <span className="flex-1 truncate text-xs font-medium text-zinc-800 dark:text-zinc-100">{m.name}</span>
-                      <span className="shrink-0 text-[11px] text-zinc-400 dark:text-zinc-500">
+                      <span className="flex-1 truncate text-xs font-medium text-foreground">{m.name}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
                         {m.kind} · @{m.handle}
                       </span>
                     </button>
@@ -650,25 +647,25 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                   return (
                     <span
                       key={a.id}
-                      className="flex h-8 items-center gap-2 rounded-xl border border-zinc-200 bg-white pl-1 pr-1 text-xs dark:border-zinc-700 dark:bg-zinc-900"
+                      className="flex h-8 items-center gap-2 rounded-lg border border-border bg-card pl-1 pr-1 text-xs"
                     >
                       <span
                         className={cn(
-                          "grid h-6 w-6 place-items-center rounded-lg",
+                          "grid h-6 w-6 place-items-center rounded-md",
                           isImage(a.name)
                             ? "bg-primary/10 text-primary"
-                            : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
+                            : "bg-muted text-muted-foreground",
                         )}
                       >
                         <Icon className="h-3.5 w-3.5" />
                       </span>
-                      <span className="max-w-[120px] truncate font-medium text-zinc-700 dark:text-zinc-200">{a.name}</span>
-                      <span className="text-[11px] text-zinc-400 dark:text-zinc-500">{formatSize(a.size)}</span>
+                      <span className="max-w-[120px] truncate font-medium text-foreground">{a.name}</span>
+                      <span className="text-xs text-muted-foreground tabular-nums">{formatSize(a.size)}</span>
                       <button
                         type="button"
                         aria-label={`Remove ${a.name}`}
                         onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
-                        className="grid h-5 w-5 place-items-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400/60 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                        className="grid h-5 w-5 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -687,7 +684,7 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
               rows={1}
               value={text}
               maxLength={MAX_LENGTH}
-              placeholder="Ask anything, @mention a store or staff…"
+              placeholder="Ask a question or @mention a store or employee"
               aria-autocomplete="list"
               aria-controls={mentionOpen ? `${uid}-mentions` : undefined}
               onChange={(e) => {
@@ -697,7 +694,7 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
               }}
               onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
               onKeyDown={onKeyDown}
-              className="block max-h-[120px] min-h-[44px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-sm leading-relaxed text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-50 dark:placeholder:text-zinc-500"
+              className="block max-h-[120px] min-h-[44px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
             />
 
             <div className="flex items-center gap-0.5 px-1.5 pb-1.5">
@@ -740,7 +737,7 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                   aria-label="Insert emoji"
                   aria-expanded={emoji.open}
                   onClick={() => emoji.setOpen((o) => !o)}
-                  className={cn(TOOL_BTN, emoji.open && "bg-zinc-100 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200")}
+                  className={cn(TOOL_BTN, emoji.open && "bg-muted text-foreground")}
                 >
                   <Smile className="h-4 w-4" />
                 </button>
@@ -755,7 +752,7 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                           insertAt(em);
                           emoji.setOpen(false);
                         }}
-                        className="grid h-9 w-9 place-items-center rounded-lg text-lg transition-transform hover:scale-110 hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400/60 dark:hover:bg-zinc-800"
+                        className="grid h-9 w-9 place-items-center rounded-lg text-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         {em}
                       </button>
@@ -784,11 +781,11 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                   aria-expanded={depthPop.open}
                   aria-label={`Response depth: ${depth}`}
                   onClick={() => depthPop.setOpen((o) => !o)}
-                  className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400/60 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <LevelBars level={currentDepth.level} />
                   {depth}
-                  <ChevronDown className={cn("h-3 w-3 text-zinc-400 transition-transform", depthPop.open && "rotate-180")} />
+                  <ChevronDown className={cn("h-3 w-3 text-muted-foreground transition-transform", depthPop.open && "rotate-180")} />
                 </button>
                 {depthPop.open && (
                   <div role="listbox" aria-label="Choose response depth" className={cn(POPOVER, "-left-16 w-56")}>
@@ -803,14 +800,14 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                           depthPop.setOpen(false);
                           textareaRef.current?.focus();
                         }}
-                        className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-zinc-100 focus-visible:bg-zinc-100 focus-visible:outline-none dark:hover:bg-zinc-800 dark:focus-visible:bg-zinc-800"
+                        className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
                       >
                         <LevelBars level={d.level} className="mt-1 shrink-0" />
                         <span className="flex-1">
-                          <span className="block text-xs font-medium text-zinc-800 dark:text-zinc-100">{d.value}</span>
-                          <span className="block text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">{d.description}</span>
+                          <span className="block text-xs font-medium text-foreground">{d.value}</span>
+                          <span className="block text-xs leading-snug text-muted-foreground">{d.description}</span>
                         </span>
-                        {d.value === depth && <Check className="mt-0.5 h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />}
+                        {d.value === depth && <Check className="mt-0.5 h-3.5 w-3.5 text-primary" />}
                       </button>
                     ))}
                   </div>
@@ -819,8 +816,8 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
 
               <span
                 className={cn(
-                  "ml-auto mr-1.5 text-[11px] tabular-nums transition-colors",
-                  nearLimit ? "text-amber-500 dark:text-amber-400" : "text-zinc-400 dark:text-zinc-500",
+                  "ml-auto mr-1.5 text-xs tabular-nums transition-colors",
+                  nearLimit ? "text-warning" : "text-muted-foreground",
                 )}
                 aria-label={`${text.length} of ${MAX_LENGTH} characters`}
               >
@@ -833,33 +830,33 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
                 disabled={!sending && !canSend}
                 aria-label={sending ? "Stop generating" : "Send message"}
                 className={cn(
-                  "relative grid h-8 w-8 place-items-center overflow-hidden transition-[transform,border-radius,background-color,color] duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400/60 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-900",
-                  sending ? "rounded-[10px]" : "rounded-full",
+                  "relative grid h-8 w-8 place-items-center overflow-hidden transition-[transform,border-radius,background-color,color] duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                  sending ? "rounded-lg" : "rounded-full",
                   sending
-                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                    ? "bg-secondary text-secondary-foreground"
                     : canSend
-                      ? "bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-                      : "cursor-not-allowed bg-zinc-200 text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500",
+                      ? "bg-secondary text-secondary-foreground hover:opacity-90"
+                      : "cursor-not-allowed bg-muted text-muted-foreground",
                 )}
               >
                 {sending && (
                   <span
                     aria-hidden
-                    className="absolute inset-0 rounded-[inherit] border-2 border-transparent border-t-white/70 motion-safe:animate-spin dark:border-t-zinc-900/60"
+                    className="absolute inset-0 rounded-[inherit] border-2 border-transparent border-t-current/70 motion-safe:animate-spin"
                   />
                 )}
                 {sending ? (
                   <Square className="h-3 w-3 fill-current" />
                 ) : (
-                  <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
+                  <ArrowUp className="h-4 w-4" strokeWidth={2} />
                 )}
               </button>
             </div>
           </div>
 
-          <p className="mt-2 text-center text-[11px] text-zinc-400 dark:text-zinc-500">
-            <kbd className="font-sans font-medium text-zinc-500 dark:text-zinc-400">Enter</kbd> to send ·{" "}
-            <kbd className="font-sans font-medium text-zinc-500 dark:text-zinc-400">Shift + Enter</kbd> for a new line
+          <p className="mt-2 text-center text-xs text-muted-foreground">
+            <kbd className="font-sans font-medium text-foreground">Enter</kbd> to send ·{" "}
+            <kbd className="font-sans font-medium text-foreground">Shift + Enter</kbd> for a new line
           </p>
         </section>
       )}
@@ -871,18 +868,16 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
         aria-controls={`${uid}-panel`}
         aria-label={open ? "Close Get help" : "Get help"}
         onClick={() => setOpen((prev) => !prev)}
-        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex h-12 items-center gap-2.5 rounded-full border border-zinc-200/80 bg-zinc-900 px-4 text-sm font-medium text-white shadow-[0_6px_24px_-6px_rgba(0,0,0,0.35)] transition-[transform,background-color] duration-150 hover:bg-zinc-800 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:bottom-[calc(1.5rem+env(safe-area-inset-bottom))] sm:right-6"
+        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex h-12 items-center gap-2 rounded-full border border-border bg-secondary px-4 text-sm font-medium text-secondary-foreground shadow-float transition-[transform,background-color,opacity] duration-150 hover:opacity-95 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:bottom-[calc(1.5rem+env(safe-area-inset-bottom))] sm:right-6"
       >
         {open ? (
           <>
-            <X className="h-4 w-4" strokeWidth={2} />
+            <X className="h-4 w-4" strokeWidth={1.75} />
             <span>Close</span>
           </>
         ) : (
           <>
-            <span className="grid h-6 w-6 place-items-center rounded-full bg-white/15 dark:bg-zinc-900/15">
-              <span className="h-2.5 w-2.5 rounded-full border-2 border-current" />
-            </span>
+            <MessageSquare className="h-4 w-4" strokeWidth={1.5} />
             <span>Get help</span>
           </>
         )}

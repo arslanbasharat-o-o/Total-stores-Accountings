@@ -428,104 +428,107 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
 
       <Card className="overflow-hidden">
         <CardHeader title="Recurring schedules" />
-        <div className="border-b border-border px-5 py-3">
-          <FilterBar active={hasFilters} onClear={clearFilters}>
-            <FilterSearch
-              value={search}
-              onChange={setSearch}
-              placeholder="Search schedules"
-              ariaLabel="Search schedules"
-            />
-            <FilterDivider />
-            <StateStoreFilter
-              stores={stores}
-              state={storeState}
-              storeId={storeId}
-              onStateChange={setStoreState}
-              onStoreChange={setStoreId}
-            />
-            <FilterDivider />
-            <FilterPanel active={Boolean(statusFilter)} onClear={() => setStatusFilter("")}>
-              <Select
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                className="h-10 w-auto text-sm"
-                aria-label="Filter by schedule status"
-              >
-                <option value="">All statuses</option>
-                <option value="ACTIVE">Active</option>
-                <option value="PAUSED">Paused</option>
-              </Select>
-            </FilterPanel>
-          </FilterBar>
-        </div>
-        {filteredRows.length === 0 ? (
-          <EmptyState
-            title={hasFilters ? "No schedules match these filters" : "No recurring schedules"}
-            action={
-              hasFilters ? (
-                <Button variant="secondary" onClick={clearFilters}>
-                  Clear filters
-                </Button>
-              ) : canManage ? (
-                <Button onClick={openCreate}>New schedule</Button>
-              ) : undefined
-            }
-          />
-        ) : (
-          <Table>
-            <thead>
+        <Table
+          toolbar={
+            <FilterBar active={hasFilters} onClear={clearFilters}>
+              <FilterSearch
+                value={search}
+                onChange={setSearch}
+                placeholder="Search schedules"
+                ariaLabel="Search schedules"
+              />
+              <FilterDivider />
+              <StateStoreFilter
+                stores={stores}
+                state={storeState}
+                storeId={storeId}
+                onStateChange={setStoreState}
+                onStoreChange={setStoreId}
+              />
+              <FilterDivider />
+              <FilterPanel active={Boolean(statusFilter)} onClear={() => setStatusFilter("")}>
+                <Select
+                  value={statusFilter}
+                  onChange={(event) => setStatusFilter(event.target.value)}
+                  className="h-10 w-auto text-sm"
+                  aria-label="Filter by schedule status"
+                >
+                  <option value="">All statuses</option>
+                  <option value="ACTIVE">Active</option>
+                  <option value="PAUSED">Paused</option>
+                </Select>
+              </FilterPanel>
+            </FilterBar>
+          }
+        >
+          <thead>
+            <tr>
+              <Th>Store</Th>
+              <Th>Schedule</Th>
+              <Th>Category</Th>
+              <Th>Vendor</Th>
+              <Th>Type</Th>
+              <Th>Repeats</Th>
+              <Th align="right">Amount</Th>
+              <Th align="right">Due day</Th>
+              <Th>Status</Th>
+              <Th align="right" className="w-16">Actions</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredRows.length === 0 ? (
               <tr>
-                <Th>Store</Th>
-                <Th>Schedule</Th>
-                <Th>Category</Th>
-                <Th>Vendor</Th>
-                <Th>Type</Th>
-                <Th>Repeats</Th>
-                <Th align="right">Amount</Th>
-                <Th align="right">Due day</Th>
-                <Th>Status</Th>
-                <Th align="right" className="w-16">Actions</Th>
+                <td colSpan={10} className="p-0">
+                  <EmptyState
+                    title={hasFilters ? "No schedules match these filters" : "No recurring schedules"}
+                    action={
+                      hasFilters ? (
+                        <Button variant="secondary" onClick={clearFilters}>
+                          Clear filters
+                        </Button>
+                      ) : canManage ? (
+                        <Button onClick={openCreate}>New schedule</Button>
+                      ) : undefined
+                    }
+                  />
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {filteredRows.map((row) => (
-                <tr key={row.id} className="hover:bg-muted/40">
-                  <Td>
-                    <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.store.name}</span>
-                  </Td>
-                  <Td className="whitespace-nowrap font-medium text-foreground">{row.name}</Td>
-                  <Td>{row.category.name}</Td>
-                  <Td>{row.vendor?.name ?? "-"}</Td>
-                  <Td>{EXPENSE_TYPE_LABELS[row.expenseType] ?? row.expenseType}</Td>
-                  <Td>{FREQUENCY_LABELS[row.frequency] ?? row.frequency}</Td>
-                  <Td align="right">
-                    {row.defaultAmountCents === null ? (
-                      <span className="text-muted-foreground">Open amount</span>
-                    ) : (
-                      <Money cents={row.defaultAmountCents} />
-                    )}
-                  </Td>
-                  <Td align="right">{row.dueDay}</Td>
-                  <Td>
-                    <StatusBadge status={row.active ? "ACTIVE" : "PAUSED"} />
-                  </Td>
-                  <Td align="right">
-                    {canManage ? (
-                      <RowActions label={`Open actions for ${row.name}`}>
-                        <DropdownMenuLabel>Schedule actions</DropdownMenuLabel>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem onSelect={() => openEdit(row)}>Edit schedule</DropdownMenuItem>
-                      </RowActions>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">-</span>
-                    )}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
+            ) : filteredRows.map((row) => (
+              <tr key={row.id} className="hover:bg-muted/40">
+                <Td>
+                  <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.store.name}</span>
+                </Td>
+                <Td className="whitespace-nowrap font-medium text-foreground">{row.name}</Td>
+                <Td>{row.category.name}</Td>
+                <Td>{row.vendor?.name ?? "—"}</Td>
+                <Td>{EXPENSE_TYPE_LABELS[row.expenseType] ?? row.expenseType}</Td>
+                <Td>{FREQUENCY_LABELS[row.frequency] ?? row.frequency}</Td>
+                <Td align="right">
+                  {row.defaultAmountCents === null ? (
+                    <span className="text-muted-foreground">Open amount</span>
+                  ) : (
+                    <Money cents={row.defaultAmountCents} />
+                  )}
+                </Td>
+                <Td align="right">{row.dueDay}</Td>
+                <Td>
+                  <StatusBadge status={row.active ? "ACTIVE" : "PAUSED"} />
+                </Td>
+                <Td align="right">
+                  {canManage ? (
+                    <RowActions label={`Open actions for ${row.name}`}>
+                      <DropdownMenuLabel>Schedule actions</DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={() => openEdit(row)}>Edit schedule</DropdownMenuItem>
+                    </RowActions>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">—</span>
+                  )}
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
       </Card>
 
       <Modal

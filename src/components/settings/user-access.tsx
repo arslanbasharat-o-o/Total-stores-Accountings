@@ -3,7 +3,8 @@
 import { requiresStoreAssignment } from "@/lib/auth/access";
 
 import * as React from "react";
-import { Plus, Search } from "lucide-react";
+import { Plus } from "lucide-react";
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import { Alert, Button, Card, CardHeader, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, EmptyState, Field, Input, LoadingBlock, Modal, RowActions, Select, StatusBadge, Table, Td, Th, toast } from "@/components/ui";
 import { RoleAccessPreview } from "@/components/settings/access-summary";
 import { api, formatApiError, queryString } from "@/lib/client";
@@ -59,15 +60,6 @@ function formatLastLogin(value: string | null) {
     hour: "numeric",
     minute: "2-digit",
   }).format(date);
-}
-
-function AccountState({ active }: { active: boolean }) {
-  return (
-    <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-      <span className={`size-1.5 rounded-full ${active ? "bg-success" : "bg-muted-foreground/60"}`} aria-hidden="true" />
-      {active ? "Active" : "Inactive"}
-    </span>
-  );
 }
 
 export function UserAccessPanel({ canManage }: { canManage: boolean }) {
@@ -194,6 +186,12 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
     return !query || [item.name, item.email, item.username ?? "", item.role.name].some((value) => value.toLowerCase().includes(query));
   });
 
+  const hasFilters = Boolean(search || showInactive);
+  const clearFilters = () => {
+    setSearch("");
+    setShowInactive(false);
+  };
+
   if (loading && !data) return <LoadingBlock />;
   if (!data) return <Alert tone="error">{error ?? "User access could not be loaded."}</Alert>;
 
@@ -232,51 +230,62 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-          <div className="relative w-full max-w-sm">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.75} />
-            <Input
-              aria-label="Search users"
-              placeholder="Search by name, email or role"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="h-10 pl-9"
-            />
-          </div>
-          <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
-            <input
-              type="checkbox"
-              checked={showInactive}
-              onChange={(event) => setShowInactive(event.target.checked)}
-              className="size-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-            Show inactive users
-          </label>
-        </div>
-
-        {users.length === 0 ? (
-          <EmptyState
-            title={search ? "No users match" : "No users yet"}
-            action={canManage && !search ? <Button size="sm" onClick={openCreate}><Plus className="size-4" /> Add user</Button> : undefined}
-          />
-        ) : (
-          <Table className="min-w-[960px]">
-            <thead>
+        <Table
+          className="min-w-[960px]"
+          toolbar={
+            <FilterBar active={hasFilters} onClear={clearFilters}>
+              <FilterSearch
+                value={search}
+                onChange={setSearch}
+                placeholder="Search users"
+                ariaLabel="Search users"
+              />
+              <FilterDivider />
+              <FilterPanel active={showInactive} onClear={() => setShowInactive(false)}>
+                <label className="flex min-h-10 cursor-pointer items-center gap-2 px-1 text-sm text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={showInactive}
+                    onChange={(event) => setShowInactive(event.target.checked)}
+                    className="size-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                  Show inactive users
+                </label>
+              </FilterPanel>
+            </FilterBar>
+          }
+        >
+          <thead>
+            <tr>
+              <Th>Name</Th>
+              <Th>Email</Th>
+              <Th>Username</Th>
+              <Th>Role</Th>
+              <Th>2FA</Th>
+              <Th>Password</Th>
+              <Th>Store access</Th>
+              <Th>Last sign-in</Th>
+              <Th>Status</Th>
+              {canManage && <Th align="right" className="w-16">Actions</Th>}
+            </tr>
+          </thead>
+          <tbody>
+            {users.length === 0 ? (
               <tr>
-                <Th>Name</Th>
-                <Th>Email</Th>
-                <Th>Username</Th>
-                <Th>Role</Th>
-                <Th>2FA</Th>
-                <Th>Password</Th>
-                <Th>Store access</Th>
-                <Th>Last sign-in</Th>
-                <Th>Status</Th>
-                {canManage && <Th align="right" className="w-16">Actions</Th>}
+                <td colSpan={canManage ? 10 : 9} className="p-0">
+                  <EmptyState
+                    title={hasFilters ? "No users match these filters" : "No users yet"}
+                    action={
+                      hasFilters ? (
+                        <Button variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button>
+                      ) : canManage ? (
+                        <Button size="sm" onClick={openCreate}><Plus className="size-4" /> Add user</Button>
+                      ) : undefined
+                    }
+                  />
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {users.map((item) => {
+            ) : users.map((item) => {
                 const isSelf = item.id === currentUser.id;
                 return (
                   <tr key={item.id} className="transition-colors hover:bg-muted/30">
@@ -285,7 +294,7 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
                       {isSelf && <span className="ml-2 text-xs font-normal text-muted-foreground">You</span>}
                     </Td>
                     <Td className="whitespace-nowrap text-xs text-muted-foreground">{item.email}</Td>
-                    <Td className="whitespace-nowrap text-xs text-muted-foreground">{item.username || "-"}</Td>
+                    <Td className="whitespace-nowrap text-xs text-muted-foreground">{item.username || "—"}</Td>
                     <Td className="whitespace-nowrap text-sm">{item.role.name}</Td>
                     <Td>
                       {item.twoFactorEnabled ? (
@@ -307,7 +316,7 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
                       </span>
                     </Td>
                     <Td className="whitespace-nowrap text-xs text-muted-foreground">{formatLastLogin(item.lastLoginAt)}</Td>
-                    <Td><AccountState active={item.isActive} /></Td>
+                    <Td><StatusBadge status={item.isActive ? "ACTIVE" : "INACTIVE"} /></Td>
                     {canManage && (
                       <Td align="right">
                         <RowActions label={`Open actions for ${item.name}`}>
@@ -322,9 +331,8 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
                   </tr>
                 );
               })}
-            </tbody>
-          </Table>
-        )}
+          </tbody>
+        </Table>
       </Card>
 
       <Modal
