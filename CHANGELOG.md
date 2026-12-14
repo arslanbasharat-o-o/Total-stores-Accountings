@@ -6,6 +6,10 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Added
 
+- Add catalog descriptions and item-only store supply requests without unit counts or quantity estimates.
+- Add audited deletion for unused supply catalog items while preserving ordered items through archiving.
+- Add employee self-onboarding with encrypted document uploads, Zelle details, private transcripts, and microdeposit bank verification.
+- Split new salary periods into the 1st–15th and 16th–month-end pay windows, due on the 16th and following 1st; show read-only employee pay rates and add Paid, Unpaid, and Reversed filters.
 - Add zero-balance salary workbench rows for active employees and assigned stores in each selected month; the first inline entry creates the month-specific salary record.
 - Add zero-balance monthly rows for active stores on Rent, Electricity, and Internet so empty periods are ready for entry.
 - Add a complete multi-rent payment review to the bulk selection flow so every selected expense keeps its own editable payment amount.
@@ -41,6 +45,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 - Add a visible-columns menu to every shared and payment-review table, remove the duplicate salary record status, and label bank reconciliation separately.
 - Let the main workspace fill wide displays, keep inline editors within their cells, and normalize landlord and operating bank-name casing on read and save.
+- Apply salary URL filters after hydration, stack page actions under titles on phones, and fit salary columns with unwrapped due dates on wide screens.
 - Allow paid-but-not-bank-confirmed salary edits through audited payable adjustments, while bank-confirmed amounts remain protected; component edits now recalculate net pay on the server.
 - Add vertical column separators to shared data tables for clearer row and column scanning.
 - Simplify salary records into component columns with calculated net payable, editable due dates, visible payment/bank states, and a sample upload sheet that uses one real Salary Month date instead of Salary Year or a manually entered net column.

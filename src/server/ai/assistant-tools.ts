@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { hasPermission, type AuthUser } from "@/lib/auth/access";
-import { ACTIVE_ROLE_KEYS, PERMISSIONS } from "@/lib/constants";
+import { ACTIVE_ROLE_KEYS, PERMISSIONS, ROLE_KEYS } from "@/lib/constants";
 import { listManagedUsers, updateManagedUser } from "@/server/services/users";
 import { currentPeriod, parseDateOnly, toDateInput } from "@/lib/dates";
 import { formatCents, parseAmountToCents } from "@/lib/money";
@@ -130,7 +130,7 @@ function optionalEnum(args: Args, key: string, values: readonly string[], label:
   return value;
 }
 
-const PAYMENT_METHODS = ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const;
+const PAYMENT_METHODS = ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const;
 
 function optionalDate(args: Args, key: string): Date | undefined {
   const value = args[key];
@@ -192,6 +192,34 @@ async function resolveStore(user: AuthUser, companyId: string, value: unknown) {
     throw new ApiError(409, `Which store did you mean: ${matches.map((store) => store.name).join(", ")}?`, "ambiguous_store");
   }
   throw new ApiError(404, `No store found matching “${query}”.`, "not_found");
+}
+
+async function resolveSupplyStore(user: AuthUser, companyId: string, value: unknown) {
+  if (user.roleKey !== ROLE_KEYS.SUPPLY_REQUESTER) return resolveStore(user, companyId, value);
+  assertCompanyAccess(user, companyId);
+  const query = typeof value === "string" ? value.trim() : "";
+  if (!query) throw new ApiError(400, "Choose a store", "invalid_assistant_input");
+  const exact = await prisma.store.findFirst({
+    where: {
+      companyId,
+      status: "ACTIVE",
+      OR: [
+        { id: query },
+        { name: { equals: query, mode: "insensitive" } },
+        { code: { equals: query, mode: "insensitive" } },
+      ],
+    },
+    select: { id: true, name: true, status: true, city: true, state: true },
+  });
+  if (exact) return exact;
+  const matches = await prisma.store.findMany({
+    where: { companyId, status: "ACTIVE", name: { contains: query, mode: "insensitive" } },
+    select: { id: true, name: true, status: true, city: true, state: true },
+    take: 6,
+  });
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) throw new ApiError(409, `Which store did you mean: ${matches.map((store) => store.name).join(", ")}?`, "ambiguous_store");
+  throw new ApiError(404, `No active store found matching “${query}”.`, "not_found");
 }
 
 async function resolveEmployee(user: AuthUser, companyId: string, value: unknown) {
@@ -292,12 +320,12 @@ async function resolveSupplyItem(companyId: string, value: unknown) {
         { name: { equals: query, mode: "insensitive" } },
       ],
     },
-    select: { id: true, name: true, unit: true },
+    select: { id: true, name: true, description: true },
   });
   if (item) return item;
   const matches = await prisma.supplyItem.findMany({
     where: { companyId, active: true, name: { contains: query, mode: "insensitive" } },
-    select: { id: true, name: true, unit: true },
+    select: { id: true, name: true, description: true },
     take: 6,
   });
   if (matches.length === 1) return matches[0];
@@ -564,7 +592,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
           status: order.status,
           requestedAt: order.createdAt,
           fulfilledAt: order.fulfilledAt,
-          items: order.lines.map((line) => ({ name: line.item.name, unit: line.item.unit, quantity: line.quantity })),
+          items: order.lines.map((line) => ({ name: line.item.name, description: line.item.description })),
         })),
         usage: data.report.slice(0, 40),
       };
@@ -1033,7 +1061,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         salaryType: { type: "string", enum: ["FIXED", "HOURLY"] },
         fixedSalaryCents: { type: "number" },
         hourlyRateCents: { type: "number" },
-        paymentMethod: { type: "string", enum: ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] },
+        paymentMethod: { type: "string", enum: ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] },
         status: { type: "string", enum: ["ACTIVE", "ON_LEAVE", "TERMINATED"] },
       },
       required: ["name", "store"],
@@ -1076,7 +1104,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         salaryType: { type: "string", enum: ["FIXED", "HOURLY"] },
         fixedSalaryCents: { type: "number" },
         hourlyRateCents: { type: "number" },
-        paymentMethod: { type: "string", enum: ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] },
+        paymentMethod: { type: "string", enum: ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] },
         status: { type: "string", enum: ["ACTIVE", "ON_LEAVE", "TERMINATED"] },
       },
       required: ["employee"],
@@ -1105,15 +1133,15 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       type: "object",
       properties: {
         name: { type: "string" },
-        unit: { type: "string", description: "For example bottle, case, or roll." },
+        description: { type: "string", description: "A clear description that helps store employees choose the correct item." },
       },
-      required: ["name", "unit"],
+      required: ["name", "description"],
       additionalProperties: false,
     },
-    summarize: (raw) => `Add supply “${String(raw.name ?? "")}” measured in ${String(raw.unit ?? "units")}.`,
+    summarize: (raw) => `Add supply “${String(raw.name ?? "")}" with a description.`,
     run: async ({ user, companyId }, raw) => {
       const args = argsRecord(raw);
-      return createSupplyItem(user, companyId, text(args, "name", "supply name", 120), text(args, "unit", "unit", 40));
+      return createSupplyItem(user, companyId, text(args, "name", "supply name", 120), text(args, "description", "description", 500));
     },
   },
   {
@@ -1131,11 +1159,8 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
           description: "One entry per supply item.",
           items: {
             type: "object",
-            properties: {
-              name: { type: "string", description: "Supply name or ID." },
-              quantity: { type: "number" },
-            },
-            required: ["name", "quantity"],
+            properties: { name: { type: "string", description: "Supply name or ID." } },
+            required: ["name"],
             additionalProperties: false,
           },
         },
@@ -1146,7 +1171,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
     summarize: (raw) => `Place a supply order for ${String(raw.store ?? "the store")} with ${Array.isArray(raw.items) ? raw.items.length : 0} item${Array.isArray(raw.items) && raw.items.length === 1 ? "" : "s"}.`,
     run: async ({ user, companyId }, raw) => {
       const args = argsRecord(raw);
-      const store = await resolveStore(user, companyId, args.store);
+      const store = await resolveSupplyStore(user, companyId, args.store);
       if (!Array.isArray(args.items) || args.items.length === 0 || args.items.length > 50) {
         throw new ApiError(400, "Choose between 1 and 50 supply items", "invalid_assistant_input");
       }
@@ -1154,9 +1179,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       for (const row of args.items) {
         const itemArgs = argsRecord(row);
         const item = await resolveSupplyItem(companyId, itemArgs.name);
-        const quantity = optionalInt(itemArgs, "quantity");
-        if (!quantity || quantity < 1 || quantity > 10_000) throw new ApiError(400, "Enter whole quantities from 1 to 10,000", "invalid_assistant_input");
-        lines.push({ itemId: item.id, quantity });
+        lines.push({ itemId: item.id });
       }
       return placeSupplyOrder(user, companyId, store.id, lines, randomUUID());
     },
@@ -1319,7 +1342,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         amountCents: { type: "number" },
         amount: { type: "string" },
         paymentDate: { type: "string", description: "YYYY-MM-DD. Defaults to today." },
-        method: { type: "string", enum: ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] },
+        method: { type: "string", enum: ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] },
         bankAccount: { type: "string", description: "Bank account nickname, last four digits, or ID." },
         checkNumber: { type: "string" },
         memo: { type: "string" },
@@ -1501,7 +1524,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         frequency: { type: "string", enum: ["MONTHLY", "QUARTERLY", "SEMI_ANNUAL", "ANNUAL", "WEEKLY"] },
         dueDay: { type: "number" },
         vendor: { type: "string" },
-        paymentMethod: { type: "string", enum: ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] },
+        paymentMethod: { type: "string", enum: ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] },
         bankAccount: { type: "string" },
         startDate: { type: "string" },
         endDate: { type: "string" },

@@ -348,6 +348,19 @@ function AccountingDashboard() {
     const qs = params.toString();
     return qs ? `/payables?${qs}` : "/payables";
   };
+  const buildPendingSalaryHref = () => {
+    const params = new URLSearchParams({ status: "UNPAID" });
+    if (state) params.set("storeState", state);
+    if (storeId) params.set("storeId", storeId);
+    if (period.from || period.to) {
+      if (period.from) params.set("from", period.from);
+      if (period.to) params.set("to", period.to);
+    } else {
+      params.set("year", String(period.year));
+      params.set("month", String(period.month));
+    }
+    return `/salaries?${params.toString()}`;
+  };
 
   return (
     <div className="dashboard-page pb-8">
@@ -434,7 +447,7 @@ function AccountingDashboard() {
             {data.categorySummaries.map((category) => (
               <SummaryCard
                 key={category.categoryId}
-                href={buildPayablesHref({ categoryId: category.categoryId })}
+                href={category.code.toUpperCase() === "SALARIES" ? buildPendingSalaryHref() : buildPayablesHref({ categoryId: category.categoryId })}
                 label={category.name}
                 amount={category.pendingCents}
                 tone={category.pendingCents > 0 || category.awaitingAmountCount > 0 ? "warning" : "default"}

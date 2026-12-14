@@ -20,7 +20,7 @@ export interface RecordPaymentInput {
   allocations?: PaymentAllocationInput[];
   amountCents?: number;
   paymentDate: Date;
-  method: "CHECK" | "ACH" | "CREDIT_CARD" | "DEBIT_CARD" | "WIRE" | "CASH" | "ONLINE" | "OTHER";
+  method: "CHECK" | "ACH" | "ZELLE" | "CREDIT_CARD" | "DEBIT_CARD" | "WIRE" | "CASH" | "ONLINE" | "OTHER";
   bankAccountId?: string | null;
   checkNumber?: string | null;
   achReference?: string | null;

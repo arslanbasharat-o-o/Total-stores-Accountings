@@ -1427,7 +1427,7 @@ export async function recordMissingBankPayment(
     payableId: string;
     bankTransactionId: string;
     amountCents?: number;
-    method?: "CHECK" | "ACH" | "CREDIT_CARD" | "DEBIT_CARD" | "WIRE" | "CASH" | "ONLINE" | "OTHER";
+    method?: "CHECK" | "ACH" | "ZELLE" | "CREDIT_CARD" | "DEBIT_CARD" | "WIRE" | "CASH" | "ONLINE" | "OTHER";
     notes: string;
   },
 ) {

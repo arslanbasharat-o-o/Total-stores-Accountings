@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { accessibleStoreFilter, canAccessStore, type AuthUser } from "@/lib/auth/access";
 import { ApiError } from "@/lib/errors";
 import { assertCompanyAccess } from "@/server/access";
-import { periodEnd, periodStart } from "@/lib/dates";
+import { salaryPeriodDates, type SalaryPeriodIndex } from "@/lib/salary-periods";
 import { stateNamesForFilter } from "@/lib/us-states";
 import { storeIsAvailableForPeriod } from "@/server/services/store-period";
 
@@ -14,6 +14,7 @@ interface DraftSalaryRow {
   storeId: string;
   periodYear: number;
   periodMonth: number;
+  periodIndex: SalaryPeriodIndex;
   workingHours: null;
   regularCents: null;
   overtimeCents: null;
@@ -25,7 +26,14 @@ interface DraftSalaryRow {
   dueDate: Date;
   status: "PENDING";
   notes: null;
-  employee: { id: string; name: string; status: string };
+  employee: {
+    id: string;
+    name: string;
+    status: string;
+    salaryType: "FIXED" | "HOURLY";
+    fixedSalaryCents: number | null;
+    hourlyRateCents: number | null;
+  };
   store: { id: string; name: string };
   payable: null;
 }
@@ -71,6 +79,7 @@ export async function listSalaryRecords(
     storeState?: string;
     storeId?: string;
     status?: string;
+    periodIndex?: number;
     search?: string;
   },
 ) {
@@ -81,6 +90,27 @@ export async function listSalaryRecords(
   const scope = filters.storeId ? { id: filters.storeId } : accessibleStoreFilter(user);
   const scopedStoreIds = typeof scope.id === "string" ? [scope.id] : scope.id?.in;
   const requestedPeriods = salaryPeriods(filters);
+  const statusFilter = filters.status === "PENDING" ? "UNPAID" : filters.status;
+  const statusClause: Prisma.SalaryRecordWhereInput = statusFilter === "UNPAID"
+    ? {
+        status: { not: "CANCELLED" },
+        OR: [
+          { payable: { is: { paymentStatus: { in: ["UNPAID", "PARTIALLY_PAID"] } } } },
+          { payable: { is: null } },
+        ],
+      }
+    : statusFilter === "PAID"
+      ? {
+          OR: [
+            { payable: { is: { paymentStatus: { in: ["PAID", "OVERPAID"] } } } },
+            { payable: { is: null }, status: "PAID" },
+          ],
+        }
+      : statusFilter === "REVERSED"
+        ? { payable: { is: { paymentStatus: "REVERSED" } } }
+        : statusFilter === "CANCELLED"
+          ? { status: "CANCELLED" }
+          : {};
   const stateClause = filters.storeState === "__unassigned__"
     ? { OR: [{ state: null }, { state: "" }] }
     : filters.storeState?.trim()
@@ -101,7 +131,8 @@ export async function listSalaryRecords(
             ...(filters.year ? { periodYear: filters.year } : {}),
             ...(filters.month ? { periodMonth: filters.month } : {}),
           }),
-      ...(filters.status ? { status: filters.status as never } : {}),
+      ...statusClause,
+      ...(filters.periodIndex !== undefined ? { periodIndex: { in: [filters.periodIndex, 0] } } : {}),
       ...(filters.search
         ? {
             employee: {
@@ -117,7 +148,7 @@ export async function listSalaryRecords(
         : {}),
     },
     include: {
-      employee: { select: { id: true, name: true, status: true } },
+      employee: { select: { id: true, name: true, status: true, salaryType: true, fixedSalaryCents: true, hourlyRateCents: true } },
       store: { select: { id: true, name: true } },
       payable: { select: { id: true, paymentStatus: true, bankStatus: true, totalAmountCents: true, paidCents: true, verifiedCents: true, cashVerifiedCents: true } },
     },
@@ -216,7 +247,24 @@ export async function listSalaryRecords(
   ]);
 
   const draftStoresById = new Map(draftStores.map((store) => [store.id, store]));
-  const existingKeys = new Set(records.map((record) => `${record.employeeId}:${record.storeId}:${record.periodYear}:${record.periodMonth}`));
+  const periodMonths = [...new Set(requestedPeriods.map((period) => `${period.year}-${period.month}`))];
+  const periodMonthClauses = periodMonths.map((value) => {
+    const [periodYear, periodMonth] = value.split("-").map(Number);
+    return { periodYear, periodMonth };
+  });
+  const existingPeriodRecords = periodMonthClauses.length
+    ? await prisma.salaryRecord.findMany({
+        where: {
+          OR: periodMonthClauses,
+          store: { companyId: filters.companyId, ...(scope.id ? { id: scope.id } : {}) },
+        },
+        select: { employeeId: true, storeId: true, periodYear: true, periodMonth: true, periodIndex: true },
+      })
+    : [];
+  // Fetch existence independently of payment status so a paid salary is never
+  // replaced by a zero draft when the user filters to Unpaid.
+  const existingKeys = new Set(existingPeriodRecords.map((record) => `${record.employeeId}:${record.storeId}:${record.periodYear}:${record.periodMonth}:${record.periodIndex}`));
+  const legacyMonthlyKeys = new Set(existingPeriodRecords.filter((record) => record.periodIndex === 0).map((record) => `${record.employeeId}:${record.storeId}:${record.periodYear}:${record.periodMonth}`));
   const draftRows: DraftSalaryRow[] = [];
   for (const employee of employees) {
     for (const period of requestedPeriods) {
@@ -242,9 +290,9 @@ export async function listSalaryRecords(
 
       for (const store of candidateStores.values()) {
         if (!storeIsAvailableForPeriod(store, period)) continue;
-        const key = `${employee.id}:${store.id}:${period.year}:${period.month}`;
-        if (existingKeys.has(key)) continue;
-        if (filters.status && filters.status !== "PENDING") continue;
+        const key = `${employee.id}:${store.id}:${period.year}:${period.month}:${period.periodIndex}`;
+        if (existingKeys.has(key) || legacyMonthlyKeys.has(`${employee.id}:${store.id}:${period.year}:${period.month}`)) continue;
+        if (statusFilter && statusFilter !== "UNPAID") continue;
         if (filters.storeId && store.id !== filters.storeId) continue;
         if (filters.storeState === "__unassigned__" && store.state) continue;
         if (filters.storeState && filters.storeState !== "__unassigned__" && !stateNamesForFilter(filters.storeState).some((state) => state.toLowerCase() === (store.state ?? "").toLowerCase())) continue;
@@ -255,6 +303,7 @@ export async function listSalaryRecords(
           storeId: store.id,
           periodYear: period.year,
           periodMonth: period.month,
+          periodIndex: period.periodIndex,
           workingHours: null,
           regularCents: null,
           overtimeCents: null,
@@ -263,10 +312,17 @@ export async function listSalaryRecords(
           chargebackCents: null,
           deductionsCents: null,
           netSalaryCents: 0,
-          dueDate: periodEnd(period.year, period.month),
+          dueDate: period.dueDate,
           status: "PENDING",
           notes: null,
-          employee: { id: employee.id, name: employee.name, status: employee.status },
+          employee: {
+            id: employee.id,
+            name: employee.name,
+            status: employee.status,
+            salaryType: employee.salaryType,
+            fixedSalaryCents: employee.fixedSalaryCents,
+            hourlyRateCents: employee.hourlyRateCents,
+          },
           store: { id: store.id, name: store.name },
           payable: null,
         });
@@ -278,6 +334,7 @@ export async function listSalaryRecords(
     .sort((a, b) => {
       if (a.periodYear !== b.periodYear) return b.periodYear - a.periodYear;
       if (a.periodMonth !== b.periodMonth) return b.periodMonth - a.periodMonth;
+      if (a.periodIndex !== b.periodIndex) return b.periodIndex - a.periodIndex;
       const employeeCompare = String(a.employee.name).localeCompare(String(b.employee.name));
       if (employeeCompare !== 0) return employeeCompare;
       return String(a.store.name).localeCompare(String(b.store.name));
@@ -285,23 +342,32 @@ export async function listSalaryRecords(
     .slice(0, 2000);
 }
 
-function salaryPeriods(filters: { year?: number; month?: number; from?: Date; to?: Date }) {
+function salaryPeriods(filters: { year?: number; month?: number; from?: Date; to?: Date; periodIndex?: number }) {
+  const selectedIndexes: SalaryPeriodIndex[] = filters.periodIndex === 1 || filters.periodIndex === 2
+    ? [filters.periodIndex]
+    : [1, 2];
   if (filters.from || filters.to) {
     const from = filters.from ?? filters.to!;
     const to = filters.to ?? filters.from!;
-    const cursor = new Date(from.getFullYear(), from.getMonth(), 1);
+    const cursor = new Date(from.getFullYear(), from.getMonth() - 1, 1);
     const end = new Date(to.getFullYear(), to.getMonth(), 1);
-    const periods: { year: number; month: number; start: Date; end: Date }[] = [];
+    const periods: { year: number; month: number; periodIndex: SalaryPeriodIndex; start: Date; end: Date; dueDate: Date }[] = [];
     while (cursor <= end && periods.length < 120) {
       const year = cursor.getFullYear();
       const month = cursor.getMonth() + 1;
-      periods.push({ year, month, start: periodStart(year, month), end: periodEnd(year, month) });
+      for (const periodIndex of selectedIndexes) {
+        const dates = salaryPeriodDates(year, month, periodIndex);
+        if (dates.dueDate >= from && dates.dueDate <= to) periods.push({ year, month, periodIndex, start: dates.start, end: dates.end, dueDate: dates.dueDate });
+      }
       cursor.setMonth(cursor.getMonth() + 1);
     }
     return periods;
   }
   if (filters.year && filters.month) {
-    return [{ year: filters.year, month: filters.month, start: periodStart(filters.year, filters.month), end: periodEnd(filters.year, filters.month) }];
+    return selectedIndexes.map((periodIndex) => {
+      const dates = salaryPeriodDates(filters.year!, filters.month!, periodIndex);
+      return { year: filters.year!, month: filters.month!, periodIndex, start: dates.start, end: dates.end, dueDate: dates.dueDate };
+    });
   }
   return [];
 }

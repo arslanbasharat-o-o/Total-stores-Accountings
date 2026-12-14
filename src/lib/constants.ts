@@ -303,6 +303,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleKey, string[]> = {
 export const PAYMENT_METHOD_LABELS: Record<string, string> = {
   CHECK: "Check",
   ACH: "ACH",
+  ZELLE: "Zelle",
   CREDIT_CARD: "Credit Card",
   DEBIT_CARD: "Debit Card",
   WIRE: "Wire Transfer",

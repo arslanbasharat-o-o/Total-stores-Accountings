@@ -24,6 +24,7 @@ export const GET = withApi(async (req: NextRequest) => {
       storeState: params.storeState,
       storeId: params.storeId,
       status: params.status,
+      periodIndex: params.periodIndex ? intParam(params.periodIndex, 0) : undefined,
       search: params.search,
     }),
   ]);
@@ -59,6 +60,7 @@ export const POST = withApi(async (req: NextRequest) => {
         storeId: String(body.storeId ?? ""),
         periodYear: Number(body.periodYear),
         periodMonth: Number(body.periodMonth),
+        periodIndex: body.periodIndex ?? 1,
         dueDate: body.dueDate ?? null,
         workingHours: body.workingHours ?? null,
         regularCents: body.regularCents ?? null,

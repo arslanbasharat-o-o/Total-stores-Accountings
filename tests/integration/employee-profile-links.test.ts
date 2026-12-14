@@ -20,6 +20,8 @@ describe("employee profile links", () => {
       data: {
         employeeNumber: "EMP-LINK-001",
         name: "Norma Martinez",
+        firstName: "Norma",
+        lastName: "Martinez",
         companyId: fixture.companyId,
         storeId: fixture.storeA.id,
         state: "TX",
@@ -33,19 +35,34 @@ describe("employee profile links", () => {
     const preview = await getEmployeeProfileLink(link.token);
     expect(preview.employee).toMatchObject({ name: "Norma Martinez", storeName: "Downtown" });
 
-    await expect(submitEmployeeProfileLink(link.token, { name: "Someone Else" })).rejects.toMatchObject({ code: "name_mismatch" });
+    await expect(submitEmployeeProfileLink(link.token, { firstName: "Someone", lastName: "Else" })).rejects.toMatchObject({ code: "name_mismatch" });
+
+    await prisma.employeeDocument.create({
+      data: {
+        id: "employee-bank-proof",
+        employeeId: employee.id,
+        type: "BANK_PROOF",
+        fileName: "bank-proof.pdf",
+        storedPath: "not-read-in-this-test",
+        mimeType: "application/pdf",
+        sizeBytes: 100,
+        sha256: "a".repeat(64),
+      },
+    });
 
     const result = await submitEmployeeProfileLink(link.token, {
-      name: "norma martinez",
+      firstName: "norma",
+      lastName: "martinez",
       email: "norma@example.com",
+      phone: "555-0101",
+      address: "123 Main Street",
       salaryType: "FIXED",
-      fixedSalaryCents: 375_000,
       paymentMethod: "ACH",
       bankName: "Example Bank",
       bankAccount: "123456789012",
       bankRouting: "021000021",
     });
-    expect(result.employee).toMatchObject({ name: "Norma Martinez", email: "norma@example.com", fixedSalaryCents: 375_000, bankAccountLast4: "9012" });
+    expect(result.employee).toMatchObject({ name: "Norma Martinez", email: "norma@example.com", bankAccountLast4: "9012" });
 
     const saved = await prisma.employee.findUniqueOrThrow({ where: { id: employee.id } });
     expect(saved.bankAccountEncrypted).toBeTruthy();

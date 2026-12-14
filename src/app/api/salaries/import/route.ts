@@ -16,6 +16,7 @@ export const POST = withApi(async (req) => {
   const companyId = formString(form, "companyId");
   const year = formNumber(form, "year");
   const month = formNumber(form, "month");
+  const periodIndex = formNumber(form, "periodIndex") ?? 1;
   if (!companyId || !year || !month) {
     throw new ApiError(400, "companyId, year and month are required", "invalid");
   }
@@ -27,6 +28,7 @@ export const POST = withApi(async (req) => {
     companyId,
     periodYear: Math.trunc(year),
     periodMonth: Math.trunc(month),
+    periodIndex,
     headers: table.headers,
     rows: table.rows,
     mapping,
@@ -41,6 +43,7 @@ export const POST = withApi(async (req) => {
     companyId,
     periodYear: preview.periodYear,
     periodMonth: preview.periodMonth,
+    periodIndex: preview.periodIndex,
     fileName,
     storedPath: null,
     fileHash,

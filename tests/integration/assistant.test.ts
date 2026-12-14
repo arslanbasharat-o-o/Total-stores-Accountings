@@ -22,7 +22,7 @@ function proposalResult(): OpenAIToolResult {
     calls: [{
       callId: "call-supply",
       name: "create_supply_item",
-      arguments: JSON.stringify({ name: "Paper cups", unit: "case" }),
+      arguments: JSON.stringify({ name: "Paper cups", description: "Disposable cups for customer use" }),
     }],
   };
 }
@@ -30,7 +30,7 @@ function proposalResult(): OpenAIToolResult {
 async function propose(user = fixture.users.admin.auth) {
   mockedRequest.mockResolvedValueOnce(proposalResult());
   return runAssistant(user, fixture.companyId, [
-    { role: "user", content: "Add paper cups measured by the case." },
+    { role: "user", content: "Add paper cups with a description." },
   ]);
 }
 
@@ -58,7 +58,7 @@ describe("assistant actions", () => {
     expect(confirmed.summary).toContain("Paper cups");
     expect(confirmed.href).toBe("/supplies");
     const item = await prisma.supplyItem.findFirst({ where: { companyId: fixture.companyId } });
-    expect(item).toMatchObject({ name: "Paper cups", unit: "case" });
+    expect(item).toMatchObject({ name: "Paper cups", description: "Disposable cups for customer use" });
   });
 
   it("rejects a tampered token and a token replayed after it ran", async () => {
@@ -114,13 +114,13 @@ describe("assistant actions", () => {
       text: "Ready to add both supplies.",
       refusal: false,
       calls: [
-        { callId: "call-1", name: "create_supply_item", arguments: JSON.stringify({ name: "Napkins", unit: "case" }) },
-        { callId: "call-2", name: "create_supply_item", arguments: JSON.stringify({ name: "Straws", unit: "box" }) },
+        { callId: "call-1", name: "create_supply_item", arguments: JSON.stringify({ name: "Napkins", description: "Paper napkins for customers" }) },
+        { callId: "call-2", name: "create_supply_item", arguments: JSON.stringify({ name: "Straws", description: "Drinking straws for customers" }) },
       ],
     });
 
     const reply = await runAssistant(fixture.users.admin.auth, fixture.companyId, [
-      { role: "user", content: "Add napkins by case and straws by box" },
+      { role: "user", content: "Add napkins and straws with descriptions" },
     ], { depth: "Deep" });
 
     expect(reply.pendingAction?.summary).toContain("1.");
