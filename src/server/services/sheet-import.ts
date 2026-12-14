@@ -125,7 +125,7 @@ function enumChoice(value: unknown, values: Record<string, string>, fallback: st
 }
 
 const paymentMethods: Record<string, string> = {
-  check: "CHECK", cheque: "CHECK", ach: "ACH", eft: "ACH", electronictransfer: "ACH",
+  check: "CHECK", cheque: "CHECK", ach: "ACH", eft: "ACH", electronictransfer: "ACH", zelle: "ZELLE",
   creditcard: "CREDIT_CARD", debitcard: "DEBIT_CARD", wire: "WIRE", wiretransfer: "WIRE",
   cash: "CASH", online: "ONLINE", other: "OTHER",
 };

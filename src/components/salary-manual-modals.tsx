@@ -3,7 +3,8 @@
 import * as React from "react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
-import { MONTH_NAMES, periodEnd, toDateInput } from "@/lib/dates";
+import { toDateInput } from "@/lib/dates";
+import { fixedSalaryForPeriod, salaryPeriodDates, salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
 import { PeriodPicker } from "@/components/period-picker";
 import {
   Alert,
@@ -41,6 +42,7 @@ export interface EditableSalaryRecord {
   storeId: string;
   periodYear: number;
   periodMonth: number;
+  periodIndex: SalaryPeriodIndex;
   dueDate: string;
   workingHours: number | null;
   regularCents: number | null;
@@ -92,6 +94,7 @@ function computeNetInput(parts: {
 }
 
 const currentDate = new Date();
+const currentPeriodIndex: SalaryPeriodIndex = currentDate.getDate() <= 15 ? 1 : 2;
 
 export function ManualSalaryModal({
   open,
@@ -115,7 +118,8 @@ export function ManualSalaryModal({
   const [employeeId, setEmployeeId] = React.useState("");
   const [periodYear, setPeriodYear] = React.useState(currentDate.getFullYear());
   const [periodMonth, setPeriodMonth] = React.useState(currentDate.getMonth() + 1);
-  const [dueDate, setDueDate] = React.useState(toDateInput(periodEnd(currentDate.getFullYear(), currentDate.getMonth() + 1)));
+  const [periodIndex, setPeriodIndex] = React.useState<SalaryPeriodIndex>(currentPeriodIndex);
+  const [dueDate, setDueDate] = React.useState(toDateInput(salaryPeriodDates(currentDate.getFullYear(), currentDate.getMonth() + 1, currentPeriodIndex).dueDate));
   const [hours, setHours] = React.useState("");
   const [regular, setRegular] = React.useState("");
   const [overtime, setOvertime] = React.useState("");
@@ -144,6 +148,7 @@ export function ManualSalaryModal({
       setEmployeeId(editRecord.employeeId);
       setPeriodYear(editRecord.periodYear);
       setPeriodMonth(editRecord.periodMonth);
+      setPeriodIndex(editRecord.periodIndex);
       setDueDate(toDateInput(editRecord.dueDate));
       setHours(editRecord.workingHours === null ? "" : String(editRecord.workingHours));
       setRegular(centsToInput(editRecord.regularCents));
@@ -161,7 +166,8 @@ export function ManualSalaryModal({
       setEmployeeId("");
       setPeriodYear(y);
       setPeriodMonth(m);
-      setDueDate(toDateInput(periodEnd(y, m)));
+      setPeriodIndex(currentPeriodIndex);
+      setDueDate(toDateInput(salaryPeriodDates(y, m, currentPeriodIndex).dueDate));
       setHours("");
       setRegular("");
       setOvertime("");
@@ -219,7 +225,7 @@ export function ManualSalaryModal({
     const employeeStores = employeeStoreIds.size ? stores.filter((store) => employeeStoreIds.has(store.id)) : stores;
     setStoreId((current) => current && employeeStores.some((store) => store.id === current) ? current : employeeStores[0]?.id ?? "");
     if (emp.salaryType === "FIXED" && emp.fixedSalaryCents) {
-      const reg = centsToInput(emp.fixedSalaryCents);
+      const reg = centsToInput(fixedSalaryForPeriod(emp.fixedSalaryCents, periodIndex));
       setRegular(reg);
       setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
     } else if (emp.salaryType === "HOURLY" && emp.hourlyRateCents && hours.trim()) {
@@ -323,6 +329,7 @@ export function ManualSalaryModal({
           storeId,
           periodYear,
           periodMonth,
+          periodIndex,
           dueDate: dueDate || null,
           workingHours,
           regularCents,
@@ -411,18 +418,36 @@ export function ManualSalaryModal({
           </Field>
           <Field label="Billing period">
             {isEdit ? (
-              <Input value={`${MONTH_NAMES[periodMonth - 1]} ${periodYear}`} disabled />
+              <Input value={salaryPeriodLabel(periodYear, periodMonth, periodIndex)} disabled />
             ) : (
-              <PeriodPicker
-                year={periodYear}
-                month={periodMonth}
-                onChange={({ year: y, month: m }) => {
-                  setPeriodYear(y);
-                  setPeriodMonth(m);
-                  setDueDate(toDateInput(periodEnd(y, m)));
-                }}
-                compact
-              />
+              <div className="space-y-2">
+                <PeriodPicker
+                  year={periodYear}
+                  month={periodMonth}
+                  onChange={({ year: y, month: m }) => {
+                    setPeriodYear(y);
+                    setPeriodMonth(m);
+                    setDueDate(toDateInput(salaryPeriodDates(y, m, periodIndex).dueDate));
+                  }}
+                  compact
+                />
+                <Select
+                  value={String(periodIndex)}
+                  onChange={(event) => {
+                    const nextIndex = Number(event.target.value) as SalaryPeriodIndex;
+                    setPeriodIndex(nextIndex);
+                    setDueDate(toDateInput(salaryPeriodDates(periodYear, periodMonth, nextIndex).dueDate));
+                    if (selectedEmployee?.salaryType === "FIXED" && selectedEmployee.fixedSalaryCents) {
+                      const reg = centsToInput(fixedSalaryForPeriod(selectedEmployee.fixedSalaryCents, nextIndex));
+                      setRegular(reg);
+                      setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
+                    }
+                  }}
+                >
+                  <option value="1">1–15 · due 16th</option>
+                  <option value="2">16–end · due 1st</option>
+                </Select>
+              </div>
             )}
           </Field>
           <Field label="Due date">

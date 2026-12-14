@@ -13,6 +13,7 @@ import { ChargebackModal, type ChargebackEmployeeOption } from "@/components/cha
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
 import { formatDate, MONTH_NAMES, toDateInput } from "@/lib/dates";
+import { salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
 import { PERMISSIONS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
@@ -59,7 +60,14 @@ interface ChargebackRow {
 interface SalaryRecord extends EditableSalaryRecord {
   isDraft?: boolean;
   status: string;
-  employee: { id: string; name: string; status: string; };
+  employee: {
+    id: string;
+    name: string;
+    status: string;
+    salaryType: "FIXED" | "HOURLY";
+    fixedSalaryCents: number | null;
+    hourlyRateCents: number | null;
+  };
   store: { id: string; name: string; };
   payable: { id: string; paymentStatus: string; bankStatus: string; totalAmountCents: number; paidCents: number; verifiedCents: number; } | null;
 }
@@ -69,6 +77,7 @@ interface SalaryImport {
   fileName: string;
   periodYear: number;
   periodMonth: number;
+  periodIndex: SalaryPeriodIndex;
   status: string;
   createdAt: string;
   uploadedBy: { name: string; email: string; } | null;
@@ -84,6 +93,9 @@ interface SalaryData {
 interface PreviewRow {
   index: number;
   rowNumber: number;
+  periodYear: number;
+  periodMonth: number;
+  periodIndex: SalaryPeriodIndex;
   employeeName: string;
   storeName: string;
   netSalaryCents: number | null;
@@ -110,6 +122,7 @@ interface SalaryPreview {
   totalSalaryCents: number;
   periodYear: number;
   periodMonth: number;
+  periodIndex: SalaryPeriodIndex;
   warnings: string[];
 }
 
@@ -129,14 +142,15 @@ export default function SalariesPage() {
   const [data, setData] = React.useState<SalaryData | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
-
-  const [year, setYear] = React.useState<number | "">(now.getFullYear());
-  const [month, setMonth] = React.useState<number | "">(now.getMonth() + 1);
+  const [filtersReady, setFiltersReady] = React.useState(false);
+  const [year, setYear] = React.useState<number | "">("");
+  const [month, setMonth] = React.useState<number | "">("");
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
   const [storeState, setStoreState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
   const [status, setStatus] = React.useState("");
+  const [periodIndex, setPeriodIndex] = React.useState<number | "">("");
   const [search, setSearch] = React.useState("");
   const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
   const [chargebackOpen, setChargebackOpen] = React.useState(false);
@@ -152,6 +166,21 @@ export default function SalariesPage() {
   const canImport = hasPermission(user, PERMISSIONS.SALARY_IMPORT);
   const canEdit = canImport || hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
   const canPay = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const currentMonth = new Date();
+    const period = Number(params.get("periodIndex"));
+    setYear(Number(params.get("year")) || currentMonth.getFullYear());
+    setMonth(Number(params.get("month")) || currentMonth.getMonth() + 1);
+    setDateFrom(params.get("from") ?? "");
+    setDateTo(params.get("to") ?? "");
+    setStoreState(params.get("storeState") ?? "");
+    setStoreId(params.get("storeId") ?? "");
+    setStatus(params.get("status") ?? "");
+    setPeriodIndex(period === 1 || period === 2 ? period : "");
+    setFiltersReady(true);
+  }, []);
 
   React.useEffect(() => {
     if (!companyId) return;
@@ -170,13 +199,13 @@ export default function SalariesPage() {
   }, [companyId]);
 
   const loadChargebacks = React.useCallback(async () => {
-    if (!companyId) return;
+    if (!companyId || !filtersReady) return;
     try {
       setChargebacks(await api.get<ChargebackRow[]>(`/api/chargebacks${queryString({ companyId, year: year || undefined, month: month || undefined })}`));
     } catch {
       setChargebacks([]);
     }
-  }, [companyId, year, month]);
+  }, [companyId, filtersReady, year, month]);
 
   React.useEffect(() => {
     void loadChargebacks();
@@ -197,7 +226,7 @@ export default function SalariesPage() {
   };
 
   const load = React.useCallback(async () => {
-    if (!companyId) return;
+    if (!companyId || !filtersReady) return;
     setLoading(true);
     try {
       const q = queryString({
@@ -209,6 +238,7 @@ export default function SalariesPage() {
         storeState,
         storeId,
         status,
+        periodIndex: periodIndex || undefined,
         search,
       });
       setData(await api.get<SalaryData>(`/api/salaries${q}`));
@@ -218,7 +248,7 @@ export default function SalariesPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, year, month, dateFrom, dateTo, storeState, storeId, status, search]);
+  }, [companyId, filtersReady, year, month, dateFrom, dateTo, storeState, storeId, status, periodIndex, search]);
 
   React.useEffect(() => {
     void load();
@@ -235,11 +265,12 @@ export default function SalariesPage() {
 
   if (!companyId) return <LoadingBlock />;
 
-  const hasFilters = Boolean(
+  const hasFilters = filtersReady && Boolean(
     search ||
       storeState ||
       storeId ||
       status ||
+      periodIndex ||
       dateFrom ||
       year !== now.getFullYear() ||
       month !== now.getMonth() + 1,
@@ -249,6 +280,7 @@ export default function SalariesPage() {
     setStoreState("");
     setStoreId("");
     setStatus("");
+    setPeriodIndex("");
     setYear(now.getFullYear());
     setMonth(now.getMonth() + 1);
     setDateFrom("");
@@ -286,6 +318,7 @@ export default function SalariesPage() {
           storeId: row.store.id,
           periodYear: row.periodYear,
           periodMonth: row.periodMonth,
+          periodIndex: row.periodIndex,
           dueDate: field === "dueDate" ? value || null : toDateInput(row.dueDate),
           workingHours: row.workingHours,
           regularCents: row.regularCents,
@@ -457,12 +490,20 @@ export default function SalariesPage() {
                 }}
               />
               <FilterDivider />
+              <FilterPanel active={Boolean(periodIndex)} onClear={() => setPeriodIndex("")}>
+                <Select value={String(periodIndex)} onChange={(e) => setPeriodIndex(e.target.value ? Number(e.target.value) : "")} className="h-10 w-auto text-sm" aria-label="Filter by salary pay period">
+                  <option value="">Both pay periods</option>
+                  <option value="1">1–15 · due 16th</option>
+                  <option value="2">16–end · due 1st</option>
+                </Select>
+              </FilterPanel>
+              <FilterDivider />
               <FilterPanel active={Boolean(status)} onClear={() => setStatus("")}>
                 <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by salary status">
                   <option value="">All statuses</option>
-                  <option value="PENDING">Pending</option>
+                  <option value="UNPAID">Unpaid</option>
                   <option value="PAID">Paid</option>
-                  <option value="CANCELLED">Cancelled</option>
+                  <option value="REVERSED">Reversed</option>
                 </Select>
               </FilterPanel>
             </FilterBar>
@@ -487,7 +528,7 @@ export default function SalariesPage() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <Table className="min-w-[1580px]">
+            <Table className="min-w-[1700px] 2xl:[&_th]:px-4 2xl:[&_td]:px-4">
               <thead>
                 <tr>
                   {canPay && (
@@ -506,8 +547,9 @@ export default function SalariesPage() {
                     </Th>
                   )}
                   <Th>Employee</Th>
+                  <Th align="right">Rate</Th>
                   <Th>Store</Th>
-                  <Th>Salary month</Th>
+                  <Th>Pay period</Th>
                   <Th align="right">Hours</Th>
                   <Th align="right">Regular</Th>
                   <Th align="right">Overtime</Th>
@@ -524,7 +566,7 @@ export default function SalariesPage() {
               </thead>
               <tbody>
                 {data.records.map((row) => {
-                  const unpaid = row.payable && row.payable.paidCents < row.payable.totalAmountCents && row.status !== "CANCELLED" && row.payable.verifiedCents === 0;
+                  const unpaid = row.payable && row.payable.paidCents < row.payable.totalAmountCents && row.status !== "CANCELLED" && row.payable.paymentStatus !== "REVERSED" && row.payable.verifiedCents === 0;
                   const paymentStatus = row.status === "CANCELLED"
                     ? "CANCELLED"
                     : row.payable?.paymentStatus ?? (row.status === "PAID" ? "PAID" : "UNPAID");
@@ -555,6 +597,11 @@ export default function SalariesPage() {
                         </Td>
                       )}
                       <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
+                      <Td align="right" className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                        {row.employee.salaryType === "HOURLY"
+                          ? row.employee.hourlyRateCents === null ? "—" : `${formatCents(row.employee.hourlyRateCents)}/hr`
+                          : row.employee.fixedSalaryCents === null ? "—" : `${formatCents(row.employee.fixedSalaryCents)}/mo`}
+                      </Td>
                       <Td className="whitespace-nowrap">
                         <InlineSelect
                           value={row.store.id}
@@ -566,7 +613,7 @@ export default function SalariesPage() {
                         />
                       </Td>
                       <Td className="whitespace-nowrap text-xs text-muted-foreground">
-                        {MONTH_NAMES[row.periodMonth - 1]} {row.periodYear}
+                        {salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)}
                       </Td>
                       <Td align="right">
                         <InlineEdit
@@ -586,7 +633,7 @@ export default function SalariesPage() {
                       <Td align="right">{amountCell("chargebackCents", row.chargebackCents)}</Td>
                       <Td align="right">{amountCell("deductionsCents", row.deductionsCents)}</Td>
                       <Td align="right" className="font-medium">{formatCents(row.netSalaryCents)}</Td>
-                      <Td>
+                      <Td className="whitespace-nowrap">
                         <InlineEdit
                           value={toDateInput(row.dueDate)}
                           displayValue={formatDate(row.dueDate)}
@@ -656,7 +703,7 @@ export default function SalariesPage() {
                 <tr key={row.id} className="hover:bg-muted/40">
                   <Td className="max-w-[260px] text-xs"><FileName name={row.fileName} /></Td>
                   <Td className="whitespace-nowrap text-xs">
-                    {MONTH_NAMES[row.periodMonth - 1]} {row.periodYear}
+                    {salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)}
                   </Td>
                   <Td>
                     <StatusBadge status={row.status} />
@@ -723,7 +770,8 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
   const [batchTotals, setBatchTotals] = React.useState({ created: 0, updated: 0, adjusted: 0, skipped: 0 });
   const [year, setYear] = React.useState(now.getFullYear());
   const [month, setMonth] = React.useState(now.getMonth() + 1);
-  const [previewedPeriod, setPreviewedPeriod] = React.useState<{ year: number; month: number } | null>(null);
+  const [periodIndex, setPeriodIndex] = React.useState<SalaryPeriodIndex>(now.getDate() <= 15 ? 1 : 2);
+  const [previewedPeriod, setPreviewedPeriod] = React.useState<{ year: number; month: number; periodIndex: SalaryPeriodIndex } | null>(null);
   const [preview, setPreview] = React.useState<SalaryPreview | null>(null);
   const [mapping, setMapping] = React.useState<Record<string, number> | null>(null);
   const [sheetNames, setSheetNames] = React.useState<string[]>([]);
@@ -768,11 +816,12 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
   };
 
   const buildForm = (withMapping: boolean) => {
-    const effectivePeriod = withMapping && previewedPeriod ? previewedPeriod : { year, month };
+    const effectivePeriod = withMapping && previewedPeriod ? previewedPeriod : { year, month, periodIndex };
     const form = new FormData();
     form.set("companyId", companyId);
     form.set("year", String(effectivePeriod.year));
     form.set("month", String(effectivePeriod.month));
+    form.set("periodIndex", String(effectivePeriod.periodIndex));
     if (file) form.set("file", file);
     if (selectedSheetName) form.set("sheetName", selectedSheetName);
     if (withMapping && mapping) form.set("mapping", JSON.stringify(mapping));
@@ -793,7 +842,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
         buildForm(false),
       );
       setPreview(result.preview);
-      setPreviewedPeriod({ year: result.preview.periodYear, month: result.preview.periodMonth });
+      setPreviewedPeriod({ year: result.preview.periodYear, month: result.preview.periodMonth, periodIndex: result.preview.periodIndex });
       setMapping(result.mapping);
       setSheetNames(result.sheetNames ?? []);
       setSelectedSheetName(result.sheetName ?? "");
@@ -896,7 +945,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
         <StepProgress step={done ? 3 : preview ? 2 : 1} total={3} label={done ? "Import complete" : preview ? "Review salary records" : "Choose payroll file"} />
         {error && <Alert tone="error">{error}</Alert>}
         {done && <Alert tone="success">{done}{files.length > 1 && <span className="block pt-1">Batch so far: {batchTotals.created} created, {batchTotals.updated} updated, {batchTotals.adjusted} adjusted, {batchTotals.skipped} skipped.</span>}</Alert>}
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Billing period">
             <PeriodPicker
               year={year}
@@ -911,6 +960,21 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
                 setError(null);
               }}
             />
+          </Field>
+          <Field label="Pay period">
+            <Select
+              value={String(periodIndex)}
+              onChange={(event) => {
+                setPeriodIndex(Number(event.target.value) as SalaryPeriodIndex);
+                setPreviewedPeriod(null);
+                setPreview(null);
+                setMapping(null);
+                setError(null);
+              }}
+            >
+              <option value="1">1–15 · due 16th</option>
+              <option value="2">16–end · due 1st</option>
+            </Select>
           </Field>
           <Field label="Salary file (.xlsx / .csv)">
             <input
@@ -1008,6 +1072,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
                     <Th>Row</Th>
                     <Th>Employee</Th>
                     <Th>Store</Th>
+                    <Th>Pay period</Th>
                     <Th>Hours</Th>
                     <Th align="right">Base</Th>
                     <Th align="right">Overtime</Th>
@@ -1028,6 +1093,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
                         <p className="font-medium text-foreground">{row.employeeName || "-"}</p>
                       </Td>
                       <Td className="text-xs">{row.storeName || "-"}</Td>
+                      <Td className="whitespace-nowrap text-xs">{salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)}</Td>
                       <Td className="text-xs">{row.workingHours ?? "-"}</Td>
                       <Td align="right" className="text-xs">{row.regularCents === null ? "-" : formatCents(row.regularCents)}</Td>
                       <Td align="right" className="text-xs">{row.overtimeCents ? formatCents(row.overtimeCents) : "-"}</Td>

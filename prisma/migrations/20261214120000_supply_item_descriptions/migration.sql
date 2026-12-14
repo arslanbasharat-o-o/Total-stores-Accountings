@@ -1,0 +1,5 @@
+ALTER TABLE "SupplyItem"
+ADD COLUMN "description" TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE "SupplyItem"
+ALTER COLUMN "unit" SET DEFAULT 'Item';

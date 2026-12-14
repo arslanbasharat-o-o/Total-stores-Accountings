@@ -177,14 +177,14 @@ export async function runLocalAgentFallback(
       const tool = findAllowedTool(user, "list_supplies");
       if (tool) {
         const data = await tool.run(ctx, {}) as {
-          items: { name: string; unit: string }[];
-          orders: { store: string; status: string; lines: { item: string; quantity: number; unit: string }[] }[];
+          items: { name: string; description: string }[];
+          orders: { store: string; status: string; lines: { name: string; description: string }[] }[];
         };
         const openOrders = data.orders.filter((o) => o.status === "SUBMITTED");
         return {
           reply: openOrders.length === 0
             ? `No open supply orders right now (${data.items.length} ${data.items.length === 1 ? "item" : "items"} in catalog).`
-            : `${openOrders.length} open supply ${openOrders.length === 1 ? "order" : "orders"}: ${summarizeList(openOrders, (o) => `${o.store} (${o.lines.map((l) => `${l.item} × ${l.quantity}`).join(", ")})`, "")}`,
+            : `${openOrders.length} open supply ${openOrders.length === 1 ? "order" : "orders"}: ${summarizeList(openOrders, (o) => `${o.store} (${o.lines.map((line) => `${line.name}${line.description ? ` — ${line.description}` : ""}`).join(", ")})`, "")}`,
           links: linksFor(["/supplies"]),
           fallback: true,
         };

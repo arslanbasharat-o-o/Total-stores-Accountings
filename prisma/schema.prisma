@@ -31,6 +31,24 @@ enum EmployeeStatus {
   TERMINATED
 }
 
+enum EmployeeDocumentType {
+  BANK_PROOF
+  IDENTITY
+  TAX_FORM
+  OTHER
+}
+
+enum EmployeeBankVerificationStatus {
+  PENDING_DEPOSIT
+  PENDING_EMPLOYEE
+  VERIFIED
+}
+
+enum EmployeePrivateNoteType {
+  CHAT_TRANSCRIPT
+  NOTE
+}
+
 enum SalaryType {
   FIXED
   HOURLY
@@ -92,6 +110,7 @@ enum ApprovalStatus {
 enum PaymentMethod {
   CHECK
   ACH
+  ZELLE
   CREDIT_CARD
   DEBIT_CARD
   WIRE
@@ -414,6 +433,10 @@ model User {
   settingsUpdated          SystemSetting[]           @relation("SettingUpdatedBy")
   chargebacksApproved      EmployeeChargeback[]      @relation("ChargebackApprovedBy")
   employeeProfileLinksCreated EmployeeProfileLink[]  @relation("EmployeeProfileLinkCreatedBy")
+  employeeBankVerificationLinksCreated EmployeeBankVerificationLink[] @relation("EmployeeBankVerificationLinkCreatedBy")
+  employeeBankVerificationsInitiated EmployeeBankVerification[] @relation("EmployeeBankVerificationInitiatedBy")
+  employeePrivateNotesCreated EmployeePrivateNote[] @relation("EmployeePrivateNoteCreatedBy")
+  employeeDocumentsUploaded EmployeeDocument[] @relation("EmployeeDocumentUploadedBy")
 
   @@index([roleId, isActive])
 }
@@ -478,6 +501,8 @@ model Employee {
   id                  String         @id @default(cuid())
   employeeNumber      String         @unique
   name                String
+  firstName           String         @default("")
+  lastName            String         @default("")
   companyId           String?
   company             Company?       @relation(fields: [companyId], references: [id], onDelete: Restrict)
   state               String?
@@ -500,6 +525,8 @@ model Employee {
   dateOfBirthEncrypted String?
   bankAccountEncrypted String?
   bankRoutingEncrypted String?
+  driverLicenseEncrypted String?
+  zelleDetailsEncrypted String?
   notes               String?
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
@@ -510,6 +537,10 @@ model Employee {
   payments         Payment[]
   chargebacks      EmployeeChargeback[]
   profileLinks     EmployeeProfileLink[]
+  bankVerification EmployeeBankVerification?
+  bankVerificationLinks EmployeeBankVerificationLink[]
+  privateNotes     EmployeePrivateNote[]
+  documents        EmployeeDocument[]
 
   @@index([storeId, status])
   @@index([companyId, state, status])
@@ -529,6 +560,70 @@ model EmployeeProfileLink {
 
   @@index([employeeId, expiresAt])
   @@index([expiresAt, usedAt])
+}
+
+model EmployeeBankVerification {
+  id                 String                         @id @default(cuid())
+  employeeId         String                         @unique
+  employee           Employee                       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  status             EmployeeBankVerificationStatus @default(PENDING_DEPOSIT)
+  sentAmountCents    Int?
+  submittedAmountCents Int?
+  attemptCount       Int                            @default(0)
+  initiatedAt        DateTime?
+  verifiedAt         DateTime?
+  initiatedById      String?
+  initiatedBy        User?                          @relation("EmployeeBankVerificationInitiatedBy", fields: [initiatedById], references: [id], onDelete: SetNull)
+  createdAt          DateTime                       @default(now())
+  updatedAt          DateTime                       @updatedAt
+  links              EmployeeBankVerificationLink[]
+}
+
+model EmployeeBankVerificationLink {
+  id             String                    @id @default(cuid())
+  employeeId     String
+  employee       Employee                  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  verificationId String
+  verification   EmployeeBankVerification  @relation(fields: [verificationId], references: [id], onDelete: Cascade)
+  tokenHash      String                    @unique
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdById    String?
+  createdBy      User?                     @relation("EmployeeBankVerificationLinkCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime                  @default(now())
+
+  @@index([employeeId, expiresAt])
+  @@index([expiresAt, usedAt])
+}
+
+model EmployeePrivateNote {
+  id             String   @id @default(cuid())
+  employeeId     String
+  employee       Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  type           EmployeePrivateNoteType @default(NOTE)
+  contentEncrypted String
+  createdById    String?
+  createdBy      User?    @relation("EmployeePrivateNoteCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime @default(now())
+
+  @@index([employeeId, createdAt])
+}
+
+model EmployeeDocument {
+  id           String               @id @default(cuid())
+  employeeId   String
+  employee     Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  type         EmployeeDocumentType
+  fileName     String
+  storedPath   String
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  uploadedById String?
+  uploadedBy   User?                @relation("EmployeeDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime             @default(now())
+
+  @@index([employeeId, type, createdAt])
 }
 
 enum ChargebackStatus {
@@ -779,6 +874,7 @@ model SalaryImport {
   fileHash         String
   periodYear       Int
   periodMonth      Int
+  periodIndex      Int          @default(0)
   mapping          Json?
   rowCount         Int          @default(0)
   validCount       Int          @default(0)
@@ -807,6 +903,7 @@ model SalaryImportRow {
   storeCode      String?
   periodYear     Int?
   periodMonth    Int?
+  periodIndex    Int?
   netSalaryCents Int?
   dueDate        DateTime?
   valid          Boolean      @default(false)
@@ -824,6 +921,7 @@ model SalaryRecord {
   store                  Store              @relation(fields: [storeId], references: [id], onDelete: Restrict)
   periodYear             Int
   periodMonth            Int
+  periodIndex            Int                @default(0)
   workingHours           Int?
   // Exact fractional hours in 1/100-hour units; preserves the legacy whole-hour field.
   workingHoursHundredths Int?
@@ -844,9 +942,9 @@ model SalaryRecord {
 
   payable Payable?
 
-  @@unique([employeeId, storeId, periodYear, periodMonth])
-  @@index([periodYear, periodMonth])
-  @@index([storeId, periodYear, periodMonth])
+  @@unique([employeeId, storeId, periodYear, periodMonth, periodIndex])
+  @@index([periodYear, periodMonth, periodIndex])
+  @@index([storeId, periodYear, periodMonth, periodIndex])
 }
 
 // ===========================================================================
@@ -1240,13 +1338,14 @@ enum SupplyOrderStatus {
 }
 
 model SupplyItem {
-  id        String @id @default(cuid())
-  companyId String
-  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  name      String
-  unit      String
-  active    Boolean @default(true)
-  lines     SupplyOrderLine[]
+  id          String @id @default(cuid())
+  companyId   String
+  company     Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name        String
+  description String @default("")
+  unit        String @default("Item")
+  active      Boolean @default(true)
+  lines       SupplyOrderLine[]
 
   @@unique([companyId, name, unit])
 }

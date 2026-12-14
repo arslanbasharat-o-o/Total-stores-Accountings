@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Package, Plus } from "lucide-react";
+import { Package, Plus, Trash2 } from "lucide-react";
 import { useApp } from "@/components/providers";
 import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
@@ -31,6 +31,7 @@ import {
   StatCard,
   StatusBadge,
   Table,
+  Textarea,
   Td,
   Th,
   toast,
@@ -39,7 +40,7 @@ import {
 interface SupplyItem {
   id: string;
   name: string;
-  unit: string;
+  description: string;
   active: boolean;
 }
 
@@ -50,19 +51,21 @@ interface Order {
   status: "SUBMITTED" | "FULFILLED" | "CANCELLED";
   createdAt: string;
   fulfilledAt: string | null;
-  lines: { itemId: string; item: SupplyItem; quantity: number }[];
+  lines: { itemId: string; item: SupplyItem }[];
 }
 
 interface SupplyPageData {
   stores: (StoreFilterOption & { status: string })[];
   items: SupplyItem[];
   orders: Order[];
+  fulfilledThisMonthCount: number;
+  itemMetrics: { itemId: string; openOrders: number; monthFulfilledOrders: number; totalOrders: number; hasHistory: boolean }[];
   report: {
     storeId: string;
     storeName: string;
     itemId: string;
     itemName: string;
-    unit: string;
+    itemDescription: string;
     dayRequested: number;
     monthRequested: number;
     monthFulfilled: number;
@@ -70,6 +73,69 @@ interface SupplyPageData {
     next30: number | null;
     next60: number | null;
   }[];
+}
+
+function SupplyItemPicker({
+  items,
+  value,
+  onChange,
+}: {
+  items: SupplyItem[];
+  value: string[];
+  onChange: (next: string[]) => void;
+}) {
+  const [candidateId, setCandidateId] = React.useState("");
+  const selected = items.filter((entry) => value.includes(entry.id));
+  const candidate = items.find((entry) => entry.id === candidateId && !value.includes(entry.id));
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <Field label="Choose an item" className="min-w-0 flex-1">
+          <Select value={candidateId} onChange={(event) => setCandidateId(event.target.value)}>
+            <option value="">Select from the catalog</option>
+            {items.filter((entry) => !value.includes(entry.id)).map((entry) => (
+              <option key={entry.id} value={entry.id}>{entry.name}</option>
+            ))}
+          </Select>
+        </Field>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={!candidate}
+          onClick={() => {
+            if (!candidate) return;
+            onChange([...value, candidate.id]);
+            setCandidateId("");
+          }}
+        >
+          <Plus className="size-4" /> Add item
+        </Button>
+      </div>
+      {candidate && <p className="text-xs leading-5 text-muted-foreground">{candidate.description}</p>}
+      {selected.length > 0 && (
+        <ul className="divide-y divide-border rounded-lg border border-border">
+          {selected.map((entry) => (
+            <li key={entry.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">{entry.name}</p>
+                <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{entry.description}</p>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onChange(value.filter((id) => id !== entry.id))}
+                aria-label={`Remove ${entry.name}`}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 export default function SuppliesPage() {
@@ -85,14 +151,15 @@ export default function SuppliesPage() {
   const [day, setDay] = React.useState(() => toDateInput(new Date()));
   const [dialog, setDialog] = React.useState<"order" | "item" | null>(null);
   const [review, setReview] = React.useState<{ id: string; status: "FULFILLED" | "CANCELLED" } | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<SupplyItem | null>(null);
   const [error, setError] = React.useState("");
   const [dialogError, setDialogError] = React.useState("");
   const [inlineError, setInlineError] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [orderStore, setOrderStore] = React.useState("");
-  const [amounts, setAmounts] = React.useState<Record<string, string>>({});
-  const [item, setItem] = React.useState({ name: "", unit: "" });
+  const [selectedItemIds, setSelectedItemIds] = React.useState<string[]>([]);
+  const [item, setItem] = React.useState({ name: "", description: "" });
   const [editingItemId, setEditingItemId] = React.useState<string | null>(null);
   const [itemActionId, setItemActionId] = React.useState<string | null>(null);
   const requestId = React.useRef(crypto.randomUUID());
@@ -132,7 +199,6 @@ export default function SuppliesPage() {
   if (!canView) return <Alert tone="warning">You do not have access to store supplies.</Alert>;
 
   const today = toDateInput(new Date());
-  const thisMonth = today.slice(0, 7);
   const states = new Map((data?.stores ?? []).map((store) => [store.id, stateCode(store.state)]));
   const visible = (id: string) => (!storeId || id === storeId) && (!state || states.get(id) === state);
   const searchValue = search.trim().toLowerCase();
@@ -141,41 +207,22 @@ export default function SuppliesPage() {
     data?.orders.filter(
       (order) =>
         visible(order.storeId) &&
-        matchesSearch(`${order.store.name} ${order.lines.map((line) => line.item.name).join(" ")}`),
+        matchesSearch(`${order.store.name} ${order.lines.map((line) => `${line.item.name} ${line.item.description}`).join(" ")}`),
     ) ?? [];
   const report =
     data?.report.filter(
       (row) => visible(row.storeId) && matchesSearch(`${row.storeName} ${row.itemName}`),
     ) ?? [];
   const catalogItems =
-    data?.items.filter((entry) => matchesSearch(`${entry.name} ${entry.unit}`)) ?? [];
+    data?.items.filter((entry) => matchesSearch(`${entry.name} ${entry.description}`)) ?? [];
   const activeItems = data?.items.filter((entry) => entry.active) ?? [];
 
   const openOrders = orders.filter((order) => order.status === "SUBMITTED");
-  const fulfilledThisMonth = orders.filter(
-    (order) => order.status === "FULFILLED" && order.fulfilledAt?.slice(0, 7) === thisMonth,
-  );
+  const fulfilledThisMonthCount = data?.fulfilledThisMonthCount ?? 0;
   const hasFilters = Boolean(state || storeId || search || day !== today);
-  const lines = Object.entries(amounts)
-    .filter(([, quantity]) => Number(quantity) > 0)
-    .map(([itemId, quantity]) => ({ itemId, quantity: Math.floor(Number(quantity)) }))
-    .filter((line) => line.quantity > 0);
-  const totalSelectedUnits = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const lines = selectedItemIds.map((itemId) => ({ itemId }));
 
-  // Aggregate per-item demand across visible orders so admins see catalog usage at a glance.
-  const itemMetrics = new Map<string, { openQty: number; monthFulfilledQty: number; totalQty: number }>();
-  for (const order of orders) {
-    if (order.status === "CANCELLED") continue;
-    const isFulfilledThisMonth = order.status === "FULFILLED" && order.fulfilledAt?.slice(0, 7) === thisMonth;
-    for (const line of order.lines) {
-      const prev = itemMetrics.get(line.itemId) ?? { openQty: 0, monthFulfilledQty: 0, totalQty: 0 };
-      itemMetrics.set(line.itemId, {
-        openQty: prev.openQty + (order.status === "SUBMITTED" ? line.quantity : 0),
-        monthFulfilledQty: prev.monthFulfilledQty + (isFulfilledThisMonth ? line.quantity : 0),
-        totalQty: prev.totalQty + line.quantity,
-      });
-    }
-  }
+  const itemMetrics = new Map((data?.itemMetrics ?? []).map((metric) => [metric.itemId, metric]));
 
   const clearFilters = () => {
     setState("");
@@ -188,7 +235,7 @@ export default function SuppliesPage() {
     setDialogError("");
     if (next === "item") {
       setEditingItemId(existingItem?.id ?? null);
-      setItem({ name: existingItem?.name ?? "", unit: existingItem?.unit ?? "" });
+      setItem({ name: existingItem?.name ?? "", description: existingItem?.description ?? "" });
     }
     if (next === "order") {
       setEditingItemId(null);
@@ -197,7 +244,7 @@ export default function SuppliesPage() {
           (activeStores.length === 1 ? activeStores[0].id : ""),
       );
       requestId.current = crypto.randomUUID();
-      setAmounts({});
+      setSelectedItemIds([]);
     }
     setDialog(next);
   };
@@ -226,7 +273,7 @@ export default function SuppliesPage() {
       setReview(null);
       if (input.action === "order") {
         requestId.current = crypto.randomUUID();
-        setAmounts({});
+        setSelectedItemIds([]);
       }
       await load();
     } catch (err) {
@@ -255,31 +302,39 @@ export default function SuppliesPage() {
     }
   };
 
+  const deleteCatalogItem = async () => {
+    if (!companyId || !deleteTarget || itemActionId) return;
+    setItemActionId(deleteTarget.id);
+    setError("");
+    try {
+      await api.post("/api/supplies", { companyId, action: "deleteItem", id: deleteTarget.id });
+      toast.success("Supply deleted");
+      setDeleteTarget(null);
+      await load();
+    } catch (err) {
+      const message = formatApiError(err);
+      setError(message);
+      toast.error(message);
+    } finally {
+      setItemActionId(null);
+    }
+  };
+
   const emptyState = !activeItems.length
     ? {
         title: "No active supplies in the catalog",
         description: manage
           ? "Add supplies before stores can place orders."
           : "Your workspace has no supplies to order yet.",
-        action: manage ? <Button onClick={() => openDialog("item")}>Add supply</Button> : undefined,
       }
     : hasFilters
       ? {
           title: "No orders match these filters",
           description: "Clear the filters to see every store order.",
-          action: (
-            <Button variant="secondary" onClick={clearFilters}>
-              Clear filters
-            </Button>
-          ),
         }
       : {
           title: "No orders yet",
           description: "Orders from stores will appear here.",
-          action:
-            manage && canOrder && activeStores.length > 0 ? (
-              <Button onClick={() => openDialog("order")}>Place order</Button>
-            ) : undefined,
         };
 
   const columns: ColumnDef<Order, unknown>[] = [
@@ -305,10 +360,10 @@ export default function SuppliesPage() {
       header: "Items",
       enableSorting: false,
       cell: ({ row }) => (
-        <span className="block max-w-[320px] whitespace-normal break-words hyphens-auto text-pretty text-xs">
+        <span className="block max-w-[420px] whitespace-normal break-words hyphens-auto text-pretty text-xs">
           {row.original.lines
-            .map(({ item: lineItem, quantity }) => `${lineItem.name} × ${quantity} ${lineItem.unit}`)
-            .join(", ")}
+            .map(({ item: lineItem }) => `${lineItem.name}${lineItem.description ? ` — ${lineItem.description}` : ""}`)
+            .join(" · ")}
         </span>
       ),
     },
@@ -365,9 +420,9 @@ export default function SuppliesPage() {
               <CardHeader
                 title="Place an order"
                 action={
-                  totalSelectedUnits > 0 ? (
+                  lines.length > 0 ? (
                     <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                      {lines.length} {lines.length === 1 ? "item" : "items"} · {totalSelectedUnits} total
+                      {lines.length} {lines.length === 1 ? "item selected" : "items selected"}
                     </span>
                   ) : undefined
                 }
@@ -412,57 +467,22 @@ export default function SuppliesPage() {
                       </Field>
                     </div>
 
-                    <div className="overflow-hidden rounded-lg border border-border">
-                      <Table>
-                        <thead>
-                          <tr>
-                            <Th>Supply</Th>
-                            <Th>Unit</Th>
-                            <Th align="right" className="w-36">
-                              Quantity
-                            </Th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {activeItems.map((entry) => (
-                            <tr key={entry.id} className="hover:bg-muted/30">
-                              <Td className="font-medium text-foreground">{entry.name}</Td>
-                              <Td className="text-xs text-muted-foreground">{entry.unit}</Td>
-                              <Td align="right">
-                                <Input
-                                  type="number"
-                                  min={0}
-                                  max={10000}
-                                  step={1}
-                                  placeholder="0"
-                                  aria-label={`Quantity for ${entry.name} (${entry.unit})`}
-                                  value={amounts[entry.id] ?? ""}
-                                  onChange={(event) =>
-                                    setAmounts({ ...amounts, [entry.id]: event.target.value })
-                                  }
-                                  className="ml-auto h-9 w-28 text-right tabular-nums"
-                                />
-                              </Td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </Table>
-                    </div>
+                    <SupplyItemPicker items={activeItems} value={selectedItemIds} onChange={setSelectedItemIds} />
 
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                       <span className="text-xs text-muted-foreground">
-                        Enter quantities for the items you need, then send the order.
+                        Select each item the store needs, then send the order.
                       </span>
                       <div className="flex items-center gap-2">
-                        {totalSelectedUnits > 0 && (
+                        {lines.length > 0 && (
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
                             disabled={saving}
-                            onClick={() => setAmounts({})}
+                            onClick={() => setSelectedItemIds([])}
                           >
-                            Clear quantities
+                            Clear items
                           </Button>
                         )}
                         <Button
@@ -518,7 +538,7 @@ export default function SuppliesPage() {
     );
   }
 
-  // Admin / Manager view: full catalog, store orders, and usage estimates.
+  // Admin / Manager view: catalog, store orders, and request activity.
   return (
     <div>
       <PageHeader
@@ -553,8 +573,8 @@ export default function SuppliesPage() {
             />
             <StatCard
               label="Fulfilled this month"
-              value={fulfilledThisMonth.length}
-              tone={fulfilledThisMonth.length ? "success" : "default"}
+              value={fulfilledThisMonthCount}
+              tone={fulfilledThisMonthCount ? "success" : "default"}
             />
             <StatCard label="Active catalog items" value={activeItems.length} />
           </div>
@@ -571,53 +591,45 @@ export default function SuppliesPage() {
                       ? "Add items so stores can request supplies."
                       : "No supply items have been added yet."
                 }
-                action={
-                  data.items.length ? (
-                    <Button variant="secondary" onClick={clearFilters}>
-                      Clear filters
-                    </Button>
-                  ) : manage ? (
-                    <Button onClick={() => openDialog("item")}>Add supply</Button>
-                  ) : undefined
-                }
               />
             ) : (
-              <Table>
+              <Table className="[&_td]:py-2 [&_th]:py-2">
                 <thead>
                   <tr>
                     <Th>Supply</Th>
-                    <Th>Unit</Th>
+                    <Th>Description</Th>
                     <Th>Status</Th>
-                    <Th align="right">Open requested</Th>
+                    <Th align="right">Open orders</Th>
                     <Th align="right">Fulfilled this month</Th>
-                    <Th align="right">Total ordered</Th>
+                    <Th align="right">Total orders</Th>
                     {manage && <Th align="right" className="w-16">Actions</Th>}
                   </tr>
                 </thead>
                 <tbody>
                   {catalogItems.map((entry) => {
                     const metrics = itemMetrics.get(entry.id) ?? {
-                      openQty: 0,
-                      monthFulfilledQty: 0,
-                      totalQty: 0,
+                      openOrders: 0,
+                      monthFulfilledOrders: 0,
+                      totalOrders: 0,
+                      hasHistory: false,
                     };
                     return (
                       <tr key={entry.id} className="hover:bg-muted/30">
                         <Td className="font-medium text-foreground">{entry.name}</Td>
-                        <Td className="text-xs text-muted-foreground">{entry.unit}</Td>
+                        <Td className="max-w-md whitespace-normal text-xs text-muted-foreground">{entry.description}</Td>
                         <Td>
                           <span className={entry.active ? "text-xs text-success" : "text-xs text-muted-foreground"}>
                             {entry.active ? "Active" : "Archived"}
                           </span>
                         </Td>
                         <Td align="right" className="tabular-nums">
-                          {metrics.openQty}
+                          {metrics.openOrders}
                         </Td>
                         <Td align="right" className="tabular-nums">
-                          {metrics.monthFulfilledQty}
+                          {metrics.monthFulfilledOrders}
                         </Td>
                         <Td align="right" className="tabular-nums">
-                          {metrics.totalQty}
+                          {metrics.totalOrders}
                         </Td>
                         {manage && (
                           <Td align="right">
@@ -634,6 +646,15 @@ export default function SuppliesPage() {
                               >
                                 {entry.active ? "Archive supply" : "Restore supply"}
                               </DropdownMenuItem>
+                              {!metrics.hasHistory && (
+                                <DropdownMenuItem
+                                  disabled={itemActionId === entry.id}
+                                  onSelect={() => setDeleteTarget(entry)}
+                                  className="text-danger focus:bg-destructive/10 focus:text-danger"
+                                >
+                                  <Trash2 className="mr-2 size-4" /> Delete permanently
+                                </DropdownMenuItem>
+                              )}
                             </RowActions>
                           </Td>
                         )}
@@ -653,14 +674,13 @@ export default function SuppliesPage() {
               stickyFirstColumn
               emptyTitle={emptyState.title}
               emptyDescription={emptyState.description}
-              emptyAction={emptyState.action}
               toolbar={
                 <FilterBar active={hasFilters} onClear={clearFilters}>
                   <FilterSearch
                     value={search}
                     onChange={setSearch}
                     placeholder="Search store or supply"
-                    ariaLabel="Search store orders and forecast"
+                    ariaLabel="Search store orders and requests"
                   />
                   <FilterDivider />
                   <StateStoreFilter
@@ -690,44 +710,31 @@ export default function SuppliesPage() {
           <Card className="overflow-hidden">
             <CardHeader title="Estimated usage and forecast" />
             {report.length ? (
-              <Table>
+              <Table className="[&_td]:py-2 [&_th]:py-2">
                 <thead>
                   <tr>
                     <Th>Store</Th>
-                    <Th>Supply</Th>
-                    <Th align="right" className="whitespace-normal">
-                      Requested on {formatDate(day)}
-                    </Th>
-                    <Th align="right" className="whitespace-normal">
-                      Requested this month
-                    </Th>
-                    <Th align="right" className="whitespace-normal">
-                      Fulfilled this month
-                    </Th>
-                    <Th align="right" className="whitespace-normal">
-                      Next 30 days
-                    </Th>
-                    <Th align="right" className="whitespace-normal">
-                      Next 60 days
-                    </Th>
+                    <Th>Item</Th>
+                    <Th align="right">Requested on {formatDate(day)}</Th>
+                    <Th align="right">Requested this month</Th>
+                    <Th align="right">Fulfilled this month</Th>
+                    <Th align="right">Next 30 days</Th>
+                    <Th align="right">Next 60 days</Th>
                   </tr>
                 </thead>
                 <tbody>
                   {report.map((row) => (
                     <tr key={`${row.storeId}:${row.itemId}`}>
                       <Td className="whitespace-nowrap text-xs font-medium">{row.storeName}</Td>
-                      <Td className="whitespace-nowrap text-xs">
-                        {row.itemName} · {row.unit}
+                      <Td className="min-w-52 whitespace-normal text-xs">
+                        <span className="font-medium text-foreground">{row.itemName}</span>
+                        {row.itemDescription && <span className="mt-0.5 block text-muted-foreground">{row.itemDescription}</span>}
                       </Td>
                       <Td align="right">{row.dayRequested}</Td>
                       <Td align="right">{row.monthRequested}</Td>
                       <Td align="right">{row.monthFulfilled}</Td>
                       <Td align="right">
-                        {row.next30 ?? (
-                          <span className="text-xs text-muted-foreground">
-                            {row.historyDays} of 30 days
-                          </span>
-                        )}
+                        {row.next30 ?? <span className="text-xs text-muted-foreground">{row.historyDays} of 30 days</span>}
                       </Td>
                       <Td align="right">{row.next60 ?? "—"}</Td>
                     </tr>
@@ -736,11 +743,11 @@ export default function SuppliesPage() {
               </Table>
             ) : (
               <EmptyState
-                title={hasFilters ? "No usage matches these filters" : "No usage yet"}
+                title={hasFilters ? "No requests match these filters" : "No requests yet"}
                 description={
                   hasFilters
                     ? "Clear the filters to see every store."
-                    : "Usage appears after stores place orders."
+                    : "Usage estimates appear after stores place orders."
                 }
                 action={
                   hasFilters ? (
@@ -763,7 +770,7 @@ export default function SuppliesPage() {
           <Button
             loading={saving}
             loadingLabel={editingItemId ? "Saving…" : "Adding…"}
-            disabled={!item.name.trim() || !item.unit.trim()}
+            disabled={!item.name.trim() || !item.description.trim()}
             onClick={() =>
               editingItemId
                 ? post({ action: "updateItem", id: editingItemId, ...item }, "Supply updated")
@@ -776,23 +783,49 @@ export default function SuppliesPage() {
       >
         <div className="space-y-3">
           {dialogError && <Alert tone="error">{dialogError}</Alert>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Supply name">
-              <Input
-                value={item.name}
-                onChange={(event) => setItem({ ...item, name: event.target.value })}
-                maxLength={120}
-              />
-            </Field>
-            <Field label="Unit" hint="For example, bottle, case, or roll">
-              <Input
-                value={item.unit}
-                onChange={(event) => setItem({ ...item, unit: event.target.value })}
-                maxLength={40}
-              />
-            </Field>
-          </div>
+          <Field label="Item name">
+            <Input
+              value={item.name}
+              onChange={(event) => setItem({ ...item, name: event.target.value })}
+              maxLength={120}
+              autoFocus
+            />
+          </Field>
+          <Field label="Description">
+            <Textarea
+              value={item.description}
+              onChange={(event) => setItem({ ...item, description: event.target.value })}
+              maxLength={500}
+              rows={3}
+              placeholder="Describe the item stores should request."
+            />
+          </Field>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !itemActionId && setDeleteTarget(null)}
+        title={`Delete ${deleteTarget?.name ?? "supply"}?`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleteTarget(null)} disabled={Boolean(itemActionId)}>
+              Keep supply
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void deleteCatalogItem()}
+              loading={Boolean(itemActionId)}
+              loadingLabel="Deleting…"
+            >
+              Delete supply
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm leading-6 text-muted-foreground">
+          This permanently removes a catalog item with no order history. Items with orders must be archived so past records remain intact.
+        </p>
       </Modal>
 
       <Modal
@@ -827,18 +860,7 @@ export default function SuppliesPage() {
               ))}
             </Select>
           </Field>
-          {activeItems.map((entry) => (
-            <Field key={entry.id} label={`${entry.name} (${entry.unit})`}>
-              <Input
-                min={0}
-                max={10000}
-                step={1}
-                type="number"
-                value={amounts[entry.id] ?? ""}
-                onChange={(event) => setAmounts({ ...amounts, [entry.id]: event.target.value })}
-              />
-            </Field>
-          ))}
+          <SupplyItemPicker items={activeItems} value={selectedItemIds} onChange={setSelectedItemIds} />
         </div>
       </Modal>
 

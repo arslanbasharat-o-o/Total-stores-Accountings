@@ -57,6 +57,23 @@ function requireText(value: unknown, label: string): string {
   return str;
 }
 
+function employeeNameParts(input: Record<string, unknown>, previous?: { firstName: string; lastName: string; name: string }) {
+  const firstInput = input.firstName === undefined ? previous?.firstName : optionalText(input.firstName);
+  const lastInput = input.lastName === undefined ? previous?.lastName : optionalText(input.lastName);
+  if (firstInput || lastInput) {
+    const firstName = requireText(firstInput, "First name");
+    if (!previous && Object.hasOwn(input, "firstName") && !lastInput) throw new ApiError(400, "Last name is required", "invalid");
+    const lastName = optionalText(lastInput) ?? "";
+    if (firstName.length > 80 || lastName.length > 100) throw new ApiError(400, "Employee name is too long", "invalid");
+    return { firstName, lastName, name: `${firstName} ${lastName}`.trim() };
+  }
+
+  const fullName = requireText(input.name ?? previous?.name, "Employee name");
+  const [firstName, ...rest] = fullName.split(/\s+/);
+  if (firstName.length > 80 || rest.join(" ").length > 100) throw new ApiError(400, "Employee name is too long", "invalid");
+  return { firstName, lastName: rest.join(" "), name: fullName };
+}
+
 function optionalInt(value: unknown): number | null {
   if (value === undefined || value === null || value === "") return null;
   const n = Number(value);
@@ -116,8 +133,16 @@ export type StoredPrivateEmployeeFields = {
   dateOfBirthEncrypted: string | null;
   bankAccountEncrypted: string | null;
   bankRoutingEncrypted: string | null;
+  driverLicenseEncrypted: string | null;
+  zelleDetailsEncrypted: string | null;
   bankAccountLast4: string | null;
 };
+
+function optionalPrivateText(value: unknown, label: string, maxLength: number) {
+  const result = optionalText(value);
+  if (result && result.length > maxLength) throw new ApiError(400, `${label} is too long`, "invalid");
+  return result;
+}
 
 function normalizeDateOfBirth(value: unknown): string | null {
   if (!optionalText(value)) return null;
@@ -132,11 +157,15 @@ export function privateEmployeeFields(employeeNumber: string, input: Record<stri
   const birth = update("dateOfBirth") ? normalizeDateOfBirth(input.dateOfBirth) : null;
   const account = update("bankAccount") ? normalizeBankAccount(input.bankAccount) : null;
   const routing = update("bankRouting") ? normalizeRoutingNumber(input.bankRouting) : null;
+  const driverLicense = update("driverLicenseNumber") ? optionalPrivateText(input.driverLicenseNumber, "Driver’s license number", 80) : null;
+  const zelleDetails = update("zelleDetails") ? optionalPrivateText(input.zelleDetails, "Zelle details", 200) : null;
   return {
     ssnEncrypted: update("ssn") ? encryptPrivateField(ssn, "employee:" + employeeNumber + ":ssn") : before?.ssnEncrypted ?? null,
     dateOfBirthEncrypted: update("dateOfBirth") ? encryptPrivateField(birth, "employee:" + employeeNumber + ":date-of-birth") : before?.dateOfBirthEncrypted ?? null,
     bankAccountEncrypted: update("bankAccount") ? encryptPrivateField(account, "employee:" + employeeNumber + ":bank-account") : before?.bankAccountEncrypted ?? null,
     bankRoutingEncrypted: update("bankRouting") ? encryptPrivateField(routing, "employee:" + employeeNumber + ":bank-routing") : before?.bankRoutingEncrypted ?? null,
+    driverLicenseEncrypted: update("driverLicenseNumber") ? encryptPrivateField(driverLicense, "employee:" + employeeNumber + ":driver-license") : before?.driverLicenseEncrypted ?? null,
+    zelleDetailsEncrypted: update("zelleDetails") ? encryptPrivateField(zelleDetails, "employee:" + employeeNumber + ":zelle-details") : before?.zelleDetailsEncrypted ?? null,
     bankAccountLast4: update("bankAccount")
       ? account ? account.slice(-4) : before ? (Object.hasOwn(input, "bankAccountLast4") ? optionalText(input.bankAccountLast4) : null) : optionalText(input.bankAccountLast4)
       : Object.hasOwn(input, "bankAccountLast4") ? optionalText(input.bankAccountLast4) : before?.bankAccountLast4 ?? null,
@@ -144,7 +173,7 @@ export function privateEmployeeFields(employeeNumber: string, input: Record<stri
 }
 
 function hasPrivateEmployeeInput(input: Record<string, unknown>) {
-  return ["ssn", "dateOfBirth", "bankAccount", "bankRouting"].some((field) => Object.hasOwn(input, field));
+  return ["ssn", "dateOfBirth", "bankAccount", "bankRouting", "driverLicenseNumber", "zelleDetails"].some((field) => Object.hasOwn(input, field));
 }
 
 export function safeEmployeeAudit<T extends {
@@ -152,12 +181,16 @@ export function safeEmployeeAudit<T extends {
   dateOfBirthEncrypted?: string | null;
   bankAccountEncrypted?: string | null;
   bankRoutingEncrypted?: string | null;
+  driverLicenseEncrypted?: string | null;
+  zelleDetailsEncrypted?: string | null;
 }>(employee: T) {
   const {
     ssnEncrypted,
     dateOfBirthEncrypted,
     bankAccountEncrypted,
     bankRoutingEncrypted,
+    driverLicenseEncrypted,
+    zelleDetailsEncrypted,
     ...safe
   } = employee;
   return {
@@ -167,6 +200,8 @@ export function safeEmployeeAudit<T extends {
       dateOfBirth: Boolean(dateOfBirthEncrypted),
       bankAccount: Boolean(bankAccountEncrypted),
       bankRouting: Boolean(bankRoutingEncrypted),
+      driverLicenseNumber: Boolean(driverLicenseEncrypted),
+      zelleDetails: Boolean(zelleDetailsEncrypted),
     },
   };
 }
@@ -501,6 +536,8 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
     where: { AND: and },
     include: {
       store: { select: { id: true, name: true, state: true } },
+      bankVerification: { select: { status: true, sentAmountCents: true, submittedAmountCents: true, initiatedAt: true, verifiedAt: true } },
+      documents: { select: { id: true, type: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true } },
       storeAssignments: {
         where: { effectiveTo: null },
         include: { store: { select: { id: true, name: true, state: true } } },
@@ -517,6 +554,10 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
       dateOfBirthEncrypted,
       bankAccountEncrypted,
       bankRoutingEncrypted,
+      driverLicenseEncrypted,
+      zelleDetailsEncrypted,
+      bankVerification,
+      documents,
       storeAssignments,
       ...publicEmployee
     } = employee;
@@ -530,12 +571,18 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
         dateOfBirth: decryptPrivateField(dateOfBirthEncrypted, "employee:" + employeeNumber + ":date-of-birth"),
         bankAccount: decryptPrivateField(bankAccountEncrypted, "employee:" + employeeNumber + ":bank-account"),
         bankRouting: decryptPrivateField(bankRoutingEncrypted, "employee:" + employeeNumber + ":bank-routing"),
+        driverLicenseNumber: decryptPrivateField(driverLicenseEncrypted, "employee:" + employeeNumber + ":driver-license"),
+        zelleDetails: decryptPrivateField(zelleDetailsEncrypted, "employee:" + employeeNumber + ":zelle-details"),
+        bankVerification,
+        documents,
       } : {}),
       privateDataPresent: {
         ssn: Boolean(ssnEncrypted),
         dateOfBirth: Boolean(dateOfBirthEncrypted),
         bankAccount: Boolean(bankAccountEncrypted),
         bankRouting: Boolean(bankRoutingEncrypted),
+        driverLicenseNumber: Boolean(driverLicenseEncrypted),
+        zelleDetails: Boolean(zelleDetailsEncrypted),
       },
     };
   });
@@ -572,12 +619,13 @@ export async function createEmployee(
   if (hourlyRateCents !== null && (hourlyRateCents <= 0 || hourlyRateCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Hourly rate must be a supported positive amount", "invalid_amount");
   if (hasPrivateEmployeeInput(input)) actor(auth, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);
   const employeeNumber = optionalText(input.employeeNumber) ?? internalCode("EMP");
+  const nameParts = employeeNameParts(input);
   const privateFields = privateEmployeeFields(employeeNumber, input);
   const save = async (tx: Prisma.TransactionClient) => {
     const created = await tx.employee.create({
       data: {
         employeeNumber,
-        name: requireText(input.name, "Employee name"),
+        ...nameParts,
         companyId,
         state,
         storeId,
@@ -590,7 +638,7 @@ export async function createEmployee(
         salaryType: enumValue(input.salaryType, ["FIXED", "HOURLY"] as const, "FIXED", "Salary type") as never,
         fixedSalaryCents,
         hourlyRateCents,
-        paymentMethod: optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
+        paymentMethod: optionalEnum(input.paymentMethod, ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
         payrollRef: optionalText(input.payrollRef),
         bankName: optionalText(input.bankName),
         ...privateFields,
@@ -642,10 +690,15 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
   const employmentStartDate = input.employmentStartDate ? parseDateOnly(String(input.employmentStartDate)) : before.employmentStartDate;
   const employmentEndDate = input.employmentEndDate === undefined ? before.employmentEndDate : input.employmentEndDate ? parseDateOnly(String(input.employmentEndDate)) : null;
   if (employmentEndDate && employmentEndDate < employmentStartDate) throw new ApiError(400, "Employment end date cannot be before start date", "invalid_date");
+  const nameParts = employeeNameParts(input, before);
   const fixedSalaryCents = input.fixedSalaryCents === undefined ? before.fixedSalaryCents : optionalInt(input.fixedSalaryCents);
   const hourlyRateCents = input.hourlyRateCents === undefined ? before.hourlyRateCents : optionalInt(input.hourlyRateCents);
   if (fixedSalaryCents !== null && (fixedSalaryCents <= 0 || fixedSalaryCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Monthly salary must be a supported positive amount", "invalid_amount");
   if (hourlyRateCents !== null && (hourlyRateCents <= 0 || hourlyRateCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Hourly rate must be a supported positive amount", "invalid_amount");
+  const bankDetailsChanged =
+    (Object.hasOwn(input, "bankAccount") && normalizeBankAccount(input.bankAccount) !== decryptPrivateField(before.bankAccountEncrypted, `employee:${before.employeeNumber}:bank-account`)) ||
+    (Object.hasOwn(input, "bankRouting") && normalizeRoutingNumber(input.bankRouting) !== decryptPrivateField(before.bankRoutingEncrypted, `employee:${before.employeeNumber}:bank-routing`)) ||
+    (Object.hasOwn(input, "bankName") && optionalText(input.bankName) !== before.bankName);
   const updated = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`employee-update:${employeeId}`})) IS NOT NULL AS locked`;
     if (before.storeId && nextStoreId !== before.storeId) {
@@ -666,7 +719,7 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
     const result = await tx.employee.update({
       where: { id: employeeId },
       data: {
-        name: input.name ? requireText(input.name, "Employee name") : before.name,
+        ...nameParts,
         companyId: nextCompanyId,
         state: nextState,
         storeId: nextStoreId,
@@ -679,13 +732,28 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
         salaryType: enumValue(input.salaryType, ["FIXED", "HOURLY"] as const, before.salaryType, "Salary type") as never,
         fixedSalaryCents,
         hourlyRateCents,
-        paymentMethod: input.paymentMethod === undefined ? before.paymentMethod : optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
+        paymentMethod: input.paymentMethod === undefined ? before.paymentMethod : optionalEnum(input.paymentMethod, ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
         payrollRef: input.payrollRef === undefined ? before.payrollRef : optionalText(input.payrollRef),
         bankName: input.bankName === undefined ? before.bankName : optionalText(input.bankName),
         ...privateEmployeeFields(before.employeeNumber, input, before),
         notes: input.notes === undefined ? before.notes : optionalText(input.notes),
       },
     });
+    if (bankDetailsChanged) {
+      await tx.employeeBankVerification.upsert({
+        where: { employeeId },
+        create: { employeeId, status: "PENDING_DEPOSIT" },
+        update: {
+          status: "PENDING_DEPOSIT",
+          sentAmountCents: null,
+          submittedAmountCents: null,
+          attemptCount: 0,
+          initiatedAt: null,
+          verifiedAt: null,
+        },
+      });
+      await tx.employeeBankVerificationLink.updateMany({ where: { employeeId, usedAt: null }, data: { usedAt: new Date() } });
+    }
     await writeAudit({ userId: auth.id, userEmail: auth.email, action: "EMPLOYEE_UPDATED", entityType: "Employee", entityId: employeeId, before: safeEmployeeAudit(before), after: safeEmployeeAudit(result) }, tx);
     return result;
   });
@@ -828,7 +896,7 @@ export async function createRecurring(auth: AuthUser, input: Record<string, unkn
   }
   const expenseType = enumValue(input.expenseType, ["FIXED", "VARIABLE", "ONE_TIME"] as const, "FIXED", "Expense type");
   const frequency = enumValue(input.frequency, ["MONTHLY", "QUARTERLY", "SEMI_ANNUAL", "ANNUAL", "WEEKLY"] as const, "MONTHLY", "Billing frequency");
-  const paymentMethod = optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method");
+  const paymentMethod = optionalEnum(input.paymentMethod, ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method");
   const defaultAmountCents = optionalInt(input.defaultAmountCents);
   if (defaultAmountCents !== null && (defaultAmountCents <= 0 || defaultAmountCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Default amount must be a supported positive amount", "invalid_amount");
   if (expenseType === "FIXED" && defaultAmountCents === null) throw new ApiError(400, "Fixed expenses need a default amount", "invalid_amount");
@@ -894,7 +962,7 @@ export async function updateRecurring(auth: AuthUser, templateId: string, input:
   }
   const expenseType = enumValue(input.expenseType, ["FIXED", "VARIABLE", "ONE_TIME"] as const, before.expenseType, "Expense type");
   const frequency = enumValue(input.frequency, ["MONTHLY", "QUARTERLY", "SEMI_ANNUAL", "ANNUAL", "WEEKLY"] as const, before.frequency, "Billing frequency");
-  const paymentMethod = input.paymentMethod === undefined ? before.paymentMethod : optionalEnum(input.paymentMethod, ["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method");
+  const paymentMethod = input.paymentMethod === undefined ? before.paymentMethod : optionalEnum(input.paymentMethod, ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method");
   const defaultAmountCents = input.defaultAmountCents === undefined ? before.defaultAmountCents : optionalInt(input.defaultAmountCents);
   if (defaultAmountCents !== null && (defaultAmountCents <= 0 || defaultAmountCents > MAX_AMOUNT_CENTS)) throw new ApiError(400, "Default amount must be a supported positive amount", "invalid_amount");
   if (expenseType === "FIXED" && defaultAmountCents === null) throw new ApiError(400, "Fixed expenses need a default amount", "invalid_amount");

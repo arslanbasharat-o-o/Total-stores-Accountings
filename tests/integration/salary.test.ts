@@ -429,10 +429,10 @@ describe("Salary import — creates salary obligations", () => {
       ],
     });
     expect(created.created).toBe(2);
-    expect(created.records[0].netSalaryCents).toBe(375_000);
+    expect(created.records[0].netSalaryCents).toBe(200_000);
     expect(created.records[1].netSalaryCents).toBe(80_000);
 
-    const list = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2026, month: 12 });
+    const list = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2026, month: 12, periodIndex: 1 });
     expect(list).toHaveLength(2);
     expect(list[0].payable?.totalAmountCents).toBeGreaterThan(0);
 
@@ -504,18 +504,20 @@ describe("Salary import — creates salary obligations", () => {
       year: 2027,
       month: 1,
     });
-    expect(draftRows).toHaveLength(2);
+    expect(draftRows).toHaveLength(4);
     expect(draftRows.every((row) => row.isDraft && row.netSalaryCents === 0)).toBe(true);
-    expect(draftRows.map((row) => row.storeId).sort()).toEqual([fixture.storeA.id, fixture.storeB.id].sort());
+    expect(draftRows.filter((row) => row.periodIndex === 1)).toHaveLength(2);
+    expect(draftRows.filter((row) => row.periodIndex === 2)).toHaveLength(2);
+    expect([...new Set(draftRows.map((row) => row.storeId))].sort()).toEqual([fixture.storeA.id, fixture.storeB.id].sort());
 
     const created = await createManualSalaries(adminAuth, {
       companyId: fixture.companyId,
-      items: [{ employeeId: employee.id, storeId: fixture.storeA.id, periodYear: 2027, periodMonth: 1, bonusCents: 10_000 }],
+      items: [{ employeeId: employee.id, storeId: fixture.storeA.id, periodYear: 2027, periodMonth: 1, periodIndex: 1, bonusCents: 10_000 }],
     });
-    expect(created.records[0].netSalaryCents).toBe(360_000);
+    expect(created.records[0].netSalaryCents).toBe(185_000);
 
-    const afterEntry = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2027, month: 1 });
-    expect(afterEntry.find((row) => row.storeId === fixture.storeA.id)).toMatchObject({ isDraft: false, netSalaryCents: 360_000 });
+    const afterEntry = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2027, month: 1, periodIndex: 1 });
+    expect(afterEntry.find((row) => row.storeId === fixture.storeA.id)).toMatchObject({ isDraft: false, netSalaryCents: 185_000 });
     expect(afterEntry.find((row) => row.storeId === fixture.storeB.id)).toMatchObject({ isDraft: true, netSalaryCents: 0 });
   });
 
@@ -539,8 +541,8 @@ describe("Salary import — creates salary obligations", () => {
     });
 
     const [closingMonth, nextMonth] = await Promise.all([
-      listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2026, month: 12 }),
-      listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2027, month: 1 }),
+      listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2026, month: 12, periodIndex: 1 }),
+      listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2027, month: 1, periodIndex: 1 }),
     ]);
 
     expect(closingMonth.map((row) => row.storeId)).toEqual([fixture.storeA.id]);
@@ -562,12 +564,12 @@ describe("Salary import — creates salary obligations", () => {
     });
 
     const updated = await updateManualSalary(adminAuth, created.records[0].id, { bonusCents: 50_000 });
-    expect(updated.netSalaryCents).toBe(400_000);
+    expect(updated.netSalaryCents).toBe(225_000);
     const payable = await prisma.payable.findUniqueOrThrow({
       where: { id: created.records[0].payableId },
       include: { adjustments: true },
     });
-    expect(payable).toMatchObject({ totalAmountCents: 400_000, paidCents: 350_000, adjustmentCents: 50_000 });
+    expect(payable).toMatchObject({ totalAmountCents: 225_000, paidCents: 175_000, adjustmentCents: 50_000 });
     expect(payable.adjustments).toHaveLength(1);
   });
 

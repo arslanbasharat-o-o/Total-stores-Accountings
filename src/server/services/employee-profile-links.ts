@@ -5,7 +5,6 @@ import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
 import { hasPermission, type AuthUser } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
-import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { privateEmployeeFields, safeEmployeeAudit } from "@/server/services/masterData";
 
@@ -23,15 +22,6 @@ function text(value: unknown, label: string, max = 500) {
   return result || null;
 }
 
-function amount(value: unknown, label: string) {
-  if (value === undefined || value === null || value === "") return null;
-  const result = Number(value);
-  if (!Number.isSafeInteger(result) || result < 0 || result > MAX_AMOUNT_CENTS) {
-    throw new ApiError(400, `${label} is invalid`, "invalid_amount");
-  }
-  return result;
-}
-
 function normalizeName(value: string) {
   return value
     .normalize("NFKD")
@@ -45,12 +35,12 @@ function normalizeName(value: string) {
 function linkEmployee(employee: {
   id: string;
   name: string;
+  firstName: string;
+  lastName: string;
   email: string | null;
   phone: string | null;
   address: string | null;
   salaryType: string;
-  fixedSalaryCents: number | null;
-  hourlyRateCents: number | null;
   paymentMethod: string | null;
   bankName: string | null;
   bankAccountLast4: string | null;
@@ -59,12 +49,12 @@ function linkEmployee(employee: {
   return {
     id: employee.id,
     name: employee.name,
+    firstName: employee.firstName,
+    lastName: employee.lastName,
     email: employee.email,
     phone: employee.phone,
     address: employee.address,
     salaryType: employee.salaryType,
-    fixedSalaryCents: employee.fixedSalaryCents,
-    hourlyRateCents: employee.hourlyRateCents,
     paymentMethod: employee.paymentMethod,
     bankName: employee.bankName,
     bankAccountLast4: employee.bankAccountLast4,
@@ -102,7 +92,14 @@ async function findValidLink(tx: Prisma.TransactionClient | typeof prisma, token
   }
   const link = await tx.employeeProfileLink.findUnique({
     where: { tokenHash: hashToken(token) },
-    include: { employee: { include: { store: { select: { name: true } } } } },
+    include: {
+      employee: {
+        include: {
+          store: { select: { name: true } },
+          documents: { select: { id: true, type: true, fileName: true, sizeBytes: true, createdAt: true }, orderBy: { createdAt: "asc" } },
+        },
+      },
+    },
   });
   if (!link || link.usedAt || link.expiresAt <= new Date()) throw new ApiError(404, "This employee link is invalid or expired", "invalid_link");
   return link;
@@ -110,49 +107,103 @@ async function findValidLink(tx: Prisma.TransactionClient | typeof prisma, token
 
 export async function getEmployeeProfileLink(token: string) {
   const link = await findValidLink(prisma, token);
-  return { expiresAt: link.expiresAt, employee: linkEmployee(link.employee) };
+  return {
+    expiresAt: link.expiresAt,
+    employee: linkEmployee(link.employee),
+    documents: link.employee.documents,
+  };
+}
+
+export async function getEmployeeProfileLinkId(token: string) {
+  const link = await findValidLink(prisma, token);
+  if (link.employee.status === "TERMINATED") throw new ApiError(409, "This employee is no longer active", "inactive_employee");
+  return link.employeeId;
 }
 
 export async function submitEmployeeProfileLink(token: string, input: Record<string, unknown>) {
-  const submittedName = text(input.name, "Name", 120);
-  if (!submittedName) throw new ApiError(400, "Name is required", "invalid");
+  const firstName = text(input.firstName, "First name", 80);
+  const lastName = text(input.lastName, "Last name", 100);
+  if (!firstName) throw new ApiError(400, "First name is required", "invalid");
+  if (!lastName) throw new ApiError(400, "Last name is required", "invalid");
 
   return prisma.$transaction(async (tx) => {
     const link = await findValidLink(tx, token, true);
-    if (normalizeName(submittedName) !== normalizeName(link.employee.name)) {
+    if (
+      normalizeName(firstName) !== normalizeName(link.employee.firstName) ||
+      normalizeName(lastName ?? "") !== normalizeName(link.employee.lastName)
+    ) {
       throw new ApiError(409, "The name does not match this employee link", "name_mismatch");
     }
     if (link.employee.status === "TERMINATED") throw new ApiError(409, "This employee is no longer active", "inactive_employee");
 
+    // Keep the administrator's authoritative spelling after identity matching.
+    const canonicalFirstName = link.employee.firstName;
+    const canonicalLastName = link.employee.lastName;
+
     const email = Object.hasOwn(input, "email") ? text(input.email, "Email", 160) : link.employee.email;
+    const phone = Object.hasOwn(input, "phone") ? text(input.phone, "Phone", 50) : link.employee.phone;
+    const address = Object.hasOwn(input, "address") ? text(input.address, "Address", 500) : link.employee.address;
     if (email && !/^\S+@\S+\.\S+$/.test(email)) throw new ApiError(400, "Email is invalid", "invalid_email");
+    if (!email) throw new ApiError(400, "Email is required", "required_email");
+    if (!phone) throw new ApiError(400, "Phone is required", "required_phone");
+    if (!address) throw new ApiError(400, "Address is required", "required_address");
     const salaryType = input.salaryType === undefined ? link.employee.salaryType : String(input.salaryType);
     if (salaryType !== "FIXED" && salaryType !== "HOURLY") throw new ApiError(400, "Salary type is invalid", "invalid");
-    const fixedSalaryCents = salaryType === "FIXED"
-      ? (Object.hasOwn(input, "fixedSalaryCents") ? amount(input.fixedSalaryCents, "Monthly salary") : link.employee.fixedSalaryCents)
-      : null;
-    const hourlyRateCents = salaryType === "HOURLY"
-      ? (Object.hasOwn(input, "hourlyRateCents") ? amount(input.hourlyRateCents, "Hourly rate") : link.employee.hourlyRateCents)
-      : null;
     const paymentMethod = input.paymentMethod === undefined ? link.employee.paymentMethod : text(input.paymentMethod, "Payment method", 40);
-    if (paymentMethod && !["CHECK", "ACH", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"].includes(paymentMethod)) {
+    if (paymentMethod && !["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"].includes(paymentMethod)) {
       throw new ApiError(400, "Payment method is invalid", "invalid");
     }
+    if (!paymentMethod) throw new ApiError(400, "Payment method is required", "required_payment_method");
     const before = link.employee;
+    const submittedBankName = Object.hasOwn(input, "bankName") ? text(input.bankName, "Bank name", 120) : before.bankName;
+    const bankNameChanged = submittedBankName !== before.bankName;
+    const bankDetailsSubmitted = Object.hasOwn(input, "bankAccount") || Object.hasOwn(input, "bankRouting") || bankNameChanged;
+    if (bankDetailsSubmitted) {
+      const bankProofCount = await tx.employeeDocument.count({ where: { employeeId: before.id, type: "BANK_PROOF" } });
+      if (bankProofCount === 0) throw new ApiError(400, "Upload a bank verification document before submitting bank details", "bank_proof_required");
+    }
     const updated = await tx.employee.update({
       where: { id: link.employeeId },
       data: {
+        firstName: canonicalFirstName,
+        lastName: canonicalLastName,
+        name: `${canonicalFirstName} ${canonicalLastName}`.trim(),
         email,
-        phone: Object.hasOwn(input, "phone") ? text(input.phone, "Phone", 50) : before.phone,
-        address: Object.hasOwn(input, "address") ? text(input.address, "Address", 500) : before.address,
+        phone,
+        address,
         salaryType: salaryType as never,
-        fixedSalaryCents,
-        hourlyRateCents,
+        ...(salaryType !== before.salaryType ? { fixedSalaryCents: null, hourlyRateCents: null } : {}),
         paymentMethod: paymentMethod as never,
-        bankName: Object.hasOwn(input, "bankName") ? text(input.bankName, "Bank name", 120) : before.bankName,
+        bankName: submittedBankName,
         ...privateEmployeeFields(before.employeeNumber, input, before),
       },
     });
+    if (paymentMethod === "ACH" || paymentMethod === "WIRE") {
+      if (!updated.bankName || !updated.bankAccountEncrypted || !updated.bankRoutingEncrypted) {
+        throw new ApiError(400, "Enter the bank name, account number, and routing number for this payment method", "bank_details_required");
+      }
+      if ((await tx.employeeDocument.count({ where: { employeeId: before.id, type: "BANK_PROOF" } })) === 0) {
+        throw new ApiError(400, "Upload a bank verification document before saving bank payments", "bank_proof_required");
+      }
+    }
+    if (paymentMethod === "ZELLE" && !updated.zelleDetailsEncrypted) {
+      throw new ApiError(400, "Enter the employee’s Zelle email address or phone number", "zelle_details_required");
+    }
+    if (bankDetailsSubmitted) {
+      await tx.employeeBankVerification.upsert({
+        where: { employeeId: before.id },
+        create: { employeeId: before.id, status: "PENDING_DEPOSIT" },
+        update: {
+          status: "PENDING_DEPOSIT",
+          sentAmountCents: null,
+          submittedAmountCents: null,
+          attemptCount: 0,
+          initiatedAt: null,
+          verifiedAt: null,
+        },
+      });
+      await tx.employeeBankVerificationLink.updateMany({ where: { employeeId: before.id, usedAt: null }, data: { usedAt: new Date() } });
+    }
     await tx.employeeProfileLink.update({ where: { id: link.id }, data: { usedAt: new Date() } });
     await writeAudit({
       userId: null,

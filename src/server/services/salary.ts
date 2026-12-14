@@ -7,7 +7,7 @@ import { writeAudit } from "@/lib/audit";
 import { accessibleStoreFilter, canAccessStore, type AuthUser } from "@/lib/auth/access";
 import { addressMatchKey, findMatchingStore, parseStoreAddress } from "@/lib/address";
 import { isUSState, normalizeUSState } from "@/lib/us-states";
-import { periodEnd, periodLabel } from "@/lib/dates";
+import { periodLabel } from "@/lib/dates";
 import { DEFAULT_BRAND_NAME } from "@/lib/branding";
 import { formatCents } from "@/lib/money";
 import { autoMapColumns, parseFlexibleDate, parseMonthName, parseMonthYear } from "@/server/import/tabular";
@@ -19,13 +19,15 @@ import { PERMISSIONS } from "@/lib/constants";
 import { redactSensitiveRows } from "@/server/security/private-fields";
 import { suggestMissingMappingWithAI } from "@/server/import/ai-mapping";
 import { enhanceSalaryRowsWithAI, type SalaryEnhancementRowInput } from "@/server/ai/import-enhancer";
+import { fixedSalaryForPeriod, salaryPeriodDates, salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
 
 const MAX_SALARY_IMPORT_ROWS = 2_000;
 
-function validateSalaryImportShape(input: { periodYear: number; periodMonth: number; headers: string[]; rows: unknown[][]; mapping: Record<string, number> }) {
+function validateSalaryImportShape(input: { periodYear: number; periodMonth: number; periodIndex?: number; headers: string[]; rows: unknown[][]; mapping: Record<string, number> }) {
   if (!Number.isInteger(input.periodYear) || input.periodYear < 2000 || input.periodYear > 2100 || !Number.isInteger(input.periodMonth) || input.periodMonth < 1 || input.periodMonth > 12) {
     throw new ApiError(400, "Salary period is invalid", "invalid_period");
   }
+  if (input.periodIndex !== undefined && ![1, 2].includes(input.periodIndex)) throw new ApiError(400, "Choose the first or second salary period", "invalid_period");
   if (!Array.isArray(input.headers) || input.headers.length < 1 || input.headers.length > 200 || !input.headers.every((header) => typeof header === "string")) {
     throw new ApiError(400, "Salary file columns are invalid", "invalid_table");
   }
@@ -49,6 +51,7 @@ export const SALARY_COLUMNS = [
   { field: "employeeName", label: "Employee Name", required: true },
   { field: "storeName", label: "Store Name", required: true },
   { field: "month", label: "Salary Month", required: true },
+  { field: "payPeriod", label: "Pay Period", required: false },
   { field: "workingHours", label: "Working Hours", required: false },
   { field: "regular", label: "Regular Salary", required: false },
   { field: "overtime", label: "Overtime", required: false },
@@ -70,6 +73,7 @@ const SALARY_SYNONYMS: Record<string, string[]> = {
   sourceSheet: ["source sheet", "sheet", "market", "region"],
   month: ["salary month", "month", "pay period month"],
   year: ["salary year", "year", "pay period year"],
+  payPeriod: ["pay period", "salary period", "pay interval", "salary interval", "period dates"],
   workingHours: ["working hours", "hours", "hours worked", "worked hours"],
   regular: ["regular salary", "regular", "basic salary", "base salary", "gross salary", "hour pay", "calculated base pay", "calculated base salary"],
   overtime: ["overtime", "ot", "overtime pay"],
@@ -100,6 +104,15 @@ export async function suggestSalaryMappingWithAI(headers: string[]) {
 
 function str(value: unknown): string {
   return value === null || value === undefined ? "" : String(value).trim();
+}
+
+function parseSalaryPeriodIndex(value: unknown): SalaryPeriodIndex | null {
+  const normalized = str(value).toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
+  if (!normalized) return null;
+  if (["0", "monthly", "full month", "whole month"].includes(normalized)) return 0;
+  if (["1", "1st", "first", "first half", "1-15", "1st-15th", "1-15th"].includes(normalized)) return 1;
+  if (["2", "2nd", "second", "second half", "16-end", "16-last", "16-month-end", "16-last day"].includes(normalized)) return 2;
+  return null;
 }
 
 function num(value: unknown): number | null {
@@ -174,6 +187,7 @@ interface SalaryPreviewRow {
   storeName: string;
   periodYear: number;
   periodMonth: number;
+  periodIndex: SalaryPeriodIndex;
   netSalaryCents: number | null;
   dueDate: string;
   workingHours: number | null;
@@ -209,6 +223,7 @@ export interface SalaryPreview {
   totalSalaryCents: number;
   periodYear: number;
   periodMonth: number;
+  periodIndex: SalaryPeriodIndex;
   warnings: string[];
 }
 
@@ -222,6 +237,7 @@ export function salaryPreviewForClient(preview: SalaryPreview) {
       storeName: row.storeName,
       periodYear: row.periodYear,
       periodMonth: row.periodMonth,
+      periodIndex: row.periodIndex,
       netSalaryCents: row.netSalaryCents,
       workingHours: row.workingHours,
       regularCents: row.regularCents,
@@ -248,6 +264,7 @@ export async function previewSalaryImport(
     companyId: string;
     periodYear: number;
     periodMonth: number;
+    periodIndex?: number;
     headers: string[];
     rows: unknown[][];
     mapping: Record<string, number>;
@@ -305,6 +322,7 @@ export async function previewSalaryImport(
   // Detect unanimous explicit period across rows when enhanced import is enabled.
   let effectiveYear = input.periodYear;
   let effectiveMonth = input.periodMonth;
+  const effectivePeriodIndex: SalaryPeriodIndex = (input.periodIndex ?? 1) as SalaryPeriodIndex;
   if (enhance) {
     const detectedPeriods = new Set<string>();
     let allExplicitPeriodsValid = true;
@@ -408,6 +426,7 @@ export async function previewSalaryImport(
     // Period resolution.
     let year = effectiveYear;
     let month = effectiveMonth;
+    let periodIndex = effectivePeriodIndex;
     const monthCell = get(raw, "month");
     const yearCell = get(raw, "year");
     if (monthCell !== undefined && str(monthCell)) {
@@ -426,6 +445,15 @@ export async function previewSalaryImport(
       const y = Number(yearCell);
       if (!Number.isInteger(y) || y < 2000 || y > 2100) errors.push(`Invalid salary year "${str(yearCell)}"`);
       else year = y;
+    }
+    const payPeriodCell = get(raw, "payPeriod");
+    if (payPeriodCell !== undefined && str(payPeriodCell)) {
+      const parsedPeriodIndex = parseSalaryPeriodIndex(payPeriodCell);
+      if (parsedPeriodIndex === null || parsedPeriodIndex === 0) {
+        errors.push(`Invalid pay period "${str(payPeriodCell)}". Use 1–15 or 16–end.`);
+      } else if (parsedPeriodIndex !== effectivePeriodIndex) {
+        errors.push(`Row pay period does not match the selected ${effectivePeriodIndex === 1 ? "1–15" : "16–end"} period`);
+      } else periodIndex = parsedPeriodIndex;
     }
     if (year !== effectiveYear || month !== effectiveMonth) {
       errors.push(
@@ -580,9 +608,9 @@ export async function previewSalaryImport(
           rowWarnings.push(`Calculated from ${hours} hours × ${formatCents(effectiveRate)}/hour, plus commission and bonus, less deductions and chargebacks.`);
         }
       } else if (employee.fixedSalaryCents !== null && employee.fixedSalaryCents > 0) {
-        regular = regular ?? employee.fixedSalaryCents;
+        regular = regular ?? fixedSalaryForPeriod(employee.fixedSalaryCents, periodIndex);
         net = regular + overtime + commission + bonus - deductions - chargeback;
-        rowWarnings.push(`Calculated from the saved monthly salary of ${formatCents(employee.fixedSalaryCents)}, plus commission and bonus, less deductions and chargebacks.`);
+        rowWarnings.push(`Calculated from the saved fixed salary for the ${periodIndex === 1 ? "1–15" : "16–end"} pay period, plus commission and bonus, less deductions and chargebacks.`);
       }
     }
 
@@ -629,8 +657,8 @@ export async function previewSalaryImport(
 
     const dueDateCell = get(raw, "dueDate");
     const parsedDue = dueDateCell ? parseFlexibleDate(dueDateCell) : null;
-    if (dueDateCell && str(dueDateCell) && !parsedDue) rowWarnings.push("Due date could not be parsed; period end used");
-    const dueDate = parsedDue ?? periodEnd(year, month);
+    if (dueDateCell && str(dueDateCell) && !parsedDue) rowWarnings.push("Due date could not be parsed; the pay period due date was used");
+    const dueDate = parsedDue ?? salaryPeriodDates(year, month, periodIndex).dueDate;
 
     if (store && !canAccessStore(user, store.id)) errors.push("You do not have access to this store");
 
@@ -638,7 +666,7 @@ export async function previewSalaryImport(
     const employeeKey = employee?.id ?? (pendingEmployee ? `new-emp:${addressMatchKey(pendingEmployee.name)}` : "");
     const storeKey = store?.id ?? (pendingStore ? `new-store:${addressMatchKey(pendingStore.addressLine1 || pendingStore.name)}` : "");
     if (employeeKey && storeKey) {
-      const dupKey = `${employeeKey}:${storeKey}:${year}:${month}`;
+      const dupKey = `${employeeKey}:${storeKey}:${year}:${month}:${periodIndex}`;
       if (seen.has(dupKey)) errors.push(`Duplicate salary row for this employee in the file (first seen row ${seen.get(dupKey)})`);
       else seen.set(dupKey, i + 1);
     }
@@ -654,6 +682,7 @@ export async function previewSalaryImport(
       storeName: store?.name ?? pendingStore?.name ?? "",
       periodYear: year,
       periodMonth: month,
+      periodIndex,
       netSalaryCents: net,
       dueDate: dueDate.toISOString(),
       workingHours: hours !== null ? Math.round(hours * 100) / 100 : null,
@@ -685,7 +714,7 @@ export async function previewSalaryImport(
     },
     include: { payable: true },
   });
-  const existingMap = new Map(existing.map((r) => [`${r.employeeId}:${r.storeId}:${r.periodYear}:${r.periodMonth}`, r]));
+  const existingMap = new Map(existing.map((r) => [`${r.employeeId}:${r.storeId}:${r.periodYear}:${r.periodMonth}:${r.periodIndex}`, r]));
 
   for (const row of rows) {
     if (row.errors.length > 0) {
@@ -696,13 +725,22 @@ export async function previewSalaryImport(
       row.action = "SKIP_DUPLICATE";
       continue;
     }
-    const match = row.employeeDbId && row.storeId
-      ? existingMap.get(`${row.employeeDbId}:${row.storeId}:${row.periodYear}:${row.periodMonth}`)
+    const exactMatch = row.employeeDbId && row.storeId
+      ? existingMap.get(`${row.employeeDbId}:${row.storeId}:${row.periodYear}:${row.periodMonth}:${row.periodIndex}`)
       : undefined;
+    const legacyMonthlyMatch = row.employeeDbId && row.storeId && row.periodIndex !== 0
+      ? existingMap.get(`${row.employeeDbId}:${row.storeId}:${row.periodYear}:${row.periodMonth}:0`)
+      : undefined;
+    const match = exactMatch ?? legacyMonthlyMatch;
     if (match) {
       row.existingSalaryRecordId = match.id;
       row.existingPayableId = match.payable?.id;
       row.existingPaidCents = match.payable?.paidCents ?? 0;
+      if (match.periodIndex === 0 && row.periodIndex !== 0) {
+        row.action = "SKIP_DUPLICATE";
+        row.warnings.push("A legacy monthly salary already exists for this employee and store; the monthly record was preserved.");
+        continue;
+      }
       const sameBreakdown = match.workingHoursHundredths === (row.workingHours === null ? null : Math.round(row.workingHours * 100))
         && match.regularCents === row.regularCents
         && match.overtimeCents === row.overtimeCents
@@ -733,6 +771,7 @@ export async function previewSalaryImport(
     totalSalaryCents: valid.reduce((sum, r) => sum + (r.netSalaryCents ?? 0), 0),
     periodYear: effectiveYear,
     periodMonth: effectiveMonth,
+    periodIndex: effectivePeriodIndex,
     warnings,
   };
 }
@@ -748,6 +787,7 @@ async function createSalaryAndPayable(
     createdById: string;
     periodYear: number;
     periodMonth: number;
+    periodIndex: SalaryPeriodIndex;
     workingHours: number | null;
     regularCents: number | null;
     overtimeCents: number | null;
@@ -767,6 +807,7 @@ async function createSalaryAndPayable(
       storeId: input.storeId,
       periodYear: input.periodYear,
       periodMonth: input.periodMonth,
+      periodIndex: input.periodIndex,
       workingHours: input.workingHours === null ? null : Math.round(input.workingHours),
       workingHoursHundredths: input.workingHours === null ? null : Math.round(input.workingHours * 100),
       regularCents: input.regularCents,
@@ -792,7 +833,7 @@ async function createSalaryAndPayable(
       billingYear: input.periodYear,
       billingMonth: input.periodMonth,
       dueDate: input.dueDate,
-      description: `Salary - ${input.employeeName} - ${periodLabel(input.periodYear, input.periodMonth)}`,
+      description: `Salary - ${input.employeeName} - ${salaryPeriodLabel(input.periodYear, input.periodMonth, input.periodIndex)}`,
       originalAmountCents: input.netSalaryCents,
       totalAmountCents: input.netSalaryCents,
       hasAmount: true,
@@ -808,6 +849,7 @@ export interface ConfirmSalaryInput {
   companyId: string;
   periodYear: number;
   periodMonth: number;
+  periodIndex?: number;
   fileName: string;
   storedPath: string | null;
   fileHash: string;
@@ -839,6 +881,7 @@ export async function confirmSalaryImport(
     companyId: input.companyId,
     periodYear: input.periodYear,
     periodMonth: input.periodMonth,
+    periodIndex: input.periodIndex,
     headers: input.headers,
     rows: input.rows,
     mapping: input.mapping,
@@ -1104,7 +1147,7 @@ export async function confirmSalaryImport(
       }
     }
 
-    const payrollKeys = [...new Set(validRows.map((row) => `${row.employeeDbId}:${row.storeId}:${row.periodYear}:${row.periodMonth}`))].sort();
+    const payrollKeys = [...new Set(validRows.map((row) => `${row.employeeDbId}:${row.storeId}:${row.periodYear}:${row.periodMonth}:${row.periodIndex}`))].sort();
     for (const key of payrollKeys) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key})) IS NOT NULL AS locked`;
     }
@@ -1118,6 +1161,7 @@ export async function confirmSalaryImport(
         fileHash: input.fileHash,
         periodYear: fresh.periodYear,
         periodMonth: fresh.periodMonth,
+        periodIndex: fresh.periodIndex,
         mapping: input.mapping as never,
         rowCount: fresh.rows.length,
         validCount: validRows.length,
@@ -1144,12 +1188,20 @@ export async function confirmSalaryImport(
           storeCode: row.storeCode,
           periodYear: row.periodYear,
           periodMonth: row.periodMonth,
+          periodIndex: row.periodIndex,
           netSalaryCents: row.netSalaryCents,
           dueDate: row.dueDate ? new Date(row.dueDate) : null,
           valid: row.action !== "ERROR",
           errors: row.errors.length ? (row.errors as never) : undefined,
         },
       });
+      if (row.action === "SKIP_DUPLICATE") {
+        if (row.existingSalaryRecordId) {
+          await tx.salaryImportRow.update({ where: { id: importRow.id }, data: { salaryRecordId: row.existingSalaryRecordId } });
+        }
+        skipped += 1;
+        continue;
+      }
       if (row.action === "ERROR") continue;
 
       const net = row.netSalaryCents!;
@@ -1162,6 +1214,7 @@ export async function confirmSalaryImport(
           storeId: store.id,
           periodYear: row.periodYear,
           periodMonth: row.periodMonth,
+          periodIndex: row.periodIndex,
         },
         include: { payable: true },
       });
@@ -1179,6 +1232,7 @@ export async function confirmSalaryImport(
           createdById: user.id,
           periodYear: row.periodYear,
           periodMonth: row.periodMonth,
+          periodIndex: row.periodIndex,
           workingHours: row.workingHours,
           regularCents: row.regularCents,
           overtimeCents: row.overtimeCents,
@@ -1238,7 +1292,7 @@ export async function confirmSalaryImport(
             billingYear: existing.periodYear,
             billingMonth: existing.periodMonth,
             dueDate: existing.dueDate,
-            description: `Salary - ${row.employeeName} - ${periodLabel(row.periodYear, row.periodMonth)}`,
+            description: `Salary - ${row.employeeName} - ${salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)}`,
             originalAmountCents: net,
             totalAmountCents: net,
             hasAmount: true,
@@ -1274,7 +1328,7 @@ export async function confirmSalaryImport(
             data: {
               payableId: payable.id,
               amountCents: delta,
-              reason: `Salary correction after payment (${periodLabel(row.periodYear, row.periodMonth)})`,
+              reason: `Salary correction after payment (${salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)})`,
               createdById: user.id,
             },
           });
@@ -1309,6 +1363,7 @@ export async function confirmSalaryImport(
           fileName: input.fileName,
           periodYear: input.periodYear,
           periodMonth: input.periodMonth,
+          periodIndex: fresh.periodIndex,
           created,
           updated,
           adjusted,
@@ -1328,6 +1383,7 @@ export interface ManualSalaryItemInput {
   storeId: string;
   periodYear: number;
   periodMonth: number;
+  periodIndex?: SalaryPeriodIndex;
   dueDate?: string | null;
   workingHours?: number | null;
   regularCents?: number | null;
@@ -1390,9 +1446,11 @@ export async function createManualSalaries(
     if (!item || typeof item !== "object") throw new ApiError(400, `${rowLabel}Invalid salary record`, "invalid");
     const periodYear = Number(item.periodYear);
     const periodMonth = Number(item.periodMonth);
+    const periodIndex = Number(item.periodIndex ?? 1);
     if (!Number.isInteger(periodYear) || periodYear < 2000 || periodYear > 2100 || !Number.isInteger(periodMonth) || periodMonth < 1 || periodMonth > 12) {
       throw new ApiError(400, `${rowLabel}Choose a valid billing month and year`, "invalid_period");
     }
+    if (periodIndex !== 1 && periodIndex !== 2) throw new ApiError(400, `${rowLabel}Choose the first or second salary period`, "invalid_period");
     const employee = employeeMap.get(String(item.employeeId ?? ""));
     if (!employee) {
       throw new ApiError(404, `${rowLabel}Employee not found in this company`, "not_found");
@@ -1429,7 +1487,7 @@ export async function createManualSalaries(
       if (employee.salaryType === "HOURLY" && workingHours !== null && workingHours > 0 && employee.hourlyRateCents) {
         regularCents = Math.round(workingHours * employee.hourlyRateCents);
       } else if (employee.salaryType === "FIXED" && employee.fixedSalaryCents) {
-        regularCents = employee.fixedSalaryCents;
+        regularCents = fixedSalaryForPeriod(employee.fixedSalaryCents, periodIndex as SalaryPeriodIndex);
       }
     }
 
@@ -1441,7 +1499,7 @@ export async function createManualSalaries(
       throw new ApiError(400, `${rowLabel}Net salary payable cannot be negative`, "invalid_amount");
     }
 
-    let dueDate = periodEnd(periodYear, periodMonth);
+    let dueDate = salaryPeriodDates(periodYear, periodMonth, periodIndex as SalaryPeriodIndex).dueDate;
     if (item.dueDate) {
       const parsed = parseFlexibleDate(item.dueDate);
       if (!parsed) throw new ApiError(400, `${rowLabel}Due date is invalid`, "invalid_date");
@@ -1454,6 +1512,7 @@ export async function createManualSalaries(
       needsAssignment: !isAssigned,
       periodYear,
       periodMonth,
+      periodIndex: periodIndex as SalaryPeriodIndex,
       dueDate,
       workingHours: workingHours !== null ? Math.round(workingHours * 100) / 100 : null,
       regularCents,
@@ -1486,7 +1545,8 @@ export async function createManualSalaries(
     approved.map((row) => [`${row.employeeId}:${row.deductionYear}:${row.deductionMonth}`, row._sum.amountCents ?? 0]),
   );
   for (const row of normalized) {
-    const approvedCents = approvedByEmployee.get(`${row.employee.id}:${row.periodYear}:${row.periodMonth}`) ?? 0;
+    const approvedMonthlyCents = approvedByEmployee.get(`${row.employee.id}:${row.periodYear}:${row.periodMonth}`) ?? 0;
+    const approvedCents = fixedSalaryForPeriod(approvedMonthlyCents, row.periodIndex);
     if (approvedCents > (row.chargebackCents ?? 0)) {
       const extra = approvedCents - (row.chargebackCents ?? 0);
       row.chargebackCents = approvedCents;
@@ -1494,7 +1554,7 @@ export async function createManualSalaries(
       if (row.netSalaryCents < 0) {
         throw new ApiError(
           400,
-          `Approved chargebacks exceed the salary for ${row.employee.name} (${periodLabel(row.periodYear, row.periodMonth)})`,
+          `Approved chargebacks exceed the salary for ${row.employee.name} (${salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)})`,
           "invalid_amount",
         );
       }
@@ -1503,9 +1563,9 @@ export async function createManualSalaries(
 
   const seenKeys = new Set<string>();
   for (const row of normalized) {
-    const key = `${row.employee.id}:${row.store.id}:${row.periodYear}:${row.periodMonth}`;
+    const key = `${row.employee.id}:${row.store.id}:${row.periodYear}:${row.periodMonth}:${row.periodIndex}`;
     if (seenKeys.has(key)) {
-      throw new ApiError(400, `Duplicate entry for ${row.employee.name} at ${row.store.name} (${periodLabel(row.periodYear, row.periodMonth)})`, "duplicate");
+      throw new ApiError(400, `Duplicate entry for ${row.employee.name} at ${row.store.name} (${salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)})`, "duplicate");
     }
     seenKeys.add(key);
   }
@@ -1525,20 +1585,38 @@ export async function createManualSalaries(
     for (const row of normalized) {
       const existing = await tx.salaryRecord.findUnique({
         where: {
-          employeeId_storeId_periodYear_periodMonth: {
+          employeeId_storeId_periodYear_periodMonth_periodIndex: {
             employeeId: row.employee.id,
             storeId: row.store.id,
             periodYear: row.periodYear,
             periodMonth: row.periodMonth,
+            periodIndex: row.periodIndex,
           },
+        },
+        select: { id: true },
+      });
+      const legacyMonthly = row.periodIndex === 0 ? null : await tx.salaryRecord.findFirst({
+        where: {
+          employeeId: row.employee.id,
+          storeId: row.store.id,
+          periodYear: row.periodYear,
+          periodMonth: row.periodMonth,
+          periodIndex: 0,
         },
         select: { id: true },
       });
       if (existing) {
         throw new ApiError(
           409,
-          `Salary record already exists for ${row.employee.name} at ${row.store.name} (${periodLabel(row.periodYear, row.periodMonth)}). Edit the existing record instead.`,
+          `Salary record already exists for ${row.employee.name} at ${row.store.name} (${salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)}). Edit the existing record instead.`,
           "duplicate_salary",
+        );
+      }
+      if (legacyMonthly) {
+        throw new ApiError(
+          409,
+          `A legacy monthly salary already exists for ${row.employee.name} at ${row.store.name} (${periodLabel(row.periodYear, row.periodMonth)}). Edit the monthly record instead.`,
+          "legacy_monthly_salary",
         );
       }
 
@@ -1562,6 +1640,7 @@ export async function createManualSalaries(
         createdById: user.id,
         periodYear: row.periodYear,
         periodMonth: row.periodMonth,
+        periodIndex: row.periodIndex,
         workingHours: row.workingHours,
         regularCents: row.regularCents,
         overtimeCents: row.overtimeCents,
@@ -1611,7 +1690,7 @@ export async function createManualSalaries(
 export async function updateManualSalary(
   user: AuthUser,
   salaryRecordId: string,
-  patch: Partial<Omit<ManualSalaryItemInput, "employeeId" | "periodYear" | "periodMonth">>,
+  patch: Partial<Omit<ManualSalaryItemInput, "employeeId" | "periodYear" | "periodMonth" | "periodIndex">>,
 ) {
   if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
     throw new ApiError(403, "You do not have permission to edit salary records", "forbidden");
@@ -1678,7 +1757,7 @@ export async function updateManualSalary(
     if (existing.employee.salaryType === "HOURLY" && workingHours !== null && workingHours > 0 && existing.employee.hourlyRateCents) {
       regularCents = Math.round(workingHours * existing.employee.hourlyRateCents);
     } else if (existing.employee.salaryType === "FIXED" && existing.employee.fixedSalaryCents) {
-      regularCents = existing.employee.fixedSalaryCents;
+      regularCents = fixedSalaryForPeriod(existing.employee.fixedSalaryCents, existing.periodIndex as SalaryPeriodIndex);
     }
   }
   const netSalaryCents = breakdownChanged || patch.netSalaryCents === undefined
@@ -1691,7 +1770,7 @@ export async function updateManualSalary(
 
   let dueDate = existing.dueDate;
   if (patch.dueDate !== undefined) {
-    if (!patch.dueDate) dueDate = periodEnd(existing.periodYear, existing.periodMonth);
+    if (!patch.dueDate) dueDate = salaryPeriodDates(existing.periodYear, existing.periodMonth, existing.periodIndex as SalaryPeriodIndex).dueDate;
     else {
       const parsed = parseFlexibleDate(patch.dueDate);
       if (!parsed) throw new ApiError(400, "Due date is invalid", "invalid_date");
@@ -1711,16 +1790,27 @@ export async function updateManualSalary(
     if (nextStoreId !== existing.storeId) {
       const duplicate = await tx.salaryRecord.findUnique({
         where: {
-          employeeId_storeId_periodYear_periodMonth: {
+          employeeId_storeId_periodYear_periodMonth_periodIndex: {
             employeeId: existing.employeeId,
             storeId: nextStoreId,
             periodYear: existing.periodYear,
             periodMonth: existing.periodMonth,
+            periodIndex: existing.periodIndex,
           },
         },
         select: { id: true },
       });
-      if (duplicate && duplicate.id !== existing.id) {
+      const legacyMonthly = existing.periodIndex === 0 ? null : await tx.salaryRecord.findFirst({
+        where: {
+          employeeId: existing.employeeId,
+          storeId: nextStoreId,
+          periodYear: existing.periodYear,
+          periodMonth: existing.periodMonth,
+          periodIndex: 0,
+        },
+        select: { id: true },
+      });
+      if ((duplicate && duplicate.id !== existing.id) || legacyMonthly) {
         throw new ApiError(409, "This employee already has a salary record for that store and month", "duplicate_salary");
       }
       if (hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE)) {
@@ -1795,7 +1885,7 @@ export async function updateManualSalary(
         data: {
           payableId: currentPayable.id,
           amountCents: delta,
-          reason: `Salary correction after payment (${periodLabel(existing.periodYear, existing.periodMonth)})`,
+          reason: `Salary correction after payment (${salaryPeriodLabel(existing.periodYear, existing.periodMonth, existing.periodIndex as SalaryPeriodIndex)})`,
           createdById: user.id,
         },
       });
@@ -1863,7 +1953,7 @@ export async function buildSalaryTemplate(): Promise<Buffer> {
     width: c.field === "notes" ? 30 : Math.max(16, c.label.length + 4),
   }));
   example.addRow([
-    "Alex Morgan", "Downtown Store", new Date(2026, 11, 1), 160, 4200, 0, 250, 0, 0, 0, "2026-12-05", "Example row — replace before upload",
+    "Alex Morgan", "Downtown Store", new Date(2026, 11, 1), "1–15", 80, 2100, 0, 125, 0, 0, 0, "2026-12-16", "Example row — replace before upload",
   ]);
   example.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11 };
   example.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF147D64" } };
@@ -1886,12 +1976,12 @@ export async function buildSalaryTemplate(): Promise<Buffer> {
   note.addRow([""]);
   note.addRow(["• Use Employee Name and Store Name. If a name appears more than once, add the store name to identify the right person. The Example sheet is for reference only."]);
   note.addRow(["• Salary Month is a real date column. Enter the first day of the pay month, such as 2026-12-01. The old Salary Year column is no longer used."]);
-  note.addRow(["• Working hours can be blank for fixed-salary employees. Hourly pay uses hours × hourly rate; fixed pay uses the saved monthly rate."]);
-  note.addRow(["• Net Salary Payable is calculated from regular salary + overtime + bonus + commission − chargeback − deductions."]);
-  note.addRow(["• Due Date is the day the salary is expected to be paid. The common choices are the 5th or 20th."]);
+  note.addRow(["• Working hours can be blank for fixed-salary employees. Hourly pay uses hours × hourly rate; fixed pay is split across the two pay periods from the saved monthly rate."]);
+  note.addRow(["• Net payable is calculated automatically from regular salary + overtime + bonus + commission − chargeback − deductions. Do not add a manual net-pay column."]);
+  note.addRow(["• Pay periods are 1–15, paid on the 16th, and 16–month-end, paid on the 1st of the following month."]);
   note.addRow(["• Duplicate employee rows in one file are rejected."]);
   note.addRow(["• Re-uploading the same file does not duplicate salary obligations."]);
-  note.addRow(["• Due Date accepts YYYY-MM-DD. If blank, the last day of the salary month is used."]);
+  note.addRow(["• Due Date accepts YYYY-MM-DD. If blank, the selected pay period's due date is used."]);
   note.addRow(["• Rows with errors are listed in a downloadable error report and are not imported."]);
   note.addRow([""]);
   note.addRow([`Prepared ${new Date().toISOString().slice(0, 10)}`]);

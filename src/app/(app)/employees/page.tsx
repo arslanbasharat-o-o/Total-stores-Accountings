@@ -6,7 +6,7 @@ import { stateCode, US_STATES } from "@/lib/us-states";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Copy, Plus } from "lucide-react";
-import { api, formatApiError } from "@/lib/client";
+import { api, downloadFile, formatApiError } from "@/lib/client";
 import { centsToMajorString, formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
 import { hasPermission } from "@/lib/auth/access";
@@ -46,6 +46,8 @@ interface EmployeeRow {
   id: string;
   state?: string | null;
   name: string;
+  firstName: string;
+  lastName: string;
   email: string | null;
   phone: string | null;
   address: string | null;
@@ -61,15 +63,27 @@ interface EmployeeRow {
   dateOfBirth?: string | null;
   bankAccount?: string | null;
   bankRouting?: string | null;
-  privateDataPresent?: { ssn: boolean; dateOfBirth: boolean; bankAccount: boolean; bankRouting: boolean };
+  driverLicenseNumber?: string | null;
+  zelleDetails?: string | null;
+  bankVerification?: { status: string; sentAmountCents: number | null; submittedAmountCents: number | null; initiatedAt: string | null; verifiedAt: string | null } | null;
+  documents?: { id: string; type: string; fileName: string; mimeType: string; sizeBytes: number; createdAt: string }[];
+  privateDataPresent?: { ssn: boolean; dateOfBirth: boolean; bankAccount: boolean; bankRouting: boolean; driverLicenseNumber: boolean; zelleDetails: boolean };
   employmentStartDate: string | null;
   notes: string | null;
   store: { id: string; name: string; state?: string | null } | null;
   assignedStores?: { id: string; name: string; state?: string | null }[];
 }
 
+interface EmployeePrivateNote {
+  id: string;
+  type: "CHAT_TRANSCRIPT" | "NOTE";
+  content: string;
+  createdAt: string;
+}
+
 interface EmployeeFormState {
-  name: string;
+  firstName: string;
+  lastName: string;
   state: string;
   storeId: string;
   email: string;
@@ -87,6 +101,8 @@ interface EmployeeFormState {
   dateOfBirth: string;
   bankAccount: string;
   bankRouting: string;
+  driverLicenseNumber: string;
+  zelleDetails: string;
   employmentStartDate: string;
   notes: string;
 }
@@ -103,7 +119,8 @@ const SALARY_TYPE_OPTIONS = [
 
 function emptyForm(): EmployeeFormState {
   return {
-    name: "",
+    firstName: "",
+    lastName: "",
     state: "",
     storeId: "",
     email: "",
@@ -121,6 +138,8 @@ function emptyForm(): EmployeeFormState {
     dateOfBirth: "",
     bankAccount: "",
     bankRouting: "",
+    driverLicenseNumber: "",
+    zelleDetails: "",
     employmentStartDate: "",
     notes: "",
   };
@@ -128,7 +147,8 @@ function emptyForm(): EmployeeFormState {
 
 function formFromRow(row: EmployeeRow): EmployeeFormState {
   return {
-    name: row.name,
+    firstName: row.firstName || row.name.trim().split(/\s+/)[0] || "",
+    lastName: row.lastName || row.name.trim().split(/\s+/).slice(1).join(" "),
     state: row.state ?? row.store?.state ?? "",
     storeId: row.store?.id ?? "",
     email: row.email ?? "",
@@ -146,6 +166,8 @@ function formFromRow(row: EmployeeRow): EmployeeFormState {
     dateOfBirth: toDateInput(row.dateOfBirth),
     bankAccount: row.bankAccount ?? "",
     bankRouting: row.bankRouting ?? "",
+    driverLicenseNumber: row.driverLicenseNumber ?? "",
+    zelleDetails: row.zelleDetails ?? "",
     employmentStartDate: toDateInput(row.employmentStartDate),
     notes: row.notes ?? "",
   };
@@ -180,10 +202,18 @@ export default function EmployeesPage() {
   const [emailError, setEmailError] = React.useState<string | null>(null);
   const [emailAttempted, setEmailAttempted] = React.useState(false);
   const emailRef = React.useRef<HTMLInputElement>(null);
-  const [profileLinkEmployee, setProfileLinkEmployee] = React.useState<EmployeeRow | null>(null);
+  const [profileLinkEmployee, setProfileLinkEmployee] = React.useState<{ id: string; name: string } | null>(null);
   const [profileLink, setProfileLink] = React.useState<{ url: string; expiresAt: string } | null>(null);
   const [profileLinkBusy, setProfileLinkBusy] = React.useState(false);
   const [profileLinkError, setProfileLinkError] = React.useState<string | null>(null);
+  const [verificationEmployee, setVerificationEmployee] = React.useState<EmployeeRow | null>(null);
+  const [verificationLink, setVerificationLink] = React.useState<string | null>(null);
+  const [verificationBusy, setVerificationBusy] = React.useState(false);
+  const [verificationError, setVerificationError] = React.useState<string | null>(null);
+  const [depositAmount, setDepositAmount] = React.useState("");
+  const [privateNotes, setPrivateNotes] = React.useState<EmployeePrivateNote[]>([]);
+  const [privateNote, setPrivateNote] = React.useState("");
+  const [privateNoteBusy, setPrivateNoteBusy] = React.useState(false);
 
   React.useEffect(() => {
     if (!companyId) return;
@@ -240,6 +270,10 @@ export default function EmployeesPage() {
     event.preventDefault();
     setFormError(null);
     setEmailAttempted(true);
+    if (!form.firstName.trim() || (!editing && !form.lastName.trim()) || (!editing && !form.storeId)) {
+      setFormError(!form.firstName.trim() ? "Enter the employee’s first name." : !editing && !form.lastName.trim() ? "Enter the employee’s last name." : "Choose the employee’s store.");
+      return;
+    }
     if (form.email.trim() && !isValidEmail(form.email)) {
       setEmailError(EMAIL_ERROR);
       emailRef.current?.focus();
@@ -251,7 +285,9 @@ export default function EmployeesPage() {
     setSuccess(null);
     try {
       const payload = {
-        name: form.name.trim(),
+        firstName: form.firstName.trim(),
+        lastName: form.lastName.trim(),
+        name: `${form.firstName.trim()} ${form.lastName.trim()}`.trim(),
         companyId,
         state: form.state || null,
         storeId: form.storeId || null,
@@ -271,6 +307,8 @@ export default function EmployeesPage() {
           dateOfBirth: form.dateOfBirth || null,
           bankAccount: form.bankAccount.trim(),
           bankRouting: form.bankRouting.trim(),
+          driverLicenseNumber: form.driverLicenseNumber.trim(),
+          zelleDetails: form.zelleDetails.trim(),
         } : {}),
         employmentStartDate: form.employmentStartDate || undefined,
         notes: form.notes.trim(),
@@ -280,9 +318,13 @@ export default function EmployeesPage() {
         setSuccess(`Employee ${payload.name} updated.`);
         toast.success(`Employee ${payload.name} updated`);
       } else {
-        await api.post("/api/employees", payload);
+        const created = await api.post<{ id: string; name: string }>("/api/employees", payload);
         setSuccess(`Employee ${payload.name} created.`);
         toast.success(`Employee ${payload.name} created`);
+        setOpen(false);
+        await load();
+        await createProfileLink(created);
+        return;
       }
       setOpen(false);
       await load();
@@ -295,7 +337,7 @@ export default function EmployeesPage() {
     }
   };
 
-  const createProfileLink = async (row: EmployeeRow) => {
+  const createProfileLink = async (row: { id: string; name: string }) => {
     setProfileLinkEmployee(row);
     setProfileLink(null);
     setProfileLinkError(null);
@@ -325,6 +367,58 @@ export default function EmployeesPage() {
       toast.success("Employee link copied");
     } catch {
       setProfileLinkError("Clipboard access is unavailable. Select the link and copy it manually.");
+    }
+  };
+
+  const openVerification = async (row: EmployeeRow) => {
+    setVerificationEmployee(row);
+    setVerificationLink(null);
+    setVerificationError(null);
+    setPrivateNote("");
+    setDepositAmount(row.bankVerification?.sentAmountCents != null ? centsToMajorString(row.bankVerification.sentAmountCents) : "");
+    setPrivateNotes([]);
+    setVerificationBusy(true);
+    try {
+      setPrivateNotes(await api.get<EmployeePrivateNote[]>(`/api/employees/${row.id}/private-notes`));
+    } catch (err) {
+      setVerificationError(formatApiError(err));
+    } finally {
+      setVerificationBusy(false);
+    }
+  };
+
+  const savePrivateNote = async () => {
+    if (!verificationEmployee || !privateNote.trim() || privateNoteBusy) return;
+    setPrivateNoteBusy(true);
+    setVerificationError(null);
+    try {
+      await api.post(`/api/employees/${verificationEmployee.id}/private-notes`, { type: "CHAT_TRANSCRIPT", content: privateNote });
+      setPrivateNote("");
+      setPrivateNotes(await api.get<EmployeePrivateNote[]>(`/api/employees/${verificationEmployee.id}/private-notes`));
+      toast.success("Transcript saved securely");
+    } catch (err) {
+      setVerificationError(formatApiError(err));
+    } finally {
+      setPrivateNoteBusy(false);
+    }
+  };
+
+  const startBankVerification = async () => {
+    if (!verificationEmployee || verificationBusy) return;
+    setVerificationBusy(true);
+    setVerificationError(null);
+    try {
+      const result = await api.post<{ url: string; expiresAt: string }>(`/api/employees/${verificationEmployee.id}/bank-verification`, {
+        sentAmountCents: parseAmountToCents(depositAmount),
+      });
+      setVerificationLink(result.url);
+      await navigator.clipboard.writeText(result.url).catch(() => undefined);
+      toast.success("Verification link created");
+      await load();
+    } catch (err) {
+      setVerificationError(formatApiError(err));
+    } finally {
+      setVerificationBusy(false);
     }
   };
 
@@ -452,6 +546,16 @@ export default function EmployeesPage() {
       ),
     },
     {
+      id: "bankVerification",
+      accessorFn: (r) => r.bankVerification?.status ?? "NOT_STARTED",
+      header: "Bank verification",
+      cell: ({ row }) => {
+        const status = row.original.bankVerification?.status;
+        const label = status === "VERIFIED" ? "Verified" : status === "PENDING_EMPLOYEE" ? "Awaiting employee" : status === "PENDING_DEPOSIT" ? "Needs deposit" : "Not started";
+        return <span className={status === "VERIFIED" ? "whitespace-nowrap text-xs text-success" : "whitespace-nowrap text-xs text-muted-foreground"}>{label}</span>;
+      },
+    },
+    {
       id: "employmentStartDate",
       accessorFn: (r) => toDateInput(r.employmentStartDate),
       header: "Start date",
@@ -469,12 +573,13 @@ export default function EmployeesPage() {
       enableHiding: false,
       meta: { align: "right", width: "4rem" },
       cell: ({ row }) =>
-        canManage ? (
+        canManage || canManageSensitive ? (
           <RowActions label={`Open actions for ${row.original.name}`}>
             <DropdownMenuLabel>Employee actions</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => openEdit(row.original)}>Edit employee</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void createProfileLink(row.original)}>Create details link</DropdownMenuItem>
+            {canManage && <DropdownMenuItem onSelect={() => openEdit(row.original)}>Edit employee</DropdownMenuItem>}
+            {canManage && <DropdownMenuItem onSelect={() => void createProfileLink(row.original)}>Create details link</DropdownMenuItem>}
+            {canManageSensitive && <DropdownMenuItem onSelect={() => void openVerification(row.original)}>Bank verification & records</DropdownMenuItem>}
           </RowActions>
         ) : (
           <span className="text-xs text-muted-foreground">-</span>
@@ -569,11 +674,14 @@ export default function EmployeesPage() {
         <form id="employee-form" onSubmit={submit} noValidate className="space-y-4">
           {formError && <Alert tone="error">{formError}</Alert>}
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Full name">
-              <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required />
+            <Field label="First name">
+              <Input value={form.firstName} onChange={(event) => setForm({ ...form, firstName: event.target.value })} required autoComplete="given-name" />
+            </Field>
+            <Field label="Last name">
+              <Input value={form.lastName} onChange={(event) => setForm({ ...form, lastName: event.target.value })} autoComplete="family-name" required={!editing} />
             </Field>
             <Field label="Store">
-              <Select value={form.storeId} onChange={(event) => setForm({ ...form, storeId: event.target.value })}>
+              <Select value={form.storeId} onChange={(event) => setForm({ ...form, storeId: event.target.value })} required={!editing}>
                 <option value="">Unassigned</option>
                 {stores.map((store) => (
                   <option key={store.id} value={store.id}>
@@ -582,6 +690,7 @@ export default function EmployeesPage() {
                 ))}
               </Select>
             </Field>
+            {editing && <>
             <Field label="State">
               <Select value={form.state} onChange={(event) => setForm({ ...form, state: event.target.value })}>
                 <option value="">Select state…</option>
@@ -653,7 +762,7 @@ export default function EmployeesPage() {
               </Select>
             </Field>
             {form.salaryType === "FIXED" ? (
-              <Field label="Fixed salary (per period)">
+              <Field label="Fixed salary (monthly)">
                 <Input
                   inputMode="decimal"
                   value={form.fixedSalary}
@@ -705,9 +814,16 @@ export default function EmployeesPage() {
                   <Field label="Bank routing number">
                     <Input autoComplete="off" value={form.bankRouting} onChange={(event) => setForm({ ...form, bankRouting: event.target.value })} />
                   </Field>
+                  <Field label="Driver’s license number">
+                    <Input autoComplete="off" value={form.driverLicenseNumber} onChange={(event) => setForm({ ...form, driverLicenseNumber: event.target.value })} />
+                  </Field>
+                  <Field label="Zelle details" hint="Email address or phone number">
+                    <Input autoComplete="off" value={form.zelleDetails} onChange={(event) => setForm({ ...form, zelleDetails: event.target.value })} />
+                  </Field>
                 </div>
               </section>
             )}
+            </>}
           </div>
         </form>
       </Modal>
@@ -734,9 +850,80 @@ export default function EmployeesPage() {
               <Field label="Link to send">
                 <Input value={profileLink.url} readOnly onFocus={(event) => event.currentTarget.select()} />
               </Field>
-              <p className="text-xs leading-5 text-muted-foreground">The employee confirms their name, contact details, salary type/rate, and bank details. Sensitive bank fields remain encrypted in the system.</p>
+              <p className="text-xs leading-5 text-muted-foreground">The employee can add contact, payroll, bank, Zelle, and identity details through this secure link. Sensitive details and documents are encrypted before storage.</p>
             </>
           ) : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(verificationEmployee)}
+        onClose={() => { if (!verificationBusy && !privateNoteBusy) setVerificationEmployee(null); }}
+        title={verificationEmployee ? `Bank verification · ${verificationEmployee.name}` : "Bank verification"}
+        width="lg"
+        footer={<Button variant="secondary" onClick={() => setVerificationEmployee(null)} disabled={verificationBusy || privateNoteBusy}>Close</Button>}
+      >
+        <div className="space-y-5">
+          {verificationError && <Alert tone="error">{verificationError}</Alert>}
+          {verificationBusy && <p className="text-xs text-muted-foreground">Loading employee records…</p>}
+          <section className="space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">Bank verification</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Current status: {verificationEmployee?.bankVerification?.status === "VERIFIED" ? "Verified" : verificationEmployee?.bankVerification?.status === "PENDING_EMPLOYEE" ? "Waiting for employee" : "Not verified"}
+                {verificationEmployee?.bankVerification?.sentAmountCents != null ? ` · Sent ${formatCents(verificationEmployee.bankVerification.sentAmountCents)}` : ""}
+              </p>
+            </div>
+            {(verificationEmployee?.documents ?? []).filter((document) => document.type === "BANK_PROOF").length > 0 ? (
+              <ul className="divide-y divide-border rounded-lg border border-border">
+                {(verificationEmployee?.documents ?? []).filter((document) => document.type === "BANK_PROOF").map((document) => (
+                  <li key={document.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="min-w-0 truncate text-xs text-foreground">{document.fileName}</span>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => downloadFile(`/api/employees/${verificationEmployee?.id}/documents/${document.id}`)}>Download</Button>
+                  </li>
+                ))}
+              </ul>
+            ) : <Alert tone="warning">A bank verification document is required before the microdeposit check can start.</Alert>}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <Field label="Microdeposit sent" hint="Enter the exact amount you sent, from $3.00 to $4.00" className="flex-1">
+                <Input inputMode="decimal" value={depositAmount} onChange={(event) => setDepositAmount(event.target.value)} placeholder="3.00" />
+              </Field>
+              <Button
+                type="button"
+                loading={verificationBusy}
+                loadingLabel="Creating link…"
+                disabled={!depositAmount.trim() || !(verificationEmployee?.documents ?? []).some((document) => document.type === "BANK_PROOF")}
+                onClick={() => void startBankVerification()}
+              >
+                Create verification link
+              </Button>
+            </div>
+            {verificationLink && (
+              <Field label="Verification link">
+                <Input value={verificationLink} readOnly onFocus={(event) => event.currentTarget.select()} />
+              </Field>
+            )}
+          </section>
+          <section className="space-y-3 border-t border-border pt-4">
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">Chat transcript</h3>
+              <p className="mt-1 text-xs text-muted-foreground">Private records are encrypted before storage and visible to authorized employee managers.</p>
+            </div>
+            <Textarea value={privateNote} onChange={(event) => setPrivateNote(event.target.value)} maxLength={50_000} rows={4} placeholder="Paste the employee chat transcript or verification notes." />
+            <div className="flex justify-end">
+              <Button type="button" variant="secondary" loading={privateNoteBusy} loadingLabel="Saving transcript…" disabled={!privateNote.trim()} onClick={() => void savePrivateNote()}>Save transcript</Button>
+            </div>
+            {privateNotes.length > 0 && (
+              <div className="max-h-64 space-y-3 overflow-y-auto rounded-lg border border-border p-3">
+                {privateNotes.map((note) => (
+                  <article key={note.id} className="space-y-1 border-b border-border pb-3 last:border-0 last:pb-0">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{note.type === "CHAT_TRANSCRIPT" ? "Chat transcript" : "Note"} · {new Date(note.createdAt).toLocaleString()}</p>
+                    <p className="whitespace-pre-wrap break-words text-xs leading-5 text-foreground">{note.content}</p>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       </Modal>
     </div>

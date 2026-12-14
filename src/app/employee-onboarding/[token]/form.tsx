@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { api, formatApiError } from "@/lib/client";
-import { centsToMajorString, parseAmountToCents } from "@/lib/money";
 import { PAYMENT_METHOD_LABELS } from "@/lib/constants";
 import {
   Alert,
@@ -19,50 +18,65 @@ import {
 interface EmployeeProfile {
   id: string;
   name: string;
+  firstName: string;
+  lastName: string;
   email: string | null;
   phone: string | null;
   address: string | null;
   salaryType: string;
-  fixedSalaryCents: number | null;
-  hourlyRateCents: number | null;
   paymentMethod: string | null;
   bankName: string | null;
   bankAccountLast4: string | null;
   storeName: string | null;
 }
 
+interface EmployeeDocument {
+  id: string;
+  type: "BANK_PROOF" | "IDENTITY" | "TAX_FORM" | "OTHER";
+  fileName: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
 interface LinkData {
   expiresAt: string;
   employee: EmployeeProfile;
+  documents: EmployeeDocument[];
 }
 
 interface FormState {
-  name: string;
+  firstName: string;
+  lastName: string;
   email: string;
   phone: string;
   address: string;
   salaryType: string;
-  fixedSalary: string;
-  hourlyRate: string;
   paymentMethod: string;
   bankName: string;
   bankAccount: string;
   bankRouting: string;
+  ssn: string;
+  dateOfBirth: string;
+  driverLicenseNumber: string;
+  zelleDetails: string;
 }
 
 function formFromProfile(employee: EmployeeProfile): FormState {
   return {
-    name: employee.name,
+    firstName: employee.firstName,
+    lastName: employee.lastName,
     email: employee.email ?? "",
     phone: employee.phone ?? "",
     address: employee.address ?? "",
     salaryType: employee.salaryType,
-    fixedSalary: employee.fixedSalaryCents == null ? "" : centsToMajorString(employee.fixedSalaryCents),
-    hourlyRate: employee.hourlyRateCents == null ? "" : centsToMajorString(employee.hourlyRateCents),
     paymentMethod: employee.paymentMethod ?? "",
     bankName: employee.bankName ?? "",
     bankAccount: "",
     bankRouting: "",
+    ssn: "",
+    dateOfBirth: "",
+    driverLicenseNumber: "",
+    zelleDetails: "",
   };
 }
 
@@ -71,6 +85,8 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
   const [form, setForm] = React.useState<FormState | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
+  const [uploadingType, setUploadingType] = React.useState<EmployeeDocument["type"] | null>(null);
+  const [uploadError, setUploadError] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [submitted, setSubmitted] = React.useState(false);
 
@@ -98,18 +114,46 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
     setSaving(true);
     setError(null);
     try {
+      if (!form.email.trim() || !form.phone.trim() || !form.address.trim() || !form.paymentMethod) {
+        setError("Enter your email, phone, address, and payment method.");
+        setSaving(false);
+        return;
+      }
+      if ((form.paymentMethod === "ACH" || form.paymentMethod === "WIRE") && (!form.bankName.trim() || !form.bankAccount.trim() || !form.bankRouting.trim())) {
+        setError("Enter the bank name, account number, and routing number for bank payments.");
+        setSaving(false);
+        return;
+      }
+      if (form.paymentMethod === "ZELLE" && !form.zelleDetails.trim()) {
+        setError("Enter the Zelle email address or phone number.");
+        setSaving(false);
+        return;
+      }
+      if ((form.paymentMethod === "ACH" || form.paymentMethod === "WIRE") && !data.documents.some((document) => document.type === "BANK_PROOF")) {
+        setError("Upload a bank verification document before submitting bank details.");
+        setSaving(false);
+        return;
+      }
+      if ((form.bankAccount.trim() || form.bankRouting.trim()) && !data.documents.some((document) => document.type === "BANK_PROOF")) {
+        setError("Upload a bank verification document before submitting bank details.");
+        setSaving(false);
+        return;
+      }
       await api.post(`/api/employee-onboarding/${encodeURIComponent(token)}`, {
-        name: form.name,
+        firstName: form.firstName,
+        lastName: form.lastName,
         email: form.email,
         phone: form.phone,
         address: form.address,
         salaryType: form.salaryType,
-        fixedSalaryCents: form.salaryType === "FIXED" && form.fixedSalary.trim() ? parseAmountToCents(form.fixedSalary) : null,
-        hourlyRateCents: form.salaryType === "HOURLY" && form.hourlyRate.trim() ? parseAmountToCents(form.hourlyRate) : null,
         paymentMethod: form.paymentMethod || null,
         bankName: form.bankName,
         ...(form.bankAccount.trim() ? { bankAccount: form.bankAccount } : {}),
         ...(form.bankRouting.trim() ? { bankRouting: form.bankRouting } : {}),
+        ...(form.ssn.trim() ? { ssn: form.ssn } : {}),
+        ...(form.dateOfBirth ? { dateOfBirth: form.dateOfBirth } : {}),
+        ...(form.driverLicenseNumber.trim() ? { driverLicenseNumber: form.driverLicenseNumber } : {}),
+        ...(form.zelleDetails.trim() ? { zelleDetails: form.zelleDetails } : {}),
       });
       setSubmitted(true);
       toast.success("Details saved");
@@ -120,33 +164,50 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
     }
   };
 
+  const uploadDocument = async (type: EmployeeDocument["type"], file?: File) => {
+    if (!file || uploadingType) return;
+    setUploadingType(type);
+    setUploadError(null);
+    try {
+      const formData = new FormData();
+      formData.set("file", file);
+      formData.set("type", type);
+      const uploaded = await api.upload<EmployeeDocument>(`/api/employee-onboarding/${encodeURIComponent(token)}/documents`, formData);
+      setData((current) => current ? { ...current, documents: [...current.documents, uploaded] } : current);
+    } catch (err) {
+      setUploadError(formatApiError(err));
+    } finally {
+      setUploadingType(null);
+    }
+  };
+
   return (
     <main className="min-h-screen bg-background px-4 py-8 sm:px-6">
       <div className="mx-auto w-full max-w-2xl space-y-5">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Employee details</p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">Confirm your payroll information</h1>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">This one-time link is for {data.employee.storeName ?? "your assigned store"} and expires {new Date(data.expiresAt).toLocaleDateString()}.</p>
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">Complete your employee details</h1>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">Store: {data.employee.storeName ?? "Not assigned"} · Link expires {new Date(data.expiresAt).toLocaleDateString()}.</p>
         </div>
         <Card>
           <form onSubmit={submit} className="space-y-5 p-5 sm:p-6">
             {error && <Alert tone="error">{error}</Alert>}
-            <Alert tone="info">Enter your name exactly as shown on the invitation. Your name is matched to the employee record before anything is saved.</Alert>
+            <Alert tone="info">Use the first and last name from your invitation. Bank proof is required when you enter new bank details. Identity details and documents can be skipped if unavailable.</Alert>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Full name" hint="Required name confirmation">
-                <Input value={form.name} onChange={(event) => update("name", event.target.value)} required />
+              <Field label="First name">
+                <Input value={form.firstName} onChange={(event) => update("firstName", event.target.value)} autoComplete="given-name" required />
+              </Field>
+              <Field label="Last name">
+                <Input value={form.lastName} onChange={(event) => update("lastName", event.target.value)} autoComplete="family-name" required />
               </Field>
               <Field label="Email">
-                <Input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" />
+                <Input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" required />
               </Field>
               <Field label="Phone">
-                <Input value={form.phone} onChange={(event) => update("phone", event.target.value)} autoComplete="tel" />
-              </Field>
-              <Field label="Bank name">
-                <Input value={form.bankName} onChange={(event) => update("bankName", event.target.value)} autoComplete="organization" />
+                <Input value={form.phone} onChange={(event) => update("phone", event.target.value)} autoComplete="tel" required />
               </Field>
               <Field label="Address" className="sm:col-span-2">
-                <Input value={form.address} onChange={(event) => update("address", event.target.value)} autoComplete="street-address" />
+                <Input value={form.address} onChange={(event) => update("address", event.target.value)} autoComplete="street-address" required />
               </Field>
               <Field label="Salary type">
                 <Select value={form.salaryType} onChange={(event) => update("salaryType", event.target.value)}>
@@ -154,30 +215,62 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
                   <option value="HOURLY">Hourly</option>
                 </Select>
               </Field>
-              {form.salaryType === "FIXED" ? (
-                <Field label="Monthly salary">
-                  <Input inputMode="decimal" value={form.fixedSalary} onChange={(event) => update("fixedSalary", event.target.value)} placeholder="0.00" />
-                </Field>
-              ) : (
-                <Field label="Hourly rate">
-                  <Input inputMode="decimal" value={form.hourlyRate} onChange={(event) => update("hourlyRate", event.target.value)} placeholder="0.00" />
-                </Field>
-              )}
               <Field label="Payment method">
-                <Select value={form.paymentMethod} onChange={(event) => update("paymentMethod", event.target.value)}>
-                  <option value="">Not set</option>
+                <Select value={form.paymentMethod} onChange={(event) => update("paymentMethod", event.target.value)} required>
+                  <option value="">Select a payment method…</option>
                   {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </Select>
               </Field>
-              <Field label="New bank account number" hint={data.employee.bankAccountLast4 ? `Current ending in ••••${data.employee.bankAccountLast4}` : "Leave blank to keep the current value"}>
+              <Field label="Bank name">
+                <Input value={form.bankName} onChange={(event) => update("bankName", event.target.value)} autoComplete="organization" />
+              </Field>
+              <Field label="Zelle details" hint="Email address or phone number">
+                <Input value={form.zelleDetails} onChange={(event) => update("zelleDetails", event.target.value)} autoComplete="off" />
+              </Field>
+              <Field label="New bank account number" hint={data.employee.bankAccountLast4 ? `Current ending in ••••${data.employee.bankAccountLast4}` : "Leave blank if not used"}>
                 <Input type="password" autoComplete="new-password" value={form.bankAccount} onChange={(event) => update("bankAccount", event.target.value)} />
               </Field>
-              <Field label="New bank routing number" hint="Leave blank to keep the current value">
+              <Field label="New bank routing number" hint="Leave blank if not used">
                 <Input type="password" autoComplete="new-password" value={form.bankRouting} onChange={(event) => update("bankRouting", event.target.value)} />
               </Field>
+              <Field label="SSN" hint="Optional when unavailable">
+                <Input autoComplete="off" value={form.ssn} onChange={(event) => update("ssn", event.target.value)} />
+              </Field>
+              <Field label="Date of birth" hint="Optional when unavailable">
+                <Input type="date" autoComplete="bday" value={form.dateOfBirth} onChange={(event) => update("dateOfBirth", event.target.value)} />
+              </Field>
+              <Field label="Driver’s license number" hint="Optional when unavailable">
+                <Input autoComplete="off" value={form.driverLicenseNumber} onChange={(event) => update("driverLicenseNumber", event.target.value)} />
+              </Field>
             </div>
+            <section className="space-y-3 border-t border-border pt-4">
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">Documents</h2>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">Uploads are encrypted before storage. Identity and tax documents are optional.</p>
+              </div>
+              {uploadError && <Alert tone="error">{uploadError}</Alert>}
+              {(["BANK_PROOF", "IDENTITY", "TAX_FORM"] as const).map((type) => {
+                const label = type === "BANK_PROOF" ? "Bank verification document" : type === "IDENTITY" ? "Identity document" : "Tax document";
+                const documents = data.documents.filter((document) => document.type === type);
+                return (
+                  <Field key={type} label={label} hint={type === "BANK_PROOF" ? "Required when you submit new bank details" : "Optional"}>
+                    {documents.length > 0 && <p className="mb-2 text-xs text-success">{documents.map((document) => document.fileName).join(", ")}</p>}
+                    <Input
+                      type="file"
+                      accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                      disabled={Boolean(uploadingType)}
+                      onChange={(event) => {
+                        void uploadDocument(type, event.currentTarget.files?.[0]);
+                        event.currentTarget.value = "";
+                      }}
+                    />
+                    {uploadingType === type && <p className="mt-1 text-xs text-muted-foreground">Encrypting and uploading…</p>}
+                  </Field>
+                );
+              })}
+            </section>
             <div className="flex justify-end border-t border-border pt-4">
-              <Button type="submit" loading={saving} loadingLabel="Saving details…">Save details</Button>
+              <Button type="submit" loading={saving} loadingLabel="Saving details…" disabled={Boolean(uploadingType)}>Save details</Button>
             </div>
           </form>
         </Card>

@@ -71,6 +71,28 @@ export function decryptPrivateField(value: string | null | undefined, context: s
   }
 }
 
+export function encryptPrivateBuffer(value: Buffer, context: string): Buffer {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv(ALGORITHM, encryptionKey(), iv);
+  cipher.setAAD(Buffer.from(`total-stores-management:private-document:v${ENVELOPE_VERSION}:${context}`));
+  const ciphertext = Buffer.concat([cipher.update(value), cipher.final()]);
+  return Buffer.concat([Buffer.from([ENVELOPE_VERSION]), iv, cipher.getAuthTag(), ciphertext]);
+}
+
+export function decryptPrivateBuffer(value: Buffer, context: string): Buffer {
+  if (value.length < 30 || value[0] !== ENVELOPE_VERSION) {
+    throw new ApiError(503, "A saved private document cannot be read. Check the server encryption key.", "private_data_unreadable");
+  }
+  try {
+    const decipher = createDecipheriv(ALGORITHM, encryptionKey(), value.subarray(1, 13));
+    decipher.setAAD(Buffer.from(`total-stores-management:private-document:v${ENVELOPE_VERSION}:${context}`));
+    decipher.setAuthTag(value.subarray(13, 29));
+    return Buffer.concat([decipher.update(value.subarray(29)), decipher.final()]);
+  } catch {
+    throw new ApiError(503, "A saved private document cannot be read. Check the server encryption key.", "private_data_unreadable");
+  }
+}
+
 const SENSITIVE_HEADER = /\b(ssn|social security|date of birth|dob|ein|tax id|taxpayer|routing|bank account|bank acc|account number|account no|acc no|ll acc|ll bank|bank name|password|passcode|pin|landlord contact|landlord info|ll contact|ll info)\b/i;
 
 export function isSensitiveColumnHeader(header: string): boolean {

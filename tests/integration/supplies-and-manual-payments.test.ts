@@ -16,7 +16,7 @@ beforeEach(async () => {
 });
 
 describe("Store supply orders", () => {
-  it("scopes order placement and history to assigned stores and handles retries", async () => {
+  it("lets the shared requester order across its workspace and handles retries", async () => {
     const { companyId, storeA, storeB, users } = fixture;
     const admin = users.admin.auth;
     const requester = {
@@ -25,15 +25,17 @@ describe("Store supply orders", () => {
       permissions: ROLE_DEFAULT_PERMISSIONS.SUPPLY_REQUESTER,
       storeIds: [storeA.id],
     };
-    const item = await createSupplyItem(admin, companyId, "Water", "case");
+    const item = await createSupplyItem(admin, companyId, "Water", "Bottled drinking water for store use");
     const lines = [{ itemId: item.id, quantity: 30 }];
-    const requestId = randomUUID();
+    const storeBRequestId = randomUUID();
+    const storeARequestId = randomUUID();
 
-    await expect(placeSupplyOrder(requester, companyId, storeB.id, lines, requestId)).rejects.toMatchObject({ status: 403 });
-    await expect(getSupplies(requester, { companyId, storeId: storeB.id })).rejects.toMatchObject({ status: 403 });
+    const storeBOrder = await placeSupplyOrder(requester, companyId, storeB.id, lines, storeBRequestId);
+    expect(storeBOrder.storeId).toBe(storeB.id);
+    expect((await getSupplies(requester, { companyId, storeId: storeB.id })).stores.map((store) => store.id)).toContain(storeB.id);
 
-    const first = await placeSupplyOrder(requester, companyId, storeA.id, lines, requestId);
-    await expect(placeSupplyOrder(requester, companyId, storeA.id, lines, requestId)).resolves.toMatchObject({ id: first.id });
+    const first = await placeSupplyOrder(requester, companyId, storeA.id, lines, storeARequestId);
+    await expect(placeSupplyOrder(requester, companyId, storeA.id, lines, storeARequestId)).resolves.toMatchObject({ id: first.id });
     await expect(updateSupplyOrder(requester, companyId, first.id, "FULFILLED")).rejects.toMatchObject({ status: 403 });
 
     await prisma.supplyOrder.update({
@@ -44,17 +46,16 @@ describe("Store supply orders", () => {
     const today = await placeSupplyOrder(requester, companyId, storeA.id, lines, randomUUID());
     const cancelled = await placeSupplyOrder(requester, companyId, storeA.id, lines, randomUUID());
     await updateSupplyOrder(admin, companyId, cancelled.id, "CANCELLED");
-    await placeSupplyOrder(admin, companyId, storeB.id, lines, randomUUID());
-
-    const result = await getSupplies(requester, { companyId, day: toDateInput(today.createdAt) });
-    expect(result.stores.map((store) => store.id)).toEqual([storeA.id]);
+    const result = await getSupplies(requester, { companyId, storeId: storeA.id, day: toDateInput(today.createdAt) });
+    expect(result.stores.map((store) => store.id)).toEqual(expect.arrayContaining([storeA.id, storeB.id]));
+    expect(result.report.map((row) => row.storeId)).toEqual([storeA.id]);
     expect(result.orders).toHaveLength(3);
-    expect(result.report).toEqual([expect.objectContaining({ dayRequested: 30, historyDays: 31, next30: 59, next60: 117 })]);
+    expect(result.report).toEqual([expect.objectContaining({ dayRequested: 1, monthRequested: 1, historyDays: 31, next30: 2, next60: 4 })]);
   });
 
   it("archives a supply from new orders while preserving its order history", async () => {
     const { companyId, storeA, users } = fixture;
-    const item = await createSupplyItem(users.admin.auth, companyId, "Paper towels", "case");
+    const item = await createSupplyItem(users.admin.auth, companyId, "Paper towels", "Absorbent paper towels for cleaning and spills");
     const order = await placeSupplyOrder(users.admin.auth, companyId, storeA.id, [{ itemId: item.id, quantity: 2 }], randomUUID());
 
     await setSupplyItemActive(users.admin.auth, companyId, item.id, false);
@@ -62,7 +63,7 @@ describe("Store supply orders", () => {
     const adminView = await getSupplies(users.admin.auth, { companyId, day: toDateInput(new Date()) });
     expect(adminView.items).toContainEqual(expect.objectContaining({ id: item.id, active: false }));
     expect(adminView.orders.find((entry) => entry.id === order.id)?.lines).toContainEqual(
-      expect.objectContaining({ itemId: item.id, quantity: 2 }),
+      expect.objectContaining({ itemId: item.id, quantity: 1 }),
     );
 
     const requester = {
@@ -72,7 +73,7 @@ describe("Store supply orders", () => {
       storeIds: [storeA.id],
     };
     expect((await getSupplies(requester, { companyId })).items.some((entry) => entry.id === item.id)).toBe(false);
-    await expect(placeSupplyOrder(users.admin.auth, companyId, storeA.id, [{ itemId: item.id, quantity: 1 }], randomUUID()))
+    await expect(placeSupplyOrder(users.admin.auth, companyId, storeA.id, [{ itemId: item.id }], randomUUID()))
       .rejects.toMatchObject({ code: "invalid_item" });
 
     await setSupplyItemActive(users.admin.auth, companyId, item.id, true);
@@ -119,9 +120,9 @@ describe("Manual payments", () => {
 
   it("edits unconfirmed payment details and supply items, while blocking verified payment edits", async () => {
     const { companyId, storeA, categories, users } = fixture;
-    const item = await createSupplyItem(users.admin.auth, companyId, "Paper cups", "box");
-    const renamed = await updateSupplyItem(users.admin.auth, companyId, item.id, "Hot cups", "case");
-    expect(renamed).toMatchObject({ id: item.id, name: "Hot cups", unit: "case" });
+    const item = await createSupplyItem(users.admin.auth, companyId, "Paper cups", "Disposable paper cups");
+    const renamed = await updateSupplyItem(users.admin.auth, companyId, item.id, "Hot cups", "Hot cups for coffee service");
+    expect(renamed).toMatchObject({ id: item.id, name: "Hot cups", description: "Hot cups for coffee service" });
 
     const payment = await recordManualPayment(
       users.admin.auth,
