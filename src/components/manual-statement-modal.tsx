@@ -237,7 +237,7 @@ export function ManualStatementModal({
                 <Th>Amount</Th>
                 <Th>Reference</Th>
                 <Th>Check #</Th>
-                <Th></Th>
+                <Th columnLabel="Actions"></Th>
               </tr>
             </thead>
             <tbody>
