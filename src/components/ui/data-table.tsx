@@ -57,7 +57,7 @@ export function DataTable<TData>({
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
         <div className="flex flex-wrap items-center gap-2">{toolbar}</div>
         <ColumnVisibilityMenu
           columns={table

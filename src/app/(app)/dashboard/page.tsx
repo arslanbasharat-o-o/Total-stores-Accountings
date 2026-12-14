@@ -89,7 +89,8 @@ interface DashboardData {
   }[];
 }
 
-const AGING_COLORS = ["var(--chart-1)", "var(--chart-4)", "var(--chart-2)", "var(--chart-3)"];
+const AGING_MUTED = "var(--chart-3)";
+const AGING_ACTIVE = "var(--chart-1)";
 
 function plural(count: number, singular: string, pluralWord = `${singular}s`) {
   return `${count} ${count === 1 ? singular : pluralWord}`;
@@ -180,7 +181,7 @@ function AttentionItem({
         <span className="block text-sm font-medium text-foreground">{title}</span>
         <span className="mt-0.5 block text-xs text-muted-foreground">{detail}</span>
       </span>
-      <span className="shrink-0 rounded-md bg-muted px-2.5 py-1.5 text-sm font-medium text-foreground shadow-neu tabular-nums">
+      <span className="shrink-0 rounded-md bg-muted px-2.5 py-1.5 text-sm font-medium text-foreground tabular-nums">
         {count}
       </span>
     </Link>
@@ -386,7 +387,7 @@ function AccountingDashboard() {
 
       {error && <Alert tone="error" className="mb-5">{error}</Alert>}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard
           href={buildPayablesHref()}
           label="Expenses this period"
@@ -441,9 +442,9 @@ function AccountingDashboard() {
       </div>
 
       {data.categorySummaries && data.categorySummaries.length > 0 && (
-        <div className="mt-4">
-          <h2 className="mb-2.5 text-sm font-medium text-foreground">Pending by category</h2>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-6">
+          <h2 className="mb-3 text-sm font-medium text-foreground">Pending by category</h2>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {data.categorySummaries.map((category) => (
               <SummaryCard
                 key={category.categoryId}
@@ -464,7 +465,7 @@ function AccountingDashboard() {
         </div>
       )}
 
-      <Card className="mt-4 p-5">
+      <Card className="mt-6 p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h2 className="text-sm font-medium text-foreground">Payment progress</h2>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -508,7 +509,7 @@ function AccountingDashboard() {
         </div>
       </Card>
 
-      <Card className="mt-4">
+      <Card className="mt-6">
         <CardHeader
           title="Needs attention"
           action={<span className="text-xs text-muted-foreground">{attentionCount} items</span>}
@@ -700,7 +701,7 @@ function AccountingDashboard() {
         </Card>
 
         <Card className="flex min-w-0 flex-col">
-          <CardHeader title="How late are unpaid balances?" />
+          <CardHeader title="Unpaid balance aging" />
           <div className="min-h-[260px] w-full min-w-0 flex-1 px-3 py-4 sm:px-4">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
@@ -715,8 +716,8 @@ function AccountingDashboard() {
                 <YAxis type="category" dataKey="bucket" width={112} tickMargin={8} tickLine={false} axisLine={false} />
                 <Tooltip content={<CentsTooltip />} cursor={false} />
                 <Bar dataKey="value" name="Still to pay" radius={[0, 4, 4, 0]} maxBarSize={24}>
-                  {data.charts.agingSeries.map((entry, index) => (
-                    <Cell key={entry.key} fill={AGING_COLORS[index % AGING_COLORS.length]} />
+                  {data.charts.agingSeries.map((entry) => (
+                    <Cell key={entry.key} fill={entry.key === "NOT_DUE" ? AGING_MUTED : AGING_ACTIVE} />
                   ))}
                 </Bar>
               </BarChart>
@@ -735,34 +736,32 @@ function AccountingDashboard() {
               </Link>
             }
           />
-          <div className="overflow-x-auto">
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Store</Th>
-                  <Th>Description</Th>
-                  <Th>Category</Th>
-                  <Th align="right">Still to pay</Th>
-                  <Th align="right">Days late</Th>
-                  <Th>Status</Th>
+          <Table>
+            <thead>
+              <tr>
+                <Th>Store</Th>
+                <Th>Description</Th>
+                <Th>Category</Th>
+                <Th align="right">Still to pay</Th>
+                <Th align="right">Days late</Th>
+                <Th>Status</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.overdue.map((row) => (
+                <tr key={row.id} className="hover:bg-muted/40">
+                  <Td><span className="whitespace-nowrap text-xs font-medium text-foreground">{row.storeName}</span></Td>
+                  <Td>
+                    <span className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.description}</span>
+                  </Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.category}</Td>
+                  <Td align="right" className="font-medium text-foreground">{formatCents(row.outstanding)}</Td>
+                  <Td align="right" className="text-muted-foreground">{row.daysOverdue}</Td>
+                  <Td><StatusBadge status={row.status} /></Td>
                 </tr>
-              </thead>
-              <tbody>
-                {data.overdue.map((row) => (
-                  <tr key={row.id} className="hover:bg-muted/40">
-                    <Td><span className="whitespace-nowrap text-xs font-medium text-foreground">{row.storeName}</span></Td>
-                    <Td>
-                      <span className="line-clamp-2 max-w-[260px] break-words hyphens-auto text-pretty text-foreground">{row.description}</span>
-                    </Td>
-                    <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.category}</Td>
-                    <Td align="right" className="font-medium text-foreground">{formatCents(row.outstanding)}</Td>
-                    <Td align="right" className="text-muted-foreground">{row.daysOverdue}</Td>
-                    <Td><StatusBadge status={row.status} /></Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          </div>
+              ))}
+            </tbody>
+          </Table>
         </Card>
       )}
     </div>

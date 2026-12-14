@@ -180,11 +180,11 @@ function matchedReference(tx: TransactionRow): string {
   const active =
     tx.matches.find((match) => match.status === "CONFIRMED") ??
     tx.matches.find((match) => match.status === "SUGGESTED");
-  return active?.payment?.reference ?? "-";
+  return active?.payment?.reference ?? "—";
 }
 
 function amountCell(cents: number) {
-  return cents > 0 ? <Money cents={cents} /> : <span className="text-muted-foreground">-</span>;
+  return cents > 0 ? <Money cents={cents} /> : <span className="text-muted-foreground">—</span>;
 }
 
 function statementCell(value: unknown) {
@@ -731,14 +731,14 @@ export default function BankStatementsPage() {
                     </Td>
                     <Td align="right">
                       {statement.openingBalanceCents === null ? (
-                        <span className="text-muted-foreground">-</span>
+                        <span className="text-muted-foreground">—</span>
                       ) : (
                         <Money cents={statement.openingBalanceCents} />
                       )}
                     </Td>
                     <Td align="right">
                       {statement.closingBalanceCents === null ? (
-                        <span className="text-muted-foreground">-</span>
+                        <span className="text-muted-foreground">—</span>
                       ) : (
                         <Money cents={statement.closingBalanceCents} />
                       )}
@@ -751,10 +751,10 @@ export default function BankStatementsPage() {
                       {formatDate(statement.uploadedAt)}
                     </Td>
                     <Td className="whitespace-nowrap text-xs text-muted-foreground">
-                      {statement.uploadedBy?.name ?? "-"}
+                      {statement.uploadedBy?.name ?? "—"}
                     </Td>
                     <Td align="right">
-                      <div onClick={(event) => event.stopPropagation()}>
+                      <div className="inline-flex" onClick={(event) => event.stopPropagation()}>
                         <RowActions label={`Open actions for ${statement.fileName}`}>
                           <DropdownMenuLabel>Statement actions</DropdownMenuLabel>
                           <DropdownMenuSeparator />
@@ -971,7 +971,7 @@ export default function BankStatementsPage() {
                 <p className="text-xs font-medium text-muted-foreground">Balance diff</p>
                 <p className="mt-1 text-sm font-medium">
                   {preview.balanceMismatchCents === null ? (
-                    <span className="text-muted-foreground">-</span>
+                    <span className="text-muted-foreground">—</span>
                   ) : (
                     <Money cents={preview.balanceMismatchCents} />
                   )}
@@ -1030,7 +1030,7 @@ export default function BankStatementsPage() {
                       <option value="">Choose an account</option>
                       {bankAccounts.map((account) => (
                         <option key={account.id} value={account.id}>
-                          {account.nickname} - {account.institution} ••••{account.last4}
+                          {account.nickname} · {account.institution} ••••{account.last4}
                         </option>
                       ))}
                     </Select>
@@ -1116,7 +1116,7 @@ export default function BankStatementsPage() {
         footer={<Button variant="secondary" onClick={closeDetail}>Close</Button>}
       >
         {detailLoading ? (
-          <LoadingBlock label="Loading transactions..." />
+          <LoadingBlock label="Loading transactions…" />
         ) : detailError ? (
           <Alert tone="error">{detailError}</Alert>
         ) : detail ? (
@@ -1134,7 +1134,7 @@ export default function BankStatementsPage() {
                 <p className="text-xs font-medium text-muted-foreground">Opening</p>
                 <p className="mt-1">
                   {detail.openingBalanceCents === null ? (
-                    <span className="text-muted-foreground">-</span>
+                    <span className="text-muted-foreground">—</span>
                   ) : (
                     <Money cents={detail.openingBalanceCents} />
                   )}
@@ -1144,7 +1144,7 @@ export default function BankStatementsPage() {
                 <p className="text-xs font-medium text-muted-foreground">Closing</p>
                 <p className="mt-1">
                   {detail.closingBalanceCents === null ? (
-                    <span className="text-muted-foreground">-</span>
+                    <span className="text-muted-foreground">—</span>
                   ) : (
                     <Money cents={detail.closingBalanceCents} />
                   )}
@@ -1258,7 +1258,7 @@ export default function BankStatementsPage() {
               type="checkbox"
               checked={accountForm.active}
               onChange={(e) => setAccountForm((f) => ({ ...f, active: e.target.checked }))}
-              className="size-4 accent-primary"
+              className="size-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
             Active account
           </label>

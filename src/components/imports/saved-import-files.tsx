@@ -66,7 +66,7 @@ export function SavedImportFiles({ companyId, kind, file, refreshKey = 0 }: {
       {files.length > 0 && (
         <details>
           <summary className="cursor-pointer py-1 text-sm font-medium">Import history · saved for review ({files.length})</summary>
-          <p className="pb-2 text-xs text-muted-foreground">These files are the stable handoff for rows that need review. Download, complete, then upload the corrected sheet.</p>
+          <p className="pb-2 text-xs text-muted-foreground">Download a saved file, fill in missing details, and upload it again.</p>
           <ul className="divide-y divide-border">
             {files.map(({ id, fileName, createdAt }) => (
               <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={id}>

@@ -374,7 +374,7 @@ export default function EmployeesPage() {
   const changeStatus = async (row: EmployeeRow, status: string) => {
     if (statusBusy) return;
     const action = status === "ACTIVE" ? "Reactivate" : status === "TERMINATED" ? "Terminate" : "Place on leave";
-    if (!window.confirm(`${action} — ${row.name}? Existing salary records will be retained.`)) return;
+    if (!window.confirm(`${action} ${row.name}? Existing salary records will be retained.`)) return;
     setStatusBusy(true);
     try {
       await api.patch(`/api/employees/${row.id}`, { status });
@@ -481,20 +481,20 @@ export default function EmployeesPage() {
       accessorFn: (r) => r.state ?? r.store?.state ?? "",
       header: "State",
       cell: ({ row }) => (
-        <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.state ?? row.original.store?.state ?? "-"}</span>
+        <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.state ?? row.original.store?.state ?? "—"}</span>
       ),
     },
     {
       id: "phone",
       accessorFn: (r) => r.phone ?? "",
       header: "Phone",
-      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{row.original.phone || "-"}</span>,
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{row.original.phone || "—"}</span>,
     },
     {
       id: "email",
       accessorFn: (r) => r.email ?? "",
       header: "Email",
-      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.email || "-"}</span>,
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.email || "—"}</span>,
     },
     {
       id: "store",
@@ -526,10 +526,10 @@ export default function EmployeesPage() {
           {row.original.salaryType === "HOURLY"
             ? row.original.hourlyRateCents != null
               ? `${formatCents(row.original.hourlyRateCents)}/hr`
-              : "-"
+              : "—"
             : row.original.fixedSalaryCents != null
               ? formatCents(row.original.fixedSalaryCents)
-              : "-"}
+              : "—"}
         </span>
       ),
     },
@@ -539,7 +539,7 @@ export default function EmployeesPage() {
       header: "Payment method",
       cell: ({ row }) => (
         <span className="whitespace-nowrap">
-          {row.original.paymentMethod ? PAYMENT_METHOD_LABELS[row.original.paymentMethod] ?? row.original.paymentMethod : "-"}
+          {row.original.paymentMethod ? PAYMENT_METHOD_LABELS[row.original.paymentMethod] ?? row.original.paymentMethod : "—"}
         </span>
       ),
     },
@@ -547,7 +547,7 @@ export default function EmployeesPage() {
       id: "bankName",
       accessorFn: (r) => r.bankName ?? "",
       header: "Bank",
-      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.bankName || "-"}</span>,
+      cell: ({ row }) => <span className="whitespace-nowrap text-xs text-muted-foreground">{row.original.bankName || "—"}</span>,
     },
     {
       id: "bankAccountLast4",
@@ -555,7 +555,7 @@ export default function EmployeesPage() {
       header: "Account",
       cell: ({ row }) => (
         <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-          {row.original.bankAccountLast4 ? `••••${row.original.bankAccountLast4}` : "-"}
+          {row.original.bankAccountLast4 ? `••••${row.original.bankAccountLast4}` : "—"}
         </span>
       ),
     },
@@ -566,14 +566,19 @@ export default function EmployeesPage() {
       cell: ({ row }) => {
         const status = row.original.bankVerification?.status;
         const label = status === "VERIFIED" ? "Verified" : status === "PENDING_EMPLOYEE" ? "Awaiting employee" : status === "PENDING_DEPOSIT" ? "Needs deposit" : "Not started";
-        return <span className={status === "VERIFIED" ? "whitespace-nowrap text-xs text-success" : "whitespace-nowrap text-xs text-muted-foreground"}>{label}</span>;
+        return (
+          <StatusBadge
+            status={status === "VERIFIED" ? "ACTIVE" : status === "PENDING_EMPLOYEE" || status === "PENDING_DEPOSIT" ? "PENDING" : "INACTIVE"}
+            label={label}
+          />
+        );
       },
     },
     {
       id: "employmentStartDate",
       accessorFn: (r) => toDateInput(r.employmentStartDate),
       header: "Start date",
-      cell: ({ row }) => <span className="text-xs tabular-nums">{toDateInput(row.original.employmentStartDate) || "-"}</span>,
+      cell: ({ row }) => <span className="text-xs tabular-nums">{toDateInput(row.original.employmentStartDate) || "—"}</span>,
     },
     {
       id: "documents",
@@ -604,7 +609,7 @@ export default function EmployeesPage() {
             {canManageSensitive && <DropdownMenuItem onSelect={() => void openVerification(row.original)}>Bank verification & records</DropdownMenuItem>}
           </RowActions>
         ) : (
-          <span className="text-xs text-muted-foreground">-</span>
+          <span className="text-xs text-muted-foreground">—</span>
         ),
     },
   ];
@@ -822,7 +827,7 @@ export default function EmployeesPage() {
             </Field>
             {canManageSensitive && (
               <section className="space-y-3 border-t border-border pt-4 sm:col-span-2">
-                <h3 className="text-sm font-semibold text-foreground">Private payroll details</h3>
+                <h3 className="text-sm font-medium text-foreground">Private payroll details</h3>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="SSN">
                     <Input autoComplete="off" value={form.ssn} onChange={(event) => setForm({ ...form, ssn: event.target.value })} />
@@ -890,17 +895,16 @@ export default function EmployeesPage() {
           {verificationBusy && <p className="text-xs text-muted-foreground">Loading employee records…</p>}
           <section className="space-y-3">
             <div>
-              <h3 className="text-sm font-semibold text-foreground">Bank verification</h3>
+              <h3 className="text-sm font-medium text-foreground">Bank verification</h3>
               <p className="mt-1 text-xs text-muted-foreground">
                 Current status: {verificationEmployee?.bankVerification?.status === "VERIFIED" ? "Verified" : verificationEmployee?.bankVerification?.status === "PENDING_EMPLOYEE" ? "Waiting for employee" : "Not verified"}
                 {verificationEmployee?.bankVerification?.sentAmountCents != null ? ` · Sent ${formatCents(verificationEmployee.bankVerification.sentAmountCents)}` : ""}
               </p>
             </div>
-            <h3 className="text-sm font-semibold">Uploaded documents</h3>
+            <h3 className="text-sm font-medium text-foreground">Uploaded documents</h3>
             {(verificationEmployee?.documents ?? []).length > 0 ? (
               <ul className="divide-y divide-border rounded-lg border border-border">
-                <h3 className="text-sm font-semibold">Uploaded documents</h3>
-            {(verificationEmployee?.documents ?? []).map((document) => (
+                {(verificationEmployee?.documents ?? []).map((document) => (
                   <li key={document.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
                     <span className="min-w-0 flex-1 basis-40 break-all text-xs text-foreground">{document.type.replaceAll("_", " ")} · {document.fileName}</span>
                     <Button type="button" variant="ghost" size="sm" onClick={() => downloadFile(`/api/employees/${verificationEmployee?.id}/documents/${document.id}`)}>Download</Button>
@@ -910,7 +914,7 @@ export default function EmployeesPage() {
                   </li>
                 ))}
               </ul>
-            ) : <p>No documents uploaded.</p>}
+            ) : <p className="text-xs text-muted-foreground">No documents uploaded</p>}
             {!(verificationEmployee?.documents ?? []).some(doc => doc.type === "BANK_PROOF") && <Alert tone="warning">A bank verification document is required before the microdeposit check can start.</Alert>}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <Field label="Microdeposit sent ($3.00–$4.00)" className="flex-1">
@@ -934,10 +938,10 @@ export default function EmployeesPage() {
           </section>
           <section className="space-y-3 border-t border-border pt-4">
             <div>
-              <h3 className="text-sm font-semibold text-foreground">Transcripts and review history</h3>
+              <h3 className="text-sm font-medium text-foreground">Transcripts and review history</h3>
               <p className="mt-1 text-xs text-muted-foreground">Private records are encrypted before storage and visible to authorized employee managers.</p>
             </div>
-            <Textarea value={privateNote} onChange={(event) => setPrivateNote(event.target.value)} maxLength={50_000} rows={4} placeholder="Paste the employee chat transcript or verification notes." />
+            <Textarea value={privateNote} onChange={(event) => setPrivateNote(event.target.value)} maxLength={50_000} rows={4} placeholder="Paste the employee chat transcript or verification notes" />
             <div className="flex justify-end">
               <Button type="button" variant="secondary" loading={privateNoteBusy} loadingLabel="Saving transcript…" disabled={!privateNote.trim()} onClick={() => void savePrivateNote()}>Save transcript</Button>
             </div>
@@ -945,7 +949,7 @@ export default function EmployeesPage() {
               <div className="max-h-64 space-y-3 overflow-y-auto rounded-lg border border-border p-3">
                 {privateNotes.map((note) => (
                   <article key={note.id} className="space-y-1 border-b border-border pb-3 last:border-0 last:pb-0">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{note.type === "CHAT_TRANSCRIPT" ? "Chat transcript" : "Note"} · {new Date(note.createdAt).toLocaleString()}</p>
+                    <p className="text-xs font-medium text-muted-foreground">{note.type === "CHAT_TRANSCRIPT" ? "Chat transcript" : "Note"} · {new Date(note.createdAt).toLocaleString()}</p>
                     <p className="whitespace-pre-wrap break-words text-xs leading-5 text-foreground">{note.content}</p>
                   </article>
                 ))}

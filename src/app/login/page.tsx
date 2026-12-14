@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Lock, Mail, Wallet } from "lucide-react";
+import { Lock, Mail, Wallet } from "lucide-react";
 import { api, formatApiError } from "@/lib/client";
 import { DEFAULT_BRAND_NAME } from "@/lib/branding";
 import { Alert, Button, Field, Input, toast } from "@/components/ui";
@@ -38,7 +38,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="login-page grid min-h-screen bg-background text-foreground lg:grid-cols-[1.05fr_1fr]">
+    <div className="login-page grid min-h-screen grid-cols-1 bg-background text-foreground lg:grid-cols-[1.05fr_1fr]">
       <div className="login-brand-panel hidden border-r border-sidebar-border bg-brand-panel text-brand-panel-foreground lg:flex lg:flex-col lg:justify-center lg:gap-20 lg:p-12">
         <div className="flex items-center gap-3 text-2xl font-semibold">
           <span className="flex size-12 items-center justify-center rounded-lg bg-primary text-primary-foreground">
@@ -67,11 +67,11 @@ export default function LoginPage() {
             {error && <Alert tone="error">{error}</Alert>}
             <Field label="Email or username">
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
+                <Mail className="pointer-events-none absolute left-0 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
                 <Input
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
-                  className="auth-form-input pl-9"
+                  className="auth-form-input pl-7"
                   placeholder="you@company.com"
                   autoComplete="username"
                   required
@@ -80,12 +80,12 @@ export default function LoginPage() {
             </Field>
             <Field label="Password">
               <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
+                <Lock className="pointer-events-none absolute left-0 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
                 <Input
                   type="password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  className="auth-form-input pl-9"
+                  className="auth-form-input pl-7"
                   placeholder="••••••••"
                   autoComplete="current-password"
                   required
@@ -107,7 +107,7 @@ export default function LoginPage() {
               </Link>
             </div>
             <Button type="submit" loading={loading} className="w-full">
-              Sign in <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
+              Sign in
             </Button>
           </form>
         </div>

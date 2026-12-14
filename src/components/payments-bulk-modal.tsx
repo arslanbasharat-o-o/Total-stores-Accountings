@@ -251,7 +251,13 @@ export function BulkPaymentsModal({
               <thead>
                 <tr>
                   <Th>
-                    <input type="checkbox" checked={allVisibleSelected} onChange={toggleAll} aria-label="Select all expenses" />
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleAll}
+                      aria-label="Select all expenses"
+                      className="size-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    />
                   </Th>
                   <Th>Store</Th>
                   <Th>Category</Th>
@@ -271,6 +277,7 @@ export function BulkPaymentsModal({
                         checked={Boolean(selected[p.id])}
                         onChange={(e) => setSelected((prev) => ({ ...prev, [p.id]: e.target.checked }))}
                         aria-label={`Select ${p.storeName} ${p.description}`}
+                        className="size-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       />
                     </Td>
                     <Td className="whitespace-nowrap text-xs font-medium">{p.storeName}</Td>
@@ -287,7 +294,7 @@ export function BulkPaymentsModal({
                         value={amounts[p.id] ?? ""}
                         onChange={(e) => setAmounts((prev) => ({ ...prev, [p.id]: e.target.value }))}
                         inputMode="decimal"
-                        className="h-8 text-xs"
+                        className="h-9 text-right text-xs tabular-nums"
                         aria-label={`Amount for ${p.storeName}`}
                       />
                     </Td>
@@ -296,7 +303,7 @@ export function BulkPaymentsModal({
                         value={refs[p.id] ?? ""}
                         onChange={(e) => setRefs((prev) => ({ ...prev, [p.id]: e.target.value }))}
                         placeholder="Optional ref"
-                        className="h-8 text-xs"
+                        className="h-9 text-xs"
                         aria-label={`Reference for ${p.storeName}`}
                       />
                     </Td>

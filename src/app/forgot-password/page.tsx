@@ -66,7 +66,7 @@ export default function ForgotPasswordPage() {
               setEmail(value);
               if (emailAttempted) setEmailError(isValidEmail(value) ? null : EMAIL_ERROR);
             }}
-            placeholder="you@company.com"
+            placeholder="name@example.com"
             required
           />
         </Field>

@@ -76,7 +76,7 @@ function SidebarNavLinks({
           if (!items.length) return null;
           return (
             <div key={section.title} className={cn("mb-1.5 border-t border-sidebar-border pt-1.5 first:border-0", section.title === "System" && "mt-auto")}>
-              <p className={cn("h-5 whitespace-nowrap pl-2 text-xs font-medium text-muted-foreground motion-safe:transition-opacity", collapsed && "opacity-0")} aria-hidden={collapsed || undefined}>
+              <p className={cn("h-5 whitespace-nowrap pl-3 text-xs font-medium text-muted-foreground motion-safe:transition-opacity", collapsed && "opacity-0")} aria-hidden={collapsed || undefined}>
                 {section.title}
               </p>
               <ul className="space-y-0.5">
@@ -180,14 +180,14 @@ function ScrollToTopButton({ hidden = false }: { hidden?: boolean }) {
           behavior: reduceMotion ? "auto" : "smooth",
         });
       }}
-      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex size-12 items-center justify-center rounded-full border border-primary/30 bg-card text-primary shadow-float transition-[transform,box-shadow,background-color] duration-150 ease-out hover:bg-primary/10 active:scale-[0.97] active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:animate-in motion-safe:fade-in sm:bottom-[calc(5.25rem+env(safe-area-inset-bottom))]"
+      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex size-12 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-float transition-[transform,box-shadow,background-color] duration-150 ease-out hover:bg-muted active:scale-[0.97] active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:animate-in motion-safe:fade-in sm:bottom-[calc(5.25rem+env(safe-area-inset-bottom))]"
       aria-label={label}
       title={label}
     >
       {goingToTop ? (
-        <ArrowUp className="size-5" strokeWidth={1.75} aria-hidden="true" />
+        <ArrowUp className="size-5" strokeWidth={1.5} aria-hidden="true" />
       ) : (
-        <ArrowDown className="size-5" strokeWidth={1.75} aria-hidden="true" />
+        <ArrowDown className="size-5" strokeWidth={1.5} aria-hidden="true" />
       )}
     </button>
   );
@@ -336,7 +336,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                     >
                       <Bell className="h-4 w-4" strokeWidth={1.5} />
                       {unreadNotifications > 0 && (
-                        <span className="absolute right-1 top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold leading-4 text-destructive-foreground">
+                        <span className="absolute right-1 top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-medium leading-4 text-destructive-foreground tabular-nums">
                           {unreadNotifications > 9 ? "9+" : unreadNotifications}
                         </span>
                       )}
@@ -346,15 +346,15 @@ function Shell({ children }: { children: React.ReactNode }) {
                     <div className="flex items-center justify-between gap-2 px-2 py-1">
                       <DropdownMenuLabel className="px-0">Notifications{unreadNotifications ? ` · ${unreadNotifications} unread` : ""}</DropdownMenuLabel>
                       {unreadNotifications > 0 && (
-                        <button type="button" onClick={() => void markAllNotificationsRead()} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                          <CheckCheck className="size-3.5" strokeWidth={1.75} />
+                        <button type="button" onClick={() => void markAllNotificationsRead()} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <CheckCheck className="size-3.5" strokeWidth={1.5} />
                           Mark all read
                         </button>
                       )}
                     </div>
                     <DropdownMenuSeparator />
                     {notifications.length === 0 ? (
-                      <p className="px-2 py-4 text-center text-xs text-muted-foreground">No open notifications.</p>
+                      <p className="px-2 py-4 text-center text-xs text-muted-foreground">No open notifications</p>
                     ) : (
                       <div className="max-h-80 overflow-y-auto">
                         {notifications.map((notification) => (
@@ -365,9 +365,9 @@ function Shell({ children }: { children: React.ReactNode }) {
                           >
                             <span className={`mt-1.5 size-2 shrink-0 rounded-full ${notification.readAt ? "bg-muted" : "bg-destructive"}`} />
                             <span className="min-w-0 flex-1">
-                              <span className="block text-xs font-semibold text-foreground">{notification.title}</span>
+                              <span className="block text-xs font-medium text-foreground">{notification.title}</span>
                               <span className="mt-1 block text-xs font-normal leading-5 text-muted-foreground">{notification.message}</span>
-                              <span className="mt-1 block text-[10px] font-normal text-muted-foreground">{notification.createdAt.slice(0, 10)}</span>
+                              <span className="mt-1 block text-xs font-normal text-muted-foreground tabular-nums">{notification.createdAt.slice(0, 10)}</span>
                             </span>
                           </DropdownMenuItem>
                         ))}
@@ -382,13 +382,13 @@ function Shell({ children }: { children: React.ReactNode }) {
                   <button
                     type="button"
                     onClick={toggleTheme}
-                    className="inline-flex size-11 items-center justify-center rounded-lg border border-primary/50 bg-primary/10 text-primary shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex size-11 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
                   >
                     {theme === "dark" ? (
-                      <Sun className="h-5 w-5" strokeWidth={1.8} />
+                      <Sun className="h-4 w-4" strokeWidth={1.5} />
                     ) : (
-                      <Moon className="h-5 w-5" strokeWidth={1.8} />
+                      <Moon className="h-4 w-4" strokeWidth={1.5} />
                     )}
                   </button>
                 </TooltipTrigger>
@@ -399,7 +399,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="inline-flex size-11 items-center justify-center rounded-full shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex size-11 items-center justify-center rounded-lg shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={`Account menu for ${user.name}`}
                   >
                     <span className="flex size-11 items-center justify-center rounded-lg bg-primary text-xs font-medium text-primary-foreground shadow-neu-inset">

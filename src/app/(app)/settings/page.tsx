@@ -238,13 +238,12 @@ export default function SettingsPage() {
         actions={
           showSave ? (
             <Button
-              size="sm"
               onClick={save}
               loading={saving}
               success={saveSuccess}
               successLabel="Settings saved"
             >
-              <Save className="size-4" strokeWidth={1.75} /> Save changes
+              <Save className="size-4" strokeWidth={1.5} /> Save changes
             </Button>
           ) : undefined
         }
@@ -367,8 +366,8 @@ export default function SettingsPage() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-4 p-4">
-              <div className="flex items-center gap-3">
-                <AlertTriangle className="size-4 shrink-0 text-danger" strokeWidth={1.75} />
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" strokeWidth={1.5} />
                 <div>
                   <p className="text-sm font-medium text-foreground">Clear business data</p>
                   <p className="text-xs text-muted-foreground">

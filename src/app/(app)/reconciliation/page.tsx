@@ -381,7 +381,7 @@ export default function ReconciliationPage() {
                     </Td>
                     <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{m.confidence}%</Td>
                     <Td className="max-w-[220px] text-xs text-muted-foreground">
-                      {m.scoreReasons && m.scoreReasons.length > 0 ? m.scoreReasons.slice(0, 2).join(", ") : "-"}
+                      {m.scoreReasons && m.scoreReasons.length > 0 ? m.scoreReasons.slice(0, 2).join(", ") : "—"}
                     </Td>
                     <Td>
                       <StatusBadge status={m.status} />
@@ -441,7 +441,7 @@ export default function ReconciliationPage() {
                   <tr key={t.id} className="hover:bg-muted/40">
                     <Td className="whitespace-nowrap text-xs">{formatDate(t.transactionDate)}</Td>
                     <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-                      {t.checkNumber ? `#${t.checkNumber}` : "-"}
+                      {t.checkNumber ? `#${t.checkNumber}` : "—"}
                     </Td>
                     <Td className="max-w-[300px] text-xs">
                       <span className="line-clamp-2 break-words hyphens-auto text-pretty text-foreground">{t.description}</span>
@@ -514,10 +514,10 @@ export default function ReconciliationPage() {
                         )}
                       </Td>
                       <Td className="text-xs text-muted-foreground">
-                        {e.store?.name ?? e.bankTransaction?.bankAccount?.nickname ?? "-"}
+                        {e.store?.name ?? e.bankTransaction?.bankAccount?.nickname ?? "—"}
                       </Td>
                       <Td className="whitespace-nowrap text-xs text-muted-foreground">{EXCEPTION_TYPE_LABELS[e.type] ?? e.type}</Td>
-                      <Td align="right">{e.amountCents ? formatCents(e.amountCents) : "-"}</Td>
+                      <Td align="right">{e.amountCents ? formatCents(e.amountCents) : "—"}</Td>
                       <Td><StatusBadge status={e.status} /></Td>
                       {hasPermission(user, PERMISSIONS.RECONCILIATION_APPROVE) && (
                         <Td align="right">

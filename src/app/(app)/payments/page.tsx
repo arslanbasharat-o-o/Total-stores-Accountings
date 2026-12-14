@@ -27,6 +27,7 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  EmptyState,
   Field,
   Input,
   LoadingBlock,
@@ -330,7 +331,7 @@ export default function PaymentsPage() {
       header: "Payee",
       cell: ({ row }) => (
         <span className="block max-w-[150px] truncate text-foreground" title={row.original.vendor ?? row.original.employee ?? undefined}>
-          {row.original.vendor ?? row.original.employee ?? "-"}
+          {row.original.vendor ?? row.original.employee ?? "—"}
         </span>
       ),
     },
@@ -340,7 +341,7 @@ export default function PaymentsPage() {
       header: "Store",
       cell: ({ row }) => (
         <span className="block max-w-[150px] truncate text-xs text-muted-foreground" title={[...new Set(row.original.allocations.map((a) => a.storeName))].join(", ") || undefined}>
-          {[...new Set(row.original.allocations.map((a) => a.storeName))].join(", ") || "-"}
+          {[...new Set(row.original.allocations.map((a) => a.storeName))].join(", ") || "—"}
         </span>
       ),
     },
@@ -351,7 +352,7 @@ export default function PaymentsPage() {
       cell: ({ row }) => (
         <span className="block max-w-[180px] truncate text-xs text-muted-foreground" title={row.original.allocations.length === 1 ? row.original.allocations[0].description : undefined}>
           {row.original.allocations.length === 0
-            ? "-"
+            ? "—"
             : row.original.allocations.length === 1
               ? row.original.allocations[0].description
               : `${row.original.allocations.length} expenses`}
@@ -545,118 +546,121 @@ export default function PaymentsPage() {
               title="Expenses to pay"
               action={<span className="text-xs font-medium text-muted-foreground tabular-nums">{openBills.length} shown</span>}
             />
-            <div className="border-b border-border px-5 py-4">
-              <FilterBar active={hasPayableFilters} onClear={clearPayableFilters}>
-                <FilterSearch
-                  value={payableSearch}
-                  onChange={setPayableSearch}
-                  placeholder="Search expenses"
-                  ariaLabel="Search expenses to pay"
-                />
-                <FilterDivider />
-                <StateStoreFilter
-                  stores={stores}
-                  state={payableStoreState}
-                  storeId={payableStoreId}
-                  onStateChange={setPayableStoreState}
-                  onStoreChange={setPayableStoreId}
-                />
-                <FilterDivider />
-                <OptionalPeriodPicker
-                  variant="pill"
-                  month={payableMonth}
-                  year={payableYear}
-                  from={payableDateFrom || undefined}
-                  to={payableDateTo || undefined}
-                  onChange={({ year: y, month: m, from, to }) => {
-                    setPayableYear(y);
-                    setPayableMonth(m);
-                    setPayableDateFrom(from ?? "");
-                    setPayableDateTo(to ?? "");
-                  }}
-                />
-                <FilterDivider />
-                <FilterPanel
-                  active={Boolean(payableCategoryId || payableStatus)}
-                  onClear={() => {
-                    setPayableCategoryId("");
-                    setPayableStatus("");
-                  }}
-                >
-                  <Select value={payableCategoryId} onChange={(e) => setPayableCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter expenses to pay by category">
-                    <option value="">All categories</option>
-                    {categories.map((category) => (
-                      <option key={category.id} value={category.id}>{category.name}</option>
-                    ))}
-                  </Select>
-                  <Select value={payableStatus} onChange={(e) => setPayableStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter expenses to pay by status">
-                    {OPEN_BILL_STATUS_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </Select>
-                </FilterPanel>
-              </FilterBar>
-            </div>
             {loading && !openBillsData ? (
               <LoadingBlock />
-            ) : openBills.length === 0 ? (
-              <div className="px-5 py-12 text-center text-sm text-muted-foreground">
-                <p>{hasPayableFilters ? "No expenses match these filters" : "No expenses are waiting to be paid"}</p>
-                {hasPayableFilters && <Button variant="secondary" className="mt-4" onClick={clearPayableFilters}>Clear filters</Button>}
-              </div>
             ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <thead>
+              <Table
+                toolbar={
+                  <FilterBar active={hasPayableFilters} onClear={clearPayableFilters}>
+                    <FilterSearch
+                      value={payableSearch}
+                      onChange={setPayableSearch}
+                      placeholder="Search expenses"
+                      ariaLabel="Search expenses to pay"
+                    />
+                    <FilterDivider />
+                    <StateStoreFilter
+                      stores={stores}
+                      state={payableStoreState}
+                      storeId={payableStoreId}
+                      onStateChange={setPayableStoreState}
+                      onStoreChange={setPayableStoreId}
+                    />
+                    <FilterDivider />
+                    <OptionalPeriodPicker
+                      variant="pill"
+                      month={payableMonth}
+                      year={payableYear}
+                      from={payableDateFrom || undefined}
+                      to={payableDateTo || undefined}
+                      onChange={({ year: y, month: m, from, to }) => {
+                        setPayableYear(y);
+                        setPayableMonth(m);
+                        setPayableDateFrom(from ?? "");
+                        setPayableDateTo(to ?? "");
+                      }}
+                    />
+                    <FilterDivider />
+                    <FilterPanel
+                      active={Boolean(payableCategoryId || payableStatus)}
+                      onClear={() => {
+                        setPayableCategoryId("");
+                        setPayableStatus("");
+                      }}
+                    >
+                      <Select value={payableCategoryId} onChange={(e) => setPayableCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter expenses to pay by category">
+                        <option value="">All categories</option>
+                        {categories.map((category) => (
+                          <option key={category.id} value={category.id}>{category.name}</option>
+                        ))}
+                      </Select>
+                      <Select value={payableStatus} onChange={(e) => setPayableStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter expenses to pay by status">
+                        {OPEN_BILL_STATUS_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>{option.label}</option>
+                        ))}
+                      </Select>
+                    </FilterPanel>
+                  </FilterBar>
+                }
+              >
+                <thead>
+                  <tr>
+                    <Th>Store</Th>
+                    <Th>Expense</Th>
+                    <Th>Category</Th>
+                    <Th>Due</Th>
+                    <Th align="right">Total</Th>
+                    <Th align="right">Remaining</Th>
+                    <Th>Status</Th>
+                    <Th align="right" className="w-16">Actions</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {openBills.length === 0 ? (
                     <tr>
-                      <Th>Store</Th>
-                      <Th>Expense</Th>
-                      <Th>Category</Th>
-                      <Th>Due</Th>
-                      <Th align="right">Total</Th>
-                      <Th align="right">Remaining</Th>
-                      <Th>Status</Th>
-        <Th align="right" className="w-16">Actions</Th>
+                      <td colSpan={8} className="p-0">
+                        <EmptyState
+                          title={hasPayableFilters ? "No expenses match these filters" : "No expenses are waiting to be paid"}
+                          action={hasPayableFilters ? <Button variant="secondary" onClick={clearPayableFilters}>Clear filters</Button> : undefined}
+                        />
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {openBills.map((bill) => (
-                      <tr key={bill.id} className="hover:bg-muted/40">
-                        <Td className="whitespace-nowrap text-xs font-medium text-foreground">{bill.storeName}</Td>
-                        <Td>
-                          <span className="block max-w-[260px] truncate text-foreground" title={bill.description}>{bill.description}</span>
-                        </Td>
-                        <Td className="whitespace-nowrap text-xs text-muted-foreground">{bill.category}</Td>
-                        <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{formatDate(bill.dueDate)}</Td>
-                        <Td align="right">
-                          {bill.hasAmount ? formatCents(bill.totalAmountCents) : <span className="text-xs text-muted-foreground">No amount</span>}
-                        </Td>
-                        <Td align="right" className="font-medium tabular-nums">{bill.hasAmount ? formatCents(bill.outstandingCents) : "-"}</Td>
-                        <Td><StatusBadge status={bill.status} /></Td>
-                        <Td align="right">
-                          <RowActions label={`Open actions for ${bill.storeName} expense`}>
-                            <DropdownMenuLabel>Expense actions</DropdownMenuLabel>
-                            <DropdownMenuSeparator />
-                            {bill.hasAmount && bill.outstandingCents > 0 && canCreate && (
-                              <DropdownMenuItem onSelect={() => { setPaymentForBillId(bill.id); setRecordOpen(true); }}>
-                                Record payment
-                              </DropdownMenuItem>
-                            )}
-                            {!bill.hasAmount && canEditPayables && (
-                              <DropdownMenuItem asChild>
-                                <Link href={`/payables?category=${encodeURIComponent(bill.categoryCode)}`}>Set expense amount</Link>
-                              </DropdownMenuItem>
-                            )}
-                            <DropdownMenuItem asChild>
-                              <Link href={`/payables?category=${encodeURIComponent(bill.categoryCode)}`}>Open expenses</Link>
+                  ) : openBills.map((bill) => (
+                    <tr key={bill.id} className="hover:bg-muted/40">
+                      <Td className="whitespace-nowrap text-xs font-medium text-foreground">{bill.storeName}</Td>
+                      <Td>
+                        <span className="block max-w-[260px] truncate text-foreground" title={bill.description}>{bill.description}</span>
+                      </Td>
+                      <Td className="whitespace-nowrap text-xs text-muted-foreground">{bill.category}</Td>
+                      <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{formatDate(bill.dueDate)}</Td>
+                      <Td align="right">
+                        {bill.hasAmount ? formatCents(bill.totalAmountCents) : <span className="text-xs text-muted-foreground">No amount</span>}
+                      </Td>
+                      <Td align="right" className="font-medium tabular-nums">{bill.hasAmount ? formatCents(bill.outstandingCents) : "—"}</Td>
+                      <Td><StatusBadge status={bill.status} /></Td>
+                      <Td align="right">
+                        <RowActions label={`Open actions for ${bill.storeName} expense`}>
+                          <DropdownMenuLabel>Expense actions</DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          {bill.hasAmount && bill.outstandingCents > 0 && canCreate && (
+                            <DropdownMenuItem onSelect={() => { setPaymentForBillId(bill.id); setRecordOpen(true); }}>
+                              Record payment
                             </DropdownMenuItem>
-                          </RowActions>
-                        </Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-              </div>
+                          )}
+                          {!bill.hasAmount && canEditPayables && (
+                            <DropdownMenuItem asChild>
+                              <Link href={`/payables?category=${encodeURIComponent(bill.categoryCode)}`}>Set expense amount</Link>
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem asChild>
+                            <Link href={`/payables?category=${encodeURIComponent(bill.categoryCode)}`}>Open expenses</Link>
+                          </DropdownMenuItem>
+                        </RowActions>
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
             )}
           </Card>
         </>
