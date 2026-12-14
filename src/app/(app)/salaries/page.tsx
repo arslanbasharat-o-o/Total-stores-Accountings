@@ -492,9 +492,9 @@ export default function SalariesPage() {
               <FilterDivider />
               <FilterPanel active={Boolean(periodIndex)} onClear={() => setPeriodIndex("")}>
                 <Select value={String(periodIndex)} onChange={(e) => setPeriodIndex(e.target.value ? Number(e.target.value) : "")} className="h-10 w-auto text-sm" aria-label="Filter by salary pay period">
-                  <option value="">Both pay periods</option>
+                  <option value="">Both halves of the month</option>
                   <option value="1">1–15 · due 16th</option>
-                  <option value="2">16–end · due 1st</option>
+                  <option value="2">16–month end · due next 1st</option>
                 </Select>
               </FilterPanel>
               <FilterDivider />
@@ -973,7 +973,7 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
               }}
             >
               <option value="1">1–15 · due 16th</option>
-              <option value="2">16–end · due 1st</option>
+              <option value="2">16–month end · due next 1st</option>
             </Select>
           </Field>
           <Field label="Salary file (.xlsx / .csv)">

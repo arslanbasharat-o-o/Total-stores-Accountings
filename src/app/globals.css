@@ -241,3 +241,7 @@ a {
   }
 
 }
+
+th[draggable="true"] { cursor: grab; }
+th[draggable="true"]:active { cursor: grabbing; }
+th[draggable="true"] button { vertical-align: middle; }

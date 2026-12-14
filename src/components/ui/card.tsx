@@ -19,8 +19,8 @@ export function CardHeader({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
-      <h2 className="line-clamp-2 min-w-0 flex-1 text-balance text-base font-medium leading-[1.25] text-card-foreground">{title}</h2>
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+      <h2 className="line-clamp-2 min-w-0 flex-1 basis-36 text-balance text-base font-medium leading-[1.25] text-card-foreground">{title}</h2>
       {action}
     </div>
   );
@@ -34,11 +34,11 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-      <div className="min-w-0 flex-1">
+    <div className="mb-6 flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
+      <div className="min-w-0 flex-1 sm:basis-44">
         <h1 className="page-title line-clamp-2 text-balance font-medium text-foreground">{title}</h1>
       </div>
-      {actions && <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">{actions}</div>}
+      {actions && <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 [&>div]:max-w-full sm:w-auto sm:justify-end">{actions}</div>}
     </div>
   );
 }

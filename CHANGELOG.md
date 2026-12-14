@@ -4,6 +4,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Reorder table columns, manage employee status and documents, separate unpaid salaries from blank periods, and carry rent forward on monthly views.
+
 ### Added
 
 - Add catalog descriptions and item-only store supply requests without unit counts or quantity estimates.

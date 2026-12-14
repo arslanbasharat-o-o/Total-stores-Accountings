@@ -185,15 +185,16 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
     <main className="min-h-screen bg-background px-4 py-8 sm:px-6">
       <div className="mx-auto w-full max-w-2xl space-y-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Employee details</p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">Complete your employee details</h1>
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Employee onboarding</p>
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">Complete your profile</h1>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">Store: {data.employee.storeName ?? "Not assigned"} · Link expires {new Date(data.expiresAt).toLocaleDateString()}.</p>
         </div>
         <Card>
           <form onSubmit={submit} className="space-y-5 p-5 sm:p-6">
             {error && <Alert tone="error">{error}</Alert>}
             <Alert tone="info">Use the first and last name from your invitation. Bank proof is required when you enter new bank details. Identity details and documents can be skipped if unavailable.</Alert>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid items-start gap-4 sm:grid-cols-2">
+              <h2 className="border-b border-border pb-2 text-base font-semibold sm:col-span-2">Personal details</h2>
               <Field label="First name">
                 <Input value={form.firstName} onChange={(event) => update("firstName", event.target.value)} autoComplete="given-name" required />
               </Field>
@@ -209,6 +210,7 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
               <Field label="Address" className="sm:col-span-2">
                 <Input value={form.address} onChange={(event) => update("address", event.target.value)} autoComplete="street-address" required />
               </Field>
+              <h2 className="border-b border-border pb-2 text-base font-semibold sm:col-span-2">Pay and Zelle details</h2>
               <Field label="Salary type">
                 <Select value={form.salaryType} onChange={(event) => update("salaryType", event.target.value)}>
                   <option value="FIXED">Fixed</option>
@@ -224,8 +226,8 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
               <Field label="Bank name">
                 <Input value={form.bankName} onChange={(event) => update("bankName", event.target.value)} autoComplete="organization" />
               </Field>
-              <Field label="Zelle details" hint="Email address or phone number">
-                <Input value={form.zelleDetails} onChange={(event) => update("zelleDetails", event.target.value)} autoComplete="off" />
+              <Field label="Zelle email or phone">
+                <Input placeholder="Email or mobile registered with Zelle" value={form.zelleDetails} onChange={(event) => update("zelleDetails", event.target.value)} autoComplete="off" />
               </Field>
               <Field label="New bank account number" hint={data.employee.bankAccountLast4 ? `Current ending in ••••${data.employee.bankAccountLast4}` : "Leave blank if not used"}>
                 <Input type="password" autoComplete="new-password" value={form.bankAccount} onChange={(event) => update("bankAccount", event.target.value)} />
@@ -233,6 +235,7 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
               <Field label="New bank routing number" hint="Leave blank if not used">
                 <Input type="password" autoComplete="new-password" value={form.bankRouting} onChange={(event) => update("bankRouting", event.target.value)} />
               </Field>
+              <h2 className="border-b border-border pb-2 text-base font-semibold sm:col-span-2">Identity · optional</h2>
               <Field label="SSN" hint="Optional when unavailable">
                 <Input autoComplete="off" value={form.ssn} onChange={(event) => update("ssn", event.target.value)} />
               </Field>

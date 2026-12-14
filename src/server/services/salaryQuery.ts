@@ -164,6 +164,8 @@ export async function listSalaryRecords(
       : workingHoursHundredths / 100,
   }));
 
+  if (statusFilter === "UNPAID") return mappedRecords.filter(row =>
+    row.payable ? row.payable.totalAmountCents > row.payable.paidCents : row.status !== "PAID" && row.netSalaryCents > 0);
   if (requestedPeriods.length === 0) return mappedRecords;
 
   const firstPeriod = requestedPeriods[0];
@@ -176,7 +178,7 @@ export async function listSalaryRecords(
         { storeAssignments: { some: { store: { companyId: filters.companyId } } } },
       ],
     },
-    { status: { not: "TERMINATED" } },
+    { status: "ACTIVE" },
     { employmentStartDate: { lte: lastPeriod.end } },
     { OR: [{ employmentEndDate: null }, { employmentEndDate: { gte: firstPeriod.start } }] },
   ];
@@ -292,7 +294,7 @@ export async function listSalaryRecords(
         if (!storeIsAvailableForPeriod(store, period)) continue;
         const key = `${employee.id}:${store.id}:${period.year}:${period.month}:${period.periodIndex}`;
         if (existingKeys.has(key) || legacyMonthlyKeys.has(`${employee.id}:${store.id}:${period.year}:${period.month}`)) continue;
-        if (statusFilter && statusFilter !== "UNPAID") continue;
+        if (statusFilter) continue;
         if (filters.storeId && store.id !== filters.storeId) continue;
         if (filters.storeState === "__unassigned__" && store.state) continue;
         if (filters.storeState && filters.storeState !== "__unassigned__" && !stateNamesForFilter(filters.storeState).some((state) => state.toLowerCase() === (store.state ?? "").toLowerCase())) continue;

@@ -1,5 +1,6 @@
 "use client";
 
+import { useColumnOrder } from "./column-order";
 import * as React from "react";
 import {
   flexRender,
@@ -41,10 +42,13 @@ export function DataTable<TData>({
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
 
+  const ids = columns.map((col, i) => col.id ?? ("accessorKey" in col ? String(col.accessorKey).replaceAll(".", "_") : typeof col.header === "string" ? col.header : String(i)));
+  const { order, header: dragHeader } = useColumnOrder(ids);
+  const columnOrder = order.map(i => ids[i]);
   const table = useReactTable({
     data,
     columns,
-    state: { sorting, columnVisibility },
+    state: { sorting, columnVisibility, columnOrder },
     onSortingChange: setSorting,
     onColumnVisibilityChange: setColumnVisibility,
     getCoreRowModel: getCoreRowModel(),
@@ -85,6 +89,7 @@ export function DataTable<TData>({
                     return (
                       <th
                         key={header.id}
+                        {...dragHeader(ids.indexOf(header.column.id))}
                         scope="col"
                         aria-sort={
                           sorted === "asc"
@@ -94,7 +99,7 @@ export function DataTable<TData>({
                               : undefined
                         }
                         className={cn(
-                          "whitespace-nowrap border-b border-r border-border bg-muted/50 px-5 py-3.5 text-sm font-medium text-muted-foreground last:border-r-0",
+                          "whitespace-nowrap border-b border-r border-border bg-muted/50 px-4 py-2.5 align-middle text-sm font-medium text-muted-foreground last:border-r-0",
                           meta?.align === "right" && "text-right",
                           meta?.align === "center" && "text-center",
                           stickyFirstColumn && headerIndex === 0 && "sticky left-0 z-20 bg-muted/90 shadow-[1px_0_0_hsl(var(--border))]",
@@ -106,7 +111,7 @@ export function DataTable<TData>({
                             type="button"
                             onClick={header.column.getToggleSortingHandler()}
                             className={cn(
-                              "inline-flex min-h-10 items-center gap-1 rounded-md px-1 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              "inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                               meta?.align === "right" && "flex-row-reverse",
                             )}
                           >
@@ -143,7 +148,7 @@ export function DataTable<TData>({
                       <td
                         key={cell.id}
                         className={cn(
-                          "border-b border-r border-border/70 px-5 py-4 align-middle text-card-foreground last:border-r-0",
+                          "border-b border-r border-border/70 px-4 py-2.5 align-middle text-card-foreground last:border-r-0",
                           meta?.align === "right" && "text-right tabular-nums",
                           meta?.align === "center" && "text-center",
                           stickyFirstColumn && cellIndex === 0 && "sticky left-0 z-10 bg-card shadow-[1px_0_0_hsl(var(--border))]",

@@ -1,5 +1,6 @@
 "use client";
 
+import { useColumnOrder, orderRows } from "./column-order";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { formatCents } from "@/lib/money";
@@ -193,12 +194,13 @@ export function Table({
 }) {
   const tableId = React.useId();
   const columnLabels = tableHeaderLabels(children);
+  const layout = useColumnOrder(columnLabels);
   const signature = columnLabels.join("\u001f");
   const [visibility, setVisibility] = React.useState<{ signature: string; hidden: Set<number> }>({ signature: "", hidden: new Set() });
   const hidden = visibility.signature === signature ? visibility.hidden : new Set<number>();
   const selector = `table[data-column-visibility-id="${tableId}"]`;
   const hiddenRules = [...hidden].map((index) => {
-    const column = index + 1;
+    const column = layout.order.indexOf(index) + 1;
     return `${selector} > thead tr > :nth-child(${column}):not([colspan]), ${selector} > tbody tr > :nth-child(${column}):not([colspan]), ${selector} > tfoot tr > :nth-child(${column}):not([colspan]) { display: none !important; }`;
   }).join("\n");
 
@@ -226,7 +228,7 @@ export function Table({
       )}
       {hiddenRules && <style>{hiddenRules}</style>}
       <div className={cn("overflow-x-auto", scrollClassName)}>
-        <table data-column-visibility-id={tableId} className={cn("w-full min-w-[900px] border-collapse text-left text-sm", className)}>{children}</table>
+        <table data-column-visibility-id={tableId} className={cn("w-full min-w-[900px] border-collapse text-left text-sm", className)}>{orderRows(children, layout)}</table>
       </div>
     </div>
   );
@@ -237,7 +239,8 @@ export function Th({
   className,
   align = "left",
   columnLabel,
-}: {
+  ...drag
+}: React.HTMLAttributes<HTMLTableCellElement> & {
   children?: React.ReactNode;
   className?: string;
   align?: "left" | "right";
@@ -245,10 +248,11 @@ export function Th({
 }) {
   return (
     <th
+      {...drag}
       scope="col"
       aria-label={columnLabel}
       className={cn(
-        "whitespace-nowrap border-b border-r border-border bg-muted/50 px-5 py-3.5 text-sm font-medium text-muted-foreground last:border-r-0",
+        "whitespace-nowrap border-b border-r border-border bg-muted/50 px-4 py-2.5 align-middle text-sm font-medium text-muted-foreground last:border-r-0",
         align === "right" && "text-right",
         className,
       )}
@@ -270,7 +274,7 @@ export function Td({
   return (
     <td
       className={cn(
-        "border-b border-r border-border/70 px-5 py-4 align-middle text-card-foreground last:border-r-0",
+        "border-b border-r border-border/70 px-4 py-2.5 align-middle text-card-foreground last:border-r-0",
         align === "right" && "text-right tabular-nums",
         className,
       )}

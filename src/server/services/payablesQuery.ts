@@ -3,9 +3,9 @@ import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { accessibleStoreFilter, canAccessStore, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
-import { periodEnd, periodLabel, periodStart } from "@/lib/dates";
+import { dueDateFor, periodEnd, periodLabel, periodStart } from "@/lib/dates";
 import { derivePayableStatus } from "@/lib/status";
-import { awaitingClearanceCents, outstandingCents } from "@/server/services/payables";
+import { createPayable, awaitingClearanceCents, outstandingCents } from "@/server/services/payables";
 import { assertCompanyAccess } from "@/server/access";
 import { stateNamesForFilter } from "@/lib/us-states";
 import { decryptPrivateField, privateFieldEncryptionAvailable } from "@/server/security/private-fields";
@@ -392,7 +392,13 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
       }))
     : [];
   const rows = [...mapped, ...draftRows];
-  const statusFiltered = filters.status
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const statusFiltered = filters.status === "UPCOMING"
+    ? rows.filter(row => row.outstandingCents > 0 && row.dueDate >= today)
+    : filters.status === "UNPAID" && requestedCategory?.code === "RENT"
+    ? rows.filter(row => row.outstandingCents > 0)
+    : filters.status
     ? rows.filter((row) => row.status === filters.status || row.paymentStatus === filters.status || row.bankStatus === filters.status)
     : rows;
 
@@ -466,4 +472,44 @@ export async function getPayableDetail(user: AuthUser, payableId: string) {
     outstandingCents: outstandingCents(payable),
     awaitingClearanceCents: awaitingClearanceCents(payable),
   };
+}
+
+export async function ensureMonthlyRent(user: AuthUser, companyId: string, year: number, month: number) {
+  assertCompanyAccess(user, companyId);
+  const now = new Date();
+  const offset = (year - now.getFullYear()) * 12 + month - now.getMonth() - 1;
+  if (offset < 0 || offset > 1) return;
+  const category = await prisma.expenseCategory.findFirst({ where: { code: "RENT", active: true } });
+  if (!category) return;
+  const categoryId = category.id;
+  const start = periodStart(year, month);
+  const end = periodEnd(year, month);
+  const stores = await prisma.store.findMany({
+    where: { companyId, ...storeScope(user), status: "ACTIVE",
+      payables: { none: { categoryId, billingYear: year, billingMonth: month } } },
+    select: { id: true, name: true, openingDate: true, closingDate: true, status: true, createdAt: true,
+      businessProfile: { select: { rentAmountCents: true } },
+      recurring: { where: { categoryId, active: true, startDate: { lte: end }, OR: [{ endDate: null }, { endDate: { gte: start } }] },
+        select: { dueDay: true, defaultAmountCents: true, frequency: true } },
+      payables: { where: { categoryId, cancelledAt: null, hasAmount: true,
+        OR: [{ billingYear: { lt: year } }, { billingYear: year, billingMonth: { lt: month } }] },
+        orderBy: [{ billingYear: "desc" }, { billingMonth: "desc" }], take: 1,
+        select: { dueDate: true, originalAmountCents: true } },
+    },
+  });
+  for (const store of stores) {
+    if (!storeIsAvailableForPeriod(store, { start, end })) continue;
+    const schedule = store.recurring[0];
+    if (schedule && schedule.frequency !== "MONTHLY") continue;
+    const previous = store.payables[0];
+    const amountCents = store.businessProfile?.rentAmountCents ?? schedule?.defaultAmountCents ?? previous?.originalAmountCents;
+    if (!amountCents) continue;
+    try {
+      await createPayable(user, { companyId, storeId: store.id, categoryId, billingYear: year, billingMonth: month,
+        amountCents, dueDate: dueDateFor(year, month, schedule?.dueDay ?? previous?.dueDate.getDate() ?? 1),
+        description: `${periodLabel(year, month)} rent - ${store.name}` });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === "duplicate_rent")) throw error;
+    }
+  }
 }

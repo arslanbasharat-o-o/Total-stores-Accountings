@@ -31,3 +31,5 @@ export function useApp(): AppState {
   if (!context) throw new Error("useApp must be used inside AppProviders");
   return context;
 }
+
+export function usePreferenceOwner() { return React.useContext(AppContext)?.user.id ?? "guest"; }

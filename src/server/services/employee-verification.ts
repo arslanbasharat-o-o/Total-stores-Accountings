@@ -145,7 +145,7 @@ async function findValidVerificationLink(tx: BankVerificationTransaction, token:
     },
   });
   if (!link || link.usedAt || link.expiresAt <= new Date()) throw new ApiError(404, "This bank verification link is invalid or expired", "invalid_link");
-  if (link.employee.status === "TERMINATED") throw new ApiError(409, "This employee is no longer active", "inactive_employee");
+  if (link.employee.status !== "ACTIVE") throw new ApiError(409, "This employee is no longer active", "inactive_employee");
   if (link.verification.status !== "PENDING_EMPLOYEE") throw new ApiError(409, "This bank verification is no longer active", "inactive_verification");
   return link;
 }
