@@ -8,7 +8,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 | --- | --- | --- | --- |
 | Overview | **Dashboard** | `/dashboard` | Period totals, recorded payments, pending-by-category cards (`Rent`, `Electricity`, `Internet`, `Salaries`, active categories), payment progress, attention queue, and charts. |
 | Overview | **Reports** | `/reports` | Expenses report, aging, expense matrix, store profile, comparison, and clean PDF/XLSX exports. |
-| Expenses | **Rent** | `/payables?category=RENT` | Rent records with dedicated Store, Landlord, Landlord Contact, Landlord Bank, Bank Account, Routing, Other Info, Period, Due, Total, Paid, and Remaining columns; updates to store monthly rent automatically sync to active fixed templates and open unpaid current/future rent records. |
+| Expenses | **Rent** | `/payables?category=RENT` | Rent records with dedicated Store, Landlord, Landlord Contact, Landlord Bank, Bank Account, Routing, Period, Due, Total, Paid, and Remaining columns; additional landlord information remains available in each record's details. Updates to store monthly rent automatically sync to active fixed templates and open unpaid current/future rent records. |
 | Expenses | **Electricity** | `/payables?category=ELECTRICITY` | Electricity records with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
 | Expenses | **Internet** | `/payables?category=INTERNET` | Internet records with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
 | Expenses | **Salaries** | `/salaries` | Add individual salary records manually, upload payroll spreadsheets (`.xlsx`/`.csv`) with AI-assisted parsing, edit unpaid salaries, manage chargebacks, and record salary payments with period-filtered totals. |
@@ -34,7 +34,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 
 ### Expenses (`/payables` — Rent, Electricity, Internet, All expenses, Schedules)
 - **Tabs**: `Rent`, `Electricity`, `Internet`, `Salaries`, and **Schedules** (managing recurring templates and "Create monthly expenses"). Selecting another category or "All categories" displays generic expense columns.
-- **Rent table columns**: `Store`, `Landlord`, `Landlord contact`, `Landlord bank`, `Landlord bank account`, `Routing`, `Other info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
+- **Rent table columns**: `Store`, `Landlord`, `Landlord contact`, `Landlord bank`, `Landlord bank account`, `Routing`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`. Additional landlord information remains available in the record details.
 - **Electricity / Internet table columns**: `Store`, `Provider`, `Account #`, `Login / Info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
 - **All / other expense table columns**: `Store`, `Category`, `Landlord / Payee`, `Bank / Account`, `Other info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
 
