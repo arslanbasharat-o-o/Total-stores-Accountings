@@ -9,6 +9,7 @@ import { awaitingClearanceCents, outstandingCents } from "@/server/services/paya
 import { assertCompanyAccess } from "@/server/access";
 import { stateNamesForFilter } from "@/lib/us-states";
 import { decryptPrivateField, privateFieldEncryptionAvailable } from "@/server/security/private-fields";
+import { storeIsAvailableForPeriod } from "@/server/services/store-period";
 
 interface StorePayeeSummary {
   landlordCompany: string | null;
@@ -145,12 +146,6 @@ function requestedBillingPeriods(filters: Pick<PayableListFilters, "year" | "mon
     }];
   }
   return [];
-}
-
-function storeIsActiveForPeriod(store: { openingDate: Date | null; closingDate: Date | null }, period: BillingPeriod) {
-  if (store.openingDate && store.openingDate > period.end) return false;
-  if (store.closingDate && store.closingDate < period.start) return false;
-  return true;
 }
 
 function matchesDraftSearch(search: string | undefined, values: (string | null | undefined)[]) {
@@ -299,10 +294,10 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
     ? await prisma.store.findMany({
         where: {
           companyId: filters.companyId,
-          status: { not: "CLOSED" },
+          status: { in: ["ACTIVE", "CLOSED"] },
           ...storeScope(user, filters.storeId, filters.storeState),
         },
-        select: { id: true, code: true, name: true, openingDate: true, closingDate: true },
+        select: { id: true, code: true, name: true, status: true, openingDate: true, closingDate: true, createdAt: true },
         orderBy: { code: "asc" },
       })
     : [];
@@ -353,7 +348,7 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
   const existingKeys = new Set(all.map((payable) => `${payable.storeId}:${payable.categoryId}:${payable.billingYear}:${payable.billingMonth}`));
   const draftRows = requestedCategory && requestedPeriods.length
     ? draftStores.flatMap((store) => requestedPeriods.flatMap((period) => {
-        if (!storeIsActiveForPeriod(store, period)) return [];
+        if (!storeIsAvailableForPeriod(store, period)) return [];
         const key = `${store.id}:${requestedCategory.id}:${period.year}:${period.month}`;
         if (existingKeys.has(key)) return [];
         const fields = payeeFields(requestedCategory.code, payeeMap.get(store.id) ?? null, null, null, null);

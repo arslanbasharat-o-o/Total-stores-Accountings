@@ -51,6 +51,7 @@ interface StoreRow {
   managerName: string | null;
   manager?: { name: string } | null;
   openingDate: string | null;
+  closingDate: string | null;
   notes: string | null;
   _count: { employees: number; payables: number };
 }
@@ -68,6 +69,7 @@ interface StoreFormState {
   status: string;
   currency: string;
   openingDate: string;
+  closingDate: string;
   notes: string;
   businessDetails: StoreBusinessDetailsForm;
 }
@@ -163,6 +165,7 @@ function emptyForm(currency: string): StoreFormState {
     status: "ACTIVE",
     currency,
     openingDate: "",
+    closingDate: "",
     notes: "",
     businessDetails: { ...EMPTY_BUSINESS_DETAILS },
   };
@@ -182,6 +185,7 @@ function formFromRow(row: StoreRow): StoreFormState {
     status: row.status,
     currency: row.currency ?? "USD",
     openingDate: toDateInput(row.openingDate),
+    closingDate: toDateInput(row.closingDate),
     notes: row.notes ?? "",
     businessDetails: { ...EMPTY_BUSINESS_DETAILS },
   };
@@ -203,8 +207,10 @@ export default function StoresPage() {
 
   const [open, setOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<StoreRow | null>(null);
+  const [archiveTarget, setArchiveTarget] = React.useState<StoreRow | null>(null);
   const [form, setForm] = React.useState<StoreFormState>(() => emptyForm("USD"));
   const [saving, setSaving] = React.useState(false);
+  const [archiving, setArchiving] = React.useState(false);
   const [verifying, setVerifying] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
   const [emailError, setEmailError] = React.useState<string | null>(null);
@@ -310,6 +316,7 @@ export default function StoresPage() {
         status: form.status,
         currency: form.currency.trim() || "USD",
         openingDate: form.openingDate || null,
+        closingDate: form.status === "CLOSED" ? form.closingDate || toDateInput(new Date()) : null,
         notes: form.notes.trim(),
         ...(canManageDetails && (businessDetails === "ready" || !editing) ? { businessDetails: form.businessDetails } : {}),
       };
@@ -330,6 +337,27 @@ export default function StoresPage() {
       toast.error(msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const archiveStore = async () => {
+    if (!archiveTarget || archiving) return;
+    setArchiving(true);
+    setError(null);
+    try {
+      await api.patch(`/api/stores/${archiveTarget.id}`, {
+        status: "CLOSED",
+        closingDate: toDateInput(new Date()),
+      });
+      toast.success(`${archiveTarget.name} closed`);
+      setArchiveTarget(null);
+      await load();
+    } catch (err) {
+      const message = formatApiError(err);
+      setError(message);
+      toast.error(message);
+    } finally {
+      setArchiving(false);
     }
   };
 
@@ -449,6 +477,14 @@ export default function StoresPage() {
             <DropdownMenuLabel>Store actions</DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => openEdit(row.original)}>Edit store</DropdownMenuItem>
+          {row.original.status !== "CLOSED" && (
+            <DropdownMenuItem
+              onSelect={() => setArchiveTarget(row.original)}
+              className="text-danger focus:bg-destructive/10 focus:text-danger"
+            >
+              Close store
+            </DropdownMenuItem>
+          )}
           </RowActions>
         ) : (
           <span className="text-xs text-muted-foreground">-</span>
@@ -615,7 +651,19 @@ export default function StoresPage() {
                 />
               </Field>
               <Field label="Status">
-                <Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+                <Select
+                  value={form.status}
+                  onChange={(event) => {
+                    const status = event.target.value;
+                    setForm((current) => ({
+                      ...current,
+                      status,
+                      closingDate: status === "CLOSED"
+                        ? current.closingDate || toDateInput(new Date())
+                        : "",
+                    }));
+                  }}
+                >
                   {STORE_STATUS_OPTIONS.map((status) => (
                     <option key={status.value} value={status.value}>
                       {status.label}
@@ -623,6 +671,22 @@ export default function StoresPage() {
                   ))}
                 </Select>
               </Field>
+              <Field label="Opening date" hint="Defaults to when this store was added">
+                <Input
+                  type="date"
+                  value={form.openingDate}
+                  onChange={(event) => setForm({ ...form, openingDate: event.target.value })}
+                />
+              </Field>
+              {form.status === "CLOSED" && (
+                <Field label="Closing date">
+                  <Input
+                    type="date"
+                    value={form.closingDate}
+                    onChange={(event) => setForm({ ...form, closingDate: event.target.value })}
+                  />
+                </Field>
+              )}
             </div>
             <Field label="Address line 1" className="sm:col-span-2">
               <Input value={form.addressLine1} onChange={(event) => setForm({ ...form, addressLine1: event.target.value })} />
@@ -775,6 +839,31 @@ export default function StoresPage() {
             </section>
           )}
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(archiveTarget)}
+        onClose={() => !archiving && setArchiveTarget(null)}
+        title={`Close ${archiveTarget?.name ?? "store"}?`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setArchiveTarget(null)} disabled={archiving}>
+              Keep store
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void archiveStore()}
+              loading={archiving}
+              loadingLabel="Closing…"
+            >
+              Close store
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm leading-6 text-muted-foreground">
+          Historical salary, expense, and supply records stay available. The store stops getting new monthly entry rows after its closing month.
+        </p>
       </Modal>
     </div>
   );

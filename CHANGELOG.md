@@ -65,6 +65,9 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ### Fixed
 
+- Save inline text and amount edits on blur, select the existing value when editing, keep failed edits open for correction, and accept zero-value salary components and net pay.
+- Keep monthly rent, utility, and salary draft rows within each store's opening and closing dates while retaining saved records for closed stores; add audited store closure and reversible supply archiving without deleting linked history.
+- Remove the Rent table's redundant Other info column and the duplicate core expense tabs, leaving Schedules available and custom categories selectable through the filter.
 - Show active stores across selected expense months and create the payable on the first inline amount entry, including date-range filters.
 - Return fully reversed salary payables to **Expenses to pay** with their outstanding balance, while keeping the payment reversal visible in history.
 - Fix **Dashboard** and **Payments** KPI cards to include payments recorded and cash/bank confirmed within the selected period across all pages rather than truncating at page 1 or showing `$0` when payments settle prior-period items, and add filtered **Paid** / **Remaining** cards on **Salaries**.

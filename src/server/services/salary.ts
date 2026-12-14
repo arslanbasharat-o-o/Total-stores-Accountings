@@ -1437,8 +1437,8 @@ export async function createManualSalaries(
     if (netSalaryCents === null) {
       netSalaryCents = (regularCents ?? 0) + overtimeCents + bonusCents + commissionCents - chargebackCents - deductionsCents;
     }
-    if (netSalaryCents === null || !Number.isSafeInteger(netSalaryCents) || netSalaryCents <= 0 || netSalaryCents > MAX_AMOUNT_CENTS) {
-      throw new ApiError(400, `${rowLabel}Net salary payable must be greater than $0.00`, "invalid_amount");
+    if (netSalaryCents === null || !Number.isSafeInteger(netSalaryCents) || netSalaryCents < 0 || netSalaryCents > MAX_AMOUNT_CENTS) {
+      throw new ApiError(400, `${rowLabel}Net salary payable cannot be negative`, "invalid_amount");
     }
 
     let dueDate = periodEnd(periodYear, periodMonth);
@@ -1491,7 +1491,7 @@ export async function createManualSalaries(
       const extra = approvedCents - (row.chargebackCents ?? 0);
       row.chargebackCents = approvedCents;
       row.netSalaryCents -= extra;
-      if (row.netSalaryCents <= 0) {
+      if (row.netSalaryCents < 0) {
         throw new ApiError(
           400,
           `Approved chargebacks exceed the salary for ${row.employee.name} (${periodLabel(row.periodYear, row.periodMonth)})`,
@@ -1685,8 +1685,8 @@ export async function updateManualSalary(
     ? (regularCents ?? 0) + (overtimeCents ?? 0) + (bonusCents ?? 0) + (commissionCents ?? 0) - (chargebackCents ?? 0) - (deductionsCents ?? 0)
     : Number(patch.netSalaryCents);
 
-  if (!Number.isSafeInteger(netSalaryCents) || netSalaryCents <= 0 || netSalaryCents > MAX_AMOUNT_CENTS) {
-    throw new ApiError(400, "Net salary payable must be greater than $0.00", "invalid_amount");
+  if (!Number.isSafeInteger(netSalaryCents) || netSalaryCents < 0 || netSalaryCents > MAX_AMOUNT_CENTS) {
+    throw new ApiError(400, "Net salary payable cannot be negative", "invalid_amount");
   }
 
   let dueDate = existing.dueDate;

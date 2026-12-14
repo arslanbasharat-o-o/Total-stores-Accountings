@@ -33,6 +33,7 @@ export function estimateSupplyDemand(units: number, historyDays: number) {
 export async function getSupplies(user: AuthUser, { companyId, storeId, day }: { companyId: string; storeId?: string; day?: string }) {
   authorize(user, companyId, PERMISSIONS.SUPPLY_VIEW);
   if (storeId) assertStoreAccess(user, storeId);
+  const canManageItems = hasPermission(user, PERMISSIONS.SUPPLY_MANAGE);
   const today = toDateInput(new Date());
   const selectedDay = day || today;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDay)) throw new ApiError(400, "Choose a valid report date", "invalid_date");
@@ -51,7 +52,11 @@ export async function getSupplies(user: AuthUser, { companyId, storeId, day }: {
   const reportStart = new Date(`${selectedDay.slice(0, 7)}-01T00:00:00Z`);
   const reportEnd = new Date(Date.UTC(reportStart.getUTCFullYear(), reportStart.getUTCMonth() + 1, 2));
   const [items, pending, completed, firstOrders, history] = await Promise.all([
-    prisma.supplyItem.findMany({ where: { companyId, active: true }, select: { id: true, name: true, unit: true }, orderBy: { name: "asc" } }),
+    prisma.supplyItem.findMany({
+      where: { companyId, ...(canManageItems ? {} : { active: true }) },
+      select: { id: true, name: true, unit: true, active: true },
+      orderBy: [{ active: "desc" }, { name: "asc" }],
+    }),
     prisma.supplyOrder.findMany({ where: { ...scope, status: "SUBMITTED" }, select: orderSelect, orderBy: { createdAt: "desc" } }),
     prisma.supplyOrder.findMany({ where: { ...scope, status: { not: "SUBMITTED" } }, select: orderSelect, orderBy: { createdAt: "desc" }, take: 100 }),
     prisma.supplyOrder.groupBy({ by: ["storeId"], where: { ...scope, status: { not: "CANCELLED" } }, _min: { createdAt: true } }),
@@ -101,7 +106,7 @@ export async function createSupplyItem(user: AuthUser, companyId: string, name: 
   authorize(user, companyId, PERMISSIONS.SUPPLY_MANAGE);
   return prisma.supplyItem.create({ data: {
     companyId, name: requiredText(name, "Item name"), unit: requiredText(unit, "Unit", 40),
-  }, select: { id: true, name: true, unit: true } });
+  }, select: { id: true, name: true, unit: true, active: true } });
 }
 
 export async function updateSupplyItem(user: AuthUser, companyId: string, id: unknown, name: unknown, unit: unknown) {
@@ -112,7 +117,37 @@ export async function updateSupplyItem(user: AuthUser, companyId: string, id: un
   return prisma.supplyItem.update({
     where: { id: itemId },
     data: { name: requiredText(name, "Item name"), unit: requiredText(unit, "Unit", 40) },
-    select: { id: true, name: true, unit: true },
+    select: { id: true, name: true, unit: true, active: true },
+  });
+}
+
+export async function setSupplyItemActive(user: AuthUser, companyId: string, id: unknown, active: unknown) {
+  authorize(user, companyId, PERMISSIONS.SUPPLY_MANAGE);
+  if (typeof active !== "boolean") throw new ApiError(400, "Choose whether the supply is active", "invalid_supply_field");
+  const itemId = requiredText(id, "Item ID");
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.supplyItem.findFirst({
+      where: { id: itemId, companyId },
+      select: { id: true, name: true, unit: true, active: true },
+    });
+    if (!existing) throw new ApiError(404, "Supply item not found", "not_found");
+    if (existing.active === active) return existing;
+
+    const updated = await tx.supplyItem.update({
+      where: { id: itemId },
+      data: { active },
+      select: { id: true, name: true, unit: true, active: true },
+    });
+    await writeAudit({
+      userId: user.id,
+      userEmail: user.email,
+      action: active ? "SUPPLY_ITEM_RESTORED" : "SUPPLY_ITEM_ARCHIVED",
+      entityType: "SupplyItem",
+      entityId: itemId,
+      before: existing,
+      after: updated,
+    }, tx);
+    return updated;
   });
 }
 

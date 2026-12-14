@@ -410,6 +410,7 @@ describe("Admin expense controls", () => {
 
 describe("Scenario D — recurring generation is idempotent", () => {
   it("creates one payable per template per period", async () => {
+    await prisma.store.update({ where: { id: fixture.storeA.id }, data: { openingDate: new Date(2020, 0, 1, 12) } });
     const template = await prisma.recurringExpenseTemplate.create({
       data: {
         companyId: fixture.companyId,
@@ -444,6 +445,7 @@ describe("Scenario D — recurring generation is idempotent", () => {
   });
 
   it("creates a variable payable awaiting an amount", async () => {
+    await prisma.store.update({ where: { id: fixture.storeA.id }, data: { openingDate: new Date(2020, 0, 1, 12) } });
     const template = await prisma.recurringExpenseTemplate.create({
       data: {
         companyId: fixture.companyId,
@@ -465,6 +467,46 @@ describe("Scenario D — recurring generation is idempotent", () => {
     const generated = await prisma.payable.findFirstOrThrow({ where: { recurringTemplateId: template.id } });
     expect(generated.hasAmount).toBe(false);
     expect(generated.obligationStatus).toBe("AWAITING_AMOUNT");
+  });
+
+  it("does not create recurring expenses before a store opens", async () => {
+    const newStore = await prisma.store.create({
+      data: {
+        companyId: fixture.companyId,
+        code: "STORE-FUTURE",
+        name: "Future Store",
+        status: "ACTIVE",
+        createdAt: new Date(2026, 11, 20, 12),
+      },
+    });
+    const template = await prisma.recurringExpenseTemplate.create({
+      data: {
+        companyId: fixture.companyId,
+        storeId: newStore.id,
+        categoryId: fixture.categories.ELECTRICITY,
+        name: "Future electricity",
+        expenseType: "VARIABLE",
+        frequency: "MONTHLY",
+        dueDay: 15,
+        startDate: new Date(2020, 0, 1),
+      },
+    });
+
+    const beforeOpening = await generateRecurringPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 11,
+      templateId: template.id,
+    });
+    const afterOpening = await generateRecurringPayables(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      year: 2027,
+      month: 1,
+      templateId: template.id,
+    });
+
+    expect(beforeOpening.created).toBe(0);
+    expect(afterOpening.created).toBe(1);
   });
 });
 
@@ -686,5 +728,47 @@ describe("Monthly expense workbench", () => {
       openOnly: true,
     });
     expect(openOnly.rows).toHaveLength(0);
+  });
+
+  it("keeps store rows inside their opening and closing months", async () => {
+    await prisma.store.updateMany({
+      where: { id: { in: [fixture.storeA.id, fixture.storeB.id] } },
+      data: { openingDate: new Date(2020, 0, 1, 12) },
+    });
+    const existingRent = await createPayable(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      storeId: fixture.storeA.id,
+      categoryId: fixture.categories.RENT,
+      billingYear: 2026,
+      billingMonth: 12,
+      dueDate: new Date(2026, 11, 5, 12),
+      description: "December rent",
+      amountCents: 100_000,
+      source: "MANUAL",
+    });
+    await prisma.store.update({
+      where: { id: fixture.storeA.id },
+      data: { status: "CLOSED", closingDate: new Date(2026, 11, 15, 12) },
+    });
+    const newStore = await prisma.store.create({
+      data: {
+        companyId: fixture.companyId,
+        code: "STORE-003",
+        name: "New Store",
+        status: "ACTIVE",
+        createdAt: new Date(2026, 11, 20, 12),
+      },
+    });
+
+    const [november, december, january] = await Promise.all([
+      listPayables(fixture.users.admin.auth, { companyId: fixture.companyId, categoryId: fixture.categories.RENT, year: 2026, month: 11 }),
+      listPayables(fixture.users.admin.auth, { companyId: fixture.companyId, categoryId: fixture.categories.RENT, year: 2026, month: 12 }),
+      listPayables(fixture.users.admin.auth, { companyId: fixture.companyId, categoryId: fixture.categories.RENT, year: 2027, month: 1 }),
+    ]);
+
+    expect(november.rows.some((row) => row.storeId === newStore.id)).toBe(false);
+    expect(december.rows.find((row) => row.storeId === fixture.storeA.id)).toMatchObject({ id: existingRent.id, isDraft: false });
+    expect(december.rows.some((row) => row.storeId === newStore.id && row.isDraft)).toBe(true);
+    expect(january.rows.map((row) => row.storeId).sort()).toEqual([fixture.storeB.id, newStore.id].sort());
   });
 });

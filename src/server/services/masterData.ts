@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
 import { canAccessStore, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
-import { parseDateOnly } from "@/lib/dates";
+import { parseDateOnly, toDateInput } from "@/lib/dates";
 import { assertBankAccountAccess, assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { isUSState, normalizeUSState, stateNamesForFilter } from "@/lib/us-states";
@@ -320,6 +320,11 @@ export async function createStore(
   if (!company) throw new ApiError(404, "Company not found", "not_found");
   const code = (optionalText(input.code) ?? internalCode("ST")).toUpperCase();
   const openingDate = input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
+  const status = enumValue(input.status, ["ACTIVE", "INACTIVE", "CLOSED"] as const, "ACTIVE", "Store status");
+  const closingDate = status === "CLOSED"
+    ? input.closingDate ? parseDateOnly(String(input.closingDate)) : parseDateOnly(toDateInput(new Date()))
+    : null;
+  if (openingDate && closingDate && closingDate < openingDate) throw new ApiError(400, "Closing date cannot be before opening date", "invalid_date");
   const explicitState = normalizeUSState(optionalText(input.state) ?? "") || null;
   if (explicitState && !isUSState(explicitState)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
   const rawName = requireText(input.name, "Store name");
@@ -352,7 +357,8 @@ export async function createStore(
       managerId: optionalText(input.managerId),
       managerName: optionalText(input.managerName),
       openingDate,
-      status: enumValue(input.status, ["ACTIVE", "INACTIVE", "CLOSED"] as const, "ACTIVE", "Store status") as never,
+      closingDate,
+      status: status as never,
       currency: input.currency ? requireText(input.currency, "Currency").toUpperCase() : company.currency,
       notes: optionalText(input.notes),
       },
@@ -397,7 +403,12 @@ export async function updateStore(auth: AuthUser, storeId: string, input: Record
   const state = (parsed.state && isUSState(parsed.state) ? parsed.state : explicitState) || null;
   if (state && !isUSState(state)) throw new ApiError(400, "Choose a valid U.S. state", "invalid_state");
   const openingDate = input.openingDate === undefined ? before.openingDate : input.openingDate ? parseDateOnly(String(input.openingDate)) : null;
-  const closingDate = input.closingDate === undefined ? before.closingDate : input.closingDate ? parseDateOnly(String(input.closingDate)) : null;
+  const status = enumValue(input.status, ["ACTIVE", "INACTIVE", "CLOSED"] as const, before.status, "Store status");
+  const closingDate = input.closingDate !== undefined
+    ? input.closingDate ? parseDateOnly(String(input.closingDate)) : null
+    : status === "CLOSED"
+      ? before.closingDate ?? parseDateOnly(toDateInput(new Date()))
+      : null;
   if (openingDate && closingDate && closingDate < openingDate) throw new ApiError(400, "Closing date cannot be before opening date", "invalid_date");
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.store.update({
@@ -417,7 +428,7 @@ export async function updateStore(auth: AuthUser, storeId: string, input: Record
       managerName: input.managerName === undefined ? before.managerName : optionalText(input.managerName),
       openingDate,
       closingDate,
-      status: enumValue(input.status, ["ACTIVE", "INACTIVE", "CLOSED"] as const, before.status, "Store status") as never,
+      status: status as never,
       currency: input.currency ? requireText(input.currency, "Currency").toUpperCase() : before.currency,
       notes: input.notes === undefined ? before.notes : optionalText(input.notes),
       },

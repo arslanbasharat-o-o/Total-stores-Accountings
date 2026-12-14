@@ -353,29 +353,21 @@ function PayablesPageInner() {
     return "ALL";
   }, [activeTab, canViewSchedules, categories, effectiveCategoryId, coreCategoryMap]);
 
-  const billTabs = React.useMemo(() => {
-    const items: { key: string; label: string }[] = [];
-    for (const [code, label] of [
-      ["RENT", "Rent"],
-      ["ELECTRICITY", "Electricity"],
-      ["INTERNET", "Internet"],
-      ["SALARIES", "Salaries"],
-    ] as const) {
-      if (coreCategoryMap.has(code)) items.push({ key: code, label });
-    }
-    for (const category of categories) {
-      if (!category.code || CORE_CATEGORY_CODES.has(category.code)) continue;
-      items.push({ key: categoryTabKey(category), label: category.name });
-    }
-    if (canViewSchedules) items.push({ key: "schedules", label: "Schedules" });
-    return items;
-  }, [categories, coreCategoryMap, canViewSchedules]);
+  const billTabs = React.useMemo(
+    () => canViewSchedules ? [{ key: "schedules", label: "Schedules" }] : [],
+    [canViewSchedules],
+  );
 
   if (!companyId) return <LoadingBlock />;
 
   const activeCategoryName = effectiveCategoryId
     ? categories.find((c) => c.id === effectiveCategoryId)?.name ?? "Expenses"
     : "All expenses";
+  const currentCategoryCode = categories.find((category) => category.id === effectiveCategoryId)?.code;
+  const categoryFilterId = currentCategoryCode && CORE_CATEGORY_CODES.has(currentCategoryCode)
+    ? ""
+    : effectiveCategoryId;
+  const filterableCategories = categories.filter((category) => !category.code || !CORE_CATEGORY_CODES.has(category.code));
   const pageTitle =
     resolvedTabKey === "RENT"
       ? "Rent"
@@ -400,8 +392,10 @@ function PayablesPageInner() {
   const canCreateHere = canCreate && !["SALARIES", "schedules"].includes(resolvedTabKey);
   const activeCategoryCode = categories.find((entry) => entry.id === effectiveCategoryId)?.code ?? resolvedTabKey;
 
-  const hasFilters = Boolean(search || storeState || storeId || status || year || month || dateFrom || dateTo);
+  const hasFilters = Boolean(categoryFilterId || search || storeState || storeId || status || year || month || dateFrom || dateTo);
   const clearFilters = () => {
+    setCategoryId("");
+    setActiveTab("all");
     setSearch("");
     setStoreState("");
     setStoreId("");
@@ -645,19 +639,6 @@ function PayablesPageInner() {
               </span>
             ),
           },
-          {
-            id: "landlordOtherInfo",
-            accessorFn: (r) => r.payeeOtherInfo ?? r.description ?? "",
-            header: "Other info",
-            cell: ({ row }) => (
-              <span
-                title={row.original.payeeOtherInfo ?? undefined}
-                className="block max-w-[220px] whitespace-normal break-words text-xs text-muted-foreground"
-              >
-                {row.original.payeeOtherInfo ?? "-"}
-              </span>
-            ),
-          },
           ...periodAndMoneyCols,
         ]
       : resolvedTabKey === "ELECTRICITY" || resolvedTabKey === "INTERNET"
@@ -814,9 +795,11 @@ function PayablesPageInner() {
         }
       />
 
-      <div className="mb-5">
-        <TabNav tabs={billTabs} active={resolvedTabKey} onChange={selectTab} />
-      </div>
+      {billTabs.length > 0 && (
+        <div className="mb-5">
+          <TabNav tabs={billTabs} active={resolvedTabKey} onChange={selectTab} />
+        </div>
+      )}
       {resolvedTabKey === "RENT" && (
         <div className="mb-4">
           <TabNav
@@ -910,16 +893,16 @@ function PayablesPageInner() {
                     />
                     <FilterDivider />
                     <FilterPanel
-                      active={Boolean(categoryId || (resolvedTabKey !== "RENT" && status))}
+                      active={Boolean(categoryFilterId || (resolvedTabKey !== "RENT" && status))}
                       onClear={() => {
                         setCategoryId("");
                         setStatus("");
                         setRentView("all");
                       }}
                     >
-                      <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by category">
-                        <option value="">All categories</option>
-                        {categories.map((c) => (
+                      <Select value={categoryFilterId} onChange={(e) => setCategoryId(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by category">
+                        <option value="">{currentCategoryCode && CORE_CATEGORY_CODES.has(currentCategoryCode) ? "Other categories" : "All categories"}</option>
+                        {filterableCategories.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}
                           </option>

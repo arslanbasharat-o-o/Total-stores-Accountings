@@ -450,6 +450,42 @@ describe("Salary import — creates salary obligations", () => {
     expect(updated.netSalaryCents).toBe(90_000);
     const updatedPayable = await prisma.payable.findUniqueOrThrow({ where: { id: created.records[1].payableId } });
     expect(updatedPayable.totalAmountCents).toBe(90_000);
+
+    const zeroed = await updateManualSalary(adminAuth, created.records[1].id, {
+      regularCents: 0,
+      overtimeCents: 0,
+      bonusCents: 0,
+      commissionCents: 0,
+      chargebackCents: 0,
+      deductionsCents: 0,
+    });
+    expect(zeroed.netSalaryCents).toBe(0);
+    expect(await prisma.payable.findUniqueOrThrow({ where: { id: created.records[1].payableId } })).toMatchObject({
+      totalAmountCents: 0,
+      hasAmount: true,
+    });
+
+    const zeroEmployee = await prisma.employee.create({
+      data: {
+        employeeNumber: "EMP-ZERO",
+        name: "Zero Pay Employee",
+        storeId: fixture.storeA.id,
+        employmentStartDate: new Date(2024, 0, 1),
+        salaryType: "FIXED",
+        fixedSalaryCents: 350_000,
+      },
+    });
+    const zeroRecord = await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [{
+        employeeId: zeroEmployee.id,
+        storeId: fixture.storeA.id,
+        periodYear: 2026,
+        periodMonth: 12,
+        regularCents: 0,
+      }],
+    });
+    expect(zeroRecord.records[0].netSalaryCents).toBe(0);
   });
 
   it("shows active employees for a new month and creates the row on first entry", async () => {
@@ -481,6 +517,34 @@ describe("Salary import — creates salary obligations", () => {
     const afterEntry = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2027, month: 1 });
     expect(afterEntry.find((row) => row.storeId === fixture.storeA.id)).toMatchObject({ isDraft: false, netSalaryCents: 360_000 });
     expect(afterEntry.find((row) => row.storeId === fixture.storeB.id)).toMatchObject({ isDraft: true, netSalaryCents: 0 });
+  });
+
+  it("keeps salary drafts for a store through its closing month only", async () => {
+    const employee = await seedEmployee();
+    await prisma.store.updateMany({
+      where: { id: { in: [fixture.storeA.id, fixture.storeB.id] } },
+      data: { openingDate: new Date(2020, 0, 1, 12) },
+    });
+    await prisma.employeeStoreAssignment.create({
+      data: {
+        employeeId: employee.id,
+        storeId: fixture.storeB.id,
+        effectiveFrom: new Date(2027, 0, 1, 12),
+        allocationPercent: 100,
+      },
+    });
+    await prisma.store.update({
+      where: { id: fixture.storeA.id },
+      data: { status: "CLOSED", closingDate: new Date(2026, 11, 15, 12) },
+    });
+
+    const [closingMonth, nextMonth] = await Promise.all([
+      listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2026, month: 12 }),
+      listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2027, month: 1 }),
+    ]);
+
+    expect(closingMonth.map((row) => row.storeId)).toEqual([fixture.storeA.id]);
+    expect(nextMonth.map((row) => row.storeId)).toEqual([fixture.storeB.id]);
   });
 
   it("recalculates net pay and records an adjustment when a paid salary changes", async () => {
