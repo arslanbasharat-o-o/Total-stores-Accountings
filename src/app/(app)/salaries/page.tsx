@@ -517,15 +517,17 @@ export default function SalariesPage() {
                   <Th align="right">Deductions</Th>
                   <Th align="right">Net payable</Th>
                   <Th>Due</Th>
-                  <Th>Record</Th>
                   <Th>Payment</Th>
-                  <Th>Bank</Th>
+                  <Th>Bank match</Th>
                   {(canPay || canEdit) && <Th align="right" className="w-16">Actions</Th>}
                 </tr>
               </thead>
               <tbody>
                 {data.records.map((row) => {
                   const unpaid = row.payable && row.payable.paidCents < row.payable.totalAmountCents && row.status !== "CANCELLED" && row.payable.verifiedCents === 0;
+                  const paymentStatus = row.status === "CANCELLED"
+                    ? "CANCELLED"
+                    : row.payable?.paymentStatus ?? (row.status === "PAID" ? "PAID" : "UNPAID");
                   const editable = salaryRowEditable(row);
                   const amountCell = (field: string, cents: number | null) => (
                     <InlineEdit
@@ -594,8 +596,13 @@ export default function SalariesPage() {
                           type="date"
                         />
                       </Td>
-                      <Td>{row.isDraft ? <span className="text-xs text-muted-foreground">Not entered</span> : <StatusBadge status={row.status} />}</Td>
-                      <Td>{row.isDraft ? <span className="text-xs text-muted-foreground">—</span> : row.payable ? <StatusBadge status={row.payable.paymentStatus} /> : <span className="text-xs text-muted-foreground">—</span>}</Td>
+                      <Td>
+                        {row.isDraft ? (
+                          <span className="text-xs text-muted-foreground">Not entered</span>
+                        ) : (
+                          <StatusBadge status={paymentStatus} />
+                        )}
+                      </Td>
                       <Td>{row.payable ? <StatusBadge status={row.payable.bankStatus} /> : <span className="text-xs text-muted-foreground">—</span>}</Td>
                       {(canPay || canEdit) && (
                         <Td align="right">

@@ -614,7 +614,10 @@ function PayablesPageInner() {
             accessorFn: (r) => r.landlordBankName ?? "",
             header: "Landlord bank",
             cell: ({ row }) => (
-              <span className="whitespace-nowrap text-xs text-foreground">
+              <span
+                title={row.original.landlordBankName ?? undefined}
+                className="block max-w-[180px] truncate whitespace-nowrap text-xs text-foreground"
+              >
                 {row.original.landlordBankName ?? "-"}
               </span>
             ),

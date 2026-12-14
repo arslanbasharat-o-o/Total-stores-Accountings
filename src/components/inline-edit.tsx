@@ -134,7 +134,7 @@ export function InlineEdit({
   }
 
   return (
-    <div className="min-w-32">
+    <div className="w-full min-w-0">
       <Input
         ref={inputRef}
         value={draft}
@@ -158,7 +158,7 @@ export function InlineEdit({
         inputMode={inputMode}
         type={type}
         disabled={saving}
-        className="h-9 min-w-0 px-2 text-sm"
+        className="h-9 w-full min-w-0 max-w-full px-2 text-sm"
       />
     </div>
   );
@@ -248,7 +248,7 @@ export function InlineSelect({
   }
 
   return (
-    <div className="min-w-40">
+    <div className="w-full min-w-0">
       <Select
         ref={selectRef}
         value={draft}
@@ -269,7 +269,7 @@ export function InlineSelect({
         }}
         aria-label={ariaLabel}
         disabled={saving}
-        className="h-9 min-w-0 text-sm"
+        className="h-9 w-full min-w-0 max-w-full text-sm"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>

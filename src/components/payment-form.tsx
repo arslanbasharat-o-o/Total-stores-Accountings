@@ -8,7 +8,7 @@ import { PERMISSIONS } from "@/lib/constants";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
-import { Alert, Button, DatePicker, EmptyState, Field, Input, Modal, Select, Textarea, toast } from "@/components/ui";
+import { Alert, Button, DatePicker, EmptyState, Field, Input, Modal, Select, Table, Td, Textarea, Th, toast } from "@/components/ui";
 
 interface PayableOption {
   id: string;
@@ -410,23 +410,23 @@ export function PaymentForm({
             {loadingOptions && !chosen.length ? (
               <p className="rounded-lg border border-border p-4 text-sm text-muted-foreground">Loading selected expenses…</p>
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-border">
-                <table className="w-full min-w-[620px] text-left text-sm">
+              <div className="rounded-lg border border-border">
+                <Table className="min-w-[620px]">
                   <thead className="bg-muted/40 text-xs font-medium text-muted-foreground">
                     <tr>
-                      <th scope="col" className="border-r border-border px-3 py-2">Store</th>
-                      <th scope="col" className="border-r border-border px-3 py-2">Period</th>
-                      <th scope="col" className="border-r border-border px-3 py-2">Expense</th>
-                      <th scope="col" className="px-3 py-2 text-right">Pay now</th>
+                      <Th className="px-3 py-2">Store</Th>
+                      <Th className="px-3 py-2">Period</Th>
+                      <Th className="px-3 py-2">Expense</Th>
+                      <Th align="right" className="px-3 py-2">Pay now</Th>
                     </tr>
                   </thead>
                   <tbody>
                     {payables.filter((row) => preselectedPayableIds.includes(row.id)).map((row) => (
                       <tr key={row.id} className="border-t border-border/70">
-                        <td className="border-r border-border/70 px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</td>
-                        <td className="border-r border-border/70 px-3 py-2 text-xs text-muted-foreground">{row.billingPeriod}</td>
-                        <td className="border-r border-border/70 px-3 py-2 text-xs text-muted-foreground">{row.description}</td>
-                        <td className="px-3 py-2 text-right">
+                        <Td className="px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</Td>
+                        <Td className="px-3 py-2 text-xs text-muted-foreground">{row.billingPeriod}</Td>
+                        <Td className="px-3 py-2 text-xs text-muted-foreground">{row.description}</Td>
+                        <Td align="right" className="px-3 py-2">
                           <Input
                             type="text"
                             inputMode="decimal"
@@ -436,11 +436,11 @@ export function PaymentForm({
                             className="h-10 w-28 text-right text-sm tabular-nums"
                             placeholder="0.00"
                           />
-                        </td>
+                        </Td>
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </Table>
               </div>
             )}
           </div>
@@ -468,7 +468,7 @@ export function PaymentForm({
               className="h-10 w-56 text-sm"
             />
           </div>
-          <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
+          <div className="rounded-lg border border-border">
             {loadingOptions ? (
               <p className="p-4 text-sm text-muted-foreground">Loading expenses…</p>
             ) : filtered.length === 0 ? (
@@ -477,15 +477,15 @@ export function PaymentForm({
                 action={search ? <Button size="sm" variant="secondary" onClick={() => setSearch("")}>Clear search</Button> : undefined}
               />
             ) : (
-              <table className="w-full text-left text-sm">
-                <thead className="sticky top-0 bg-muted/40 text-xs font-medium text-muted-foreground">
+              <Table className="min-w-[620px]" scrollClassName="max-h-64 overflow-auto">
+                <thead className="sticky top-0 z-10 bg-muted/40 text-xs font-medium text-muted-foreground">
                   <tr>
-                    <th scope="col" className="w-8 px-3 py-2"><span className="sr-only">Select payable</span></th>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2">Store</th>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2">Period</th>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2">Category</th>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2 text-right">Outstanding</th>
-                    <th scope="col" className="whitespace-nowrap px-3 py-2 text-right">Pay now</th>
+                    <Th columnLabel="Select payable" className="w-8 px-3 py-2"><span className="sr-only">Select payable</span></Th>
+                    <Th className="px-3 py-2">Store</Th>
+                    <Th className="px-3 py-2">Period</Th>
+                    <Th className="px-3 py-2">Category</Th>
+                    <Th align="right" className="px-3 py-2">Outstanding</Th>
+                    <Th align="right" className="px-3 py-2">Pay now</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -493,7 +493,7 @@ export function PaymentForm({
                     const active = selected[row.id] !== undefined;
                     return (
                       <tr key={row.id} className={active ? "bg-primary/10 [&>td]:border-y [&>td]:border-primary/40 [&>td:first-child]:border-l-2 [&>td:first-child]:border-l-primary" : "hover:bg-muted/40"}>
-                        <td className="px-3 py-2">
+                        <Td className="px-3 py-2">
                           <input
                             type="checkbox"
                             checked={active}
@@ -501,12 +501,12 @@ export function PaymentForm({
                             className="size-5 shrink-0 rounded border-border bg-input shadow-neu-inset accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             aria-label={"Select " + row.description + " for payment"}
                           />
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</td>
-                        <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{row.billingPeriod}</td>
-                        <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{row.category}</td>
-                        <td className="px-3 py-2 text-right text-xs tabular-nums">{formatCents(row.outstandingCents)}</td>
-                        <td className="px-3 py-2 text-right">
+                        </Td>
+                        <Td className="whitespace-nowrap px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</Td>
+                        <Td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{row.billingPeriod}</Td>
+                        <Td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{row.category}</Td>
+                        <Td align="right" className="px-3 py-2 text-xs tabular-nums">{formatCents(row.outstandingCents)}</Td>
+                        <Td align="right" className="px-3 py-2">
                           <Input
                             type="text"
                             inputMode="decimal"
@@ -517,12 +517,12 @@ export function PaymentForm({
                             className="h-10 w-24 text-right text-sm"
                             placeholder="0.00"
                           />
-                        </td>
+                        </Td>
                       </tr>
                     );
                   })}
                 </tbody>
-              </table>
+              </Table>
             )}
           </div>
         </div>}

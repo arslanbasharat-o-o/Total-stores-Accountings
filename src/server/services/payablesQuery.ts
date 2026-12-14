@@ -10,6 +10,7 @@ import { assertCompanyAccess } from "@/server/access";
 import { stateNamesForFilter } from "@/lib/us-states";
 import { decryptPrivateField, privateFieldEncryptionAvailable } from "@/server/security/private-fields";
 import { storeIsAvailableForPeriod } from "@/server/services/store-period";
+import { normalizeFinancialInstitutionName } from "@/lib/financial-institution";
 
 interface StorePayeeSummary {
   landlordCompany: string | null;
@@ -44,9 +45,11 @@ function parseStorePayeeSummary(storeId: string, dataEncrypted: string | null | 
     const json = decryptPrivateField(dataEncrypted, `store:${storeId}:business-details`);
     if (!json) return null;
     const raw = JSON.parse(json) as Record<string, unknown>;
-    const bankName = cleanStr(raw.landlordBankName);
+    const bankNameValue = cleanStr(raw.landlordBankName);
+    const bankName = bankNameValue ? normalizeFinancialInstitutionName(bankNameValue) : null;
     const bankAcc = cleanStr(raw.landlordBankAccount);
     const bankRouting = cleanStr(raw.landlordBankRouting);
+    const operatingBankName = cleanStr(raw.operatingBankName);
     const landlordBank = [bankName, bankAcc].filter(Boolean).join(" ") || null;
     const electricityAccount = cleanStr(raw.electricityAccount);
     const internetAccount = cleanStr(raw.internetAccount) ?? cleanStr(raw.spectrumAccount);
@@ -67,7 +70,7 @@ function parseStorePayeeSummary(storeId: string, dataEncrypted: string | null | 
       internetUsername: cleanStr(raw.internetUsername),
       securityProvider: cleanStr(raw.securityProvider),
       securityAccount,
-      operatingBankName: cleanStr(raw.operatingBankName),
+      operatingBankName: operatingBankName ? normalizeFinancialInstitutionName(operatingBankName) : null,
       operatingBankAccount: cleanStr(raw.operatingBankAccount),
       operatingBankRouting: cleanStr(raw.operatingBankRouting),
     };

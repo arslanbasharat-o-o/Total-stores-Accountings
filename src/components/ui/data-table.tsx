@@ -10,18 +10,10 @@ import {
   type SortingState,
   type VisibilityState,
 } from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ArrowUpDown, SlidersHorizontal } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/primitives";
+import { ColumnVisibilityMenu } from "@/components/ui/column-visibility-menu";
 
 interface DataTableProps<TData> {
   ariaLabel: string;
@@ -63,30 +55,17 @@ export function DataTable<TData>({
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
         <div className="flex flex-wrap items-center gap-2">{toolbar}</div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="secondary" size="sm" aria-label="Choose visible columns">
-              <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.5} />
-              Columns
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuLabel>Visible columns</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {table
-              .getAllColumns()
-              .filter((col) => col.getCanHide())
-              .map((col) => (
-                <DropdownMenuCheckboxItem
-                  key={col.id}
-                  checked={col.getIsVisible()}
-                  onCheckedChange={(value) => col.toggleVisibility(Boolean(value))}
-                >
-                  {typeof col.columnDef.header === "string" ? col.columnDef.header : col.id}
-                </DropdownMenuCheckboxItem>
-              ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ColumnVisibilityMenu
+          columns={table
+            .getAllColumns()
+            .filter((column) => column.getCanHide())
+            .map((column) => ({
+              id: column.id,
+              label: typeof column.columnDef.header === "string" ? column.columnDef.header : column.id,
+              visible: column.getIsVisible(),
+            }))}
+          onChange={(id, visible) => table.getColumn(id)?.toggleVisibility(visible)}
+        />
       </div>
 
       <div

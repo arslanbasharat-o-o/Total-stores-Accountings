@@ -9,6 +9,7 @@ import { decryptPrivateField, encryptPrivateField } from "@/server/security/priv
 import { writeAudit } from "@/lib/audit";
 import { currentPeriod } from "@/lib/dates";
 import { recalcPayable } from "@/server/services/payables";
+import { normalizeFinancialInstitutionName } from "@/lib/financial-institution";
 
 export interface StoreBusinessDetails {
   taxId: string;
@@ -87,6 +88,8 @@ export function parseStoreRent(value: unknown): number | null {
 export function normalizeStoreBusinessDetails(value: unknown): StoreBusinessDetails {
   const record = asRecord(value);
   const details = Object.fromEntries(DETAIL_FIELDS.map((field) => [field, cleanText(record[field], field)])) as EncryptedDetails;
+  details.landlordBankName = normalizeFinancialInstitutionName(details.landlordBankName);
+  details.operatingBankName = normalizeFinancialInstitutionName(details.operatingBankName);
   return { ...details, rentAmount: cleanText(record.rentAmount, "Monthly rent") };
 }
 
@@ -129,10 +132,10 @@ export async function getStoreBusinessDetails(auth: AuthUser, storeId: string, t
       throw new ApiError(503, "Saved store details are unreadable. Check the server encryption key.", "private_data_unreadable");
     }
   }
-  return {
+  return normalizeStoreBusinessDetails({
     ...Object.fromEntries(DETAIL_FIELDS.map((field) => [field, cleanText(data[field], field)])),
     rentAmount: profile?.rentAmountCents ? (profile.rentAmountCents / 100).toFixed(2) : "",
-  } as StoreBusinessDetails;
+  });
 }
 
 export async function registerStoreOperatingAccount(

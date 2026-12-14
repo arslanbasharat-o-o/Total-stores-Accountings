@@ -4,6 +4,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { formatCents } from "@/lib/money";
 import { Button } from "@/components/ui/button";
+import { ColumnVisibilityMenu } from "@/components/ui/column-visibility-menu";
 
 const INPUT_CLASS =
   "h-11 w-full rounded-lg border border-border bg-input px-3 py-2 text-base text-foreground shadow-neu-inset outline-none transition-colors duration-150 ease-out placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:cursor-not-allowed disabled:bg-muted sm:text-sm";
@@ -134,10 +135,99 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHTML
 );
 Textarea.displayName = "Textarea";
 
-export function Table({ children, className }: { children: React.ReactNode; className?: string }) {
+function tableCellText(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(tableCellText).join(" ");
+  if (!React.isValidElement(node)) return "";
+  const props = node.props as { children?: React.ReactNode; columnLabel?: string; "aria-label"?: string };
+  return props.columnLabel ?? props["aria-label"] ?? tableCellText(props.children);
+}
+
+function tableHeaderLabels(children: React.ReactNode): string[] {
+  const rows: React.ReactElement<{ children?: React.ReactNode }>[] = [];
+  const collectRows = (node: React.ReactNode) => {
+    React.Children.forEach(node, (child) => {
+      if (!React.isValidElement(child)) return;
+      const element = child as React.ReactElement<{ children?: React.ReactNode }>;
+      if (element.type === "tr") rows.push(element);
+      else if (element.type === React.Fragment || typeof element.type === "string") collectRows(element.props.children);
+    });
+  };
+  const findHeader = (node: React.ReactNode) => {
+    React.Children.forEach(node, (child) => {
+      if (!React.isValidElement(child)) return;
+      const element = child as React.ReactElement<{ children?: React.ReactNode }>;
+      if (element.type === "thead") collectRows(element.props.children);
+      else if (element.type === React.Fragment) findHeader(element.props.children);
+    });
+  };
+  findHeader(children);
+
+  const row = rows.at(-1);
+  if (!row) return [];
+  const cells: React.ReactElement[] = [];
+  const collectCells = (node: React.ReactNode) => {
+    React.Children.forEach(node, (child) => {
+      if (!React.isValidElement(child)) return;
+      if (child.type === "th" || child.type === Th) cells.push(child);
+      else if (child.type === React.Fragment) {
+        collectCells((child as React.ReactElement<{ children?: React.ReactNode }>).props.children);
+      }
+    });
+  };
+  collectCells(row.props.children);
+  return cells.map((cell, index) => {
+    const props = cell.props as { children?: React.ReactNode; columnLabel?: string; "aria-label"?: string };
+    return tableCellText(props.columnLabel ?? props["aria-label"] ?? props.children).trim() || `Column ${index + 1}`;
+  });
+}
+
+export function Table({
+  children,
+  className,
+  scrollClassName,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  scrollClassName?: string;
+}) {
+  const tableId = React.useId();
+  const columnLabels = tableHeaderLabels(children);
+  const signature = columnLabels.join("\u001f");
+  const [visibility, setVisibility] = React.useState<{ signature: string; hidden: Set<number> }>({ signature: "", hidden: new Set() });
+  const hidden = visibility.signature === signature ? visibility.hidden : new Set<number>();
+  const selector = `table[data-column-visibility-id="${tableId}"]`;
+  const hiddenRules = [...hidden].map((index) => {
+    const column = index + 1;
+    return `${selector} > thead tr > :nth-child(${column}):not([colspan]), ${selector} > tbody tr > :nth-child(${column}):not([colspan]), ${selector} > tfoot tr > :nth-child(${column}):not([colspan]) { display: none !important; }`;
+  }).join("\n");
+
   return (
-    <div className="overflow-x-auto">
-      <table className={cn("w-full min-w-[900px] border-collapse text-left text-sm", className)}>{children}</table>
+    <div>
+      {columnLabels.length > 0 && (
+        <div className="flex justify-end border-b border-border px-3 py-2">
+          <ColumnVisibilityMenu
+            columns={columnLabels.map((label, index) => ({
+              id: String(index),
+              label,
+              visible: !hidden.has(index),
+            }))}
+            onChange={(id, visible) => {
+              const index = Number(id);
+              setVisibility((current) => {
+                const next = current.signature === signature ? new Set(current.hidden) : new Set<number>();
+                if (visible) next.delete(index);
+                else next.add(index);
+                return { signature, hidden: next };
+              });
+            }}
+          />
+        </div>
+      )}
+      {hiddenRules && <style>{hiddenRules}</style>}
+      <div className={cn("overflow-x-auto", scrollClassName)}>
+        <table data-column-visibility-id={tableId} className={cn("w-full min-w-[900px] border-collapse text-left text-sm", className)}>{children}</table>
+      </div>
     </div>
   );
 }
@@ -146,14 +236,17 @@ export function Th({
   children,
   className,
   align = "left",
+  columnLabel,
 }: {
   children?: React.ReactNode;
   className?: string;
   align?: "left" | "right";
+  columnLabel?: string;
 }) {
   return (
     <th
       scope="col"
+      aria-label={columnLabel}
       className={cn(
         "whitespace-nowrap border-b border-r border-border bg-muted/50 px-5 py-3.5 text-sm font-medium text-muted-foreground last:border-r-0",
         align === "right" && "text-right",

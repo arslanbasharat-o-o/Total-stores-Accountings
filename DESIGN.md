@@ -35,6 +35,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 ### Expenses (`/payables` — Rent, Electricity, Internet, All expenses, Schedules)
 - **Tabs**: `Rent`, `Electricity`, `Internet`, `Salaries`, and **Schedules** (managing recurring templates and "Create monthly expenses"). Selecting another category or "All categories" displays generic expense columns.
 - **Rent table columns**: `Store`, `Landlord`, `Landlord contact`, `Landlord bank`, `Landlord bank account`, `Routing`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`. Additional landlord information remains available in the record details.
+- **Salary status columns**: show one `Payment` state and a separate `Bank match` state. Do not repeat the salary record's paid/pending state in an extra column; preserve cancellation in the Payment state.
 - **Electricity / Internet table columns**: `Store`, `Provider`, `Account #`, `Login / Info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
 - **All / other expense table columns**: `Store`, `Category`, `Landlord / Payee`, `Bank / Account`, `Other info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
 
@@ -52,6 +53,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 ## 3. UI & Copy Rules
 
 - Preserve Azure Mono light and dark themes using tokens in [globals.css](src/app/globals.css) and shared controls in [src/components/ui](src/components/ui).
+- Give every table a `Columns` menu so users can choose visible fields. Let the main workspace use available desktop width, and keep inline editors within their existing cells so editing does not resize columns.
 - **No subtitles**: Do not add subtitles, taglines, or filler hint text to page headers, stat cards, table cards, or export report headers. Keep labels short and sentence-case (`Upload sheet`, `Record payment`, `Find matches`, `Save changes`, `Add bank account`).
 - Keep statuses as plain text with a small colored dot (`StatusBadge`); avoid pill borders or heavy badges.
 - Keep desktop sidebar hover expansion and consistent row/divider vertical alignment across expanded/collapsed states.
@@ -64,6 +66,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 
 - Enforce authentication, company scoping, store scoping, and RBAC permission checks on every API route and server service.
 - Encrypted `StoreBusinessProfile` and sensitive employee fields remain encrypted at rest in Postgres and gated by explicit permissions (`store.details.manage`, `employee.sensitive.manage`); authorized staff see plain readable values without masked dots, while unauthorized roles never receive protected details.
+- Normalize landlord and operating bank-name spacing and casing on read and save without changing bank wording, account numbers, or routing numbers.
 - Redact SSNs, DOBs, PINs, and long numeric account/routing strings (`redactSensitiveText`) before sending free-text rows to OpenAI.
 - Money is always stored and computed in integer cents (`BigInt`/`number` minor units), never floating point.
 

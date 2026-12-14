@@ -432,7 +432,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-[1440px] min-w-0 flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8">
+          <main className="mx-auto w-full max-w-none min-w-0 flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8">
             {children}
           </main>
 
