@@ -504,6 +504,7 @@ describe("Salary import — creates salary obligations", () => {
       year: 2027,
       month: 1,
     });
+    expect(await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2027, month: 1, status: "UNPAID" })).toHaveLength(0);
     expect(draftRows).toHaveLength(4);
     expect(draftRows.every((row) => row.isDraft && row.netSalaryCents === 0)).toBe(true);
     expect(draftRows.filter((row) => row.periodIndex === 1)).toHaveLength(2);

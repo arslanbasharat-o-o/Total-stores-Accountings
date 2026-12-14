@@ -162,7 +162,8 @@ function PayablesPageInner() {
   const [paymentFor, setPaymentFor] = React.useState<string | null>(null);
   const [paymentForIds, setPaymentForIds] = React.useState<string[]>([]);
   const [selectedPayableIds, setSelectedPayableIds] = React.useState<string[]>([]);
-  const [rentView, setRentView] = React.useState<"all" | "unpaid" | "paid">("all");
+  const [filtersReady, setFiltersReady] = React.useState(false);
+  const [rentView, setRentView] = React.useState<"upcoming" | "all" | "unpaid" | "paid">("all");
   const [activeTab, setActiveTab] = React.useState<string>("all");
 
   const canCreate = hasPermission(user, PERMISSIONS.PAYABLE_CREATE);
@@ -181,13 +182,16 @@ function PayablesPageInner() {
   }, [categories]);
 
   const urlCategoryCode = searchParams.get("category")?.toUpperCase() ?? "";
+  const missingCategory = Boolean(urlCategoryCode && categories.length && !coreCategoryMap.has(urlCategoryCode));
   const effectiveCategoryId = categoryId || (urlCategoryCode ? coreCategoryMap.get(urlCategoryCode)?.id ?? "" : "");
 
   React.useEffect(() => {
+    if (!categories.length) return;
     const tab = searchParams.get("tab");
     const catCode = searchParams.get("category")?.toUpperCase();
     const cat = searchParams.get("categoryId");
-    const st = searchParams.get("status");
+    const monthly = ["RENT", "INTERNET", "ELECTRICITY"].includes(catCode ?? (cat ? "" : "RENT"));
+    const st = searchParams.get("status") ?? ((!catCode || catCode === "RENT") && !cat && !searchParams.has("all") && !searchParams.has("year") && !searchParams.has("from") ? "UPCOMING" : "");
     const q = searchParams.get("search");
     const ss = searchParams.get("storeState");
     const sid = searchParams.get("storeId");
@@ -212,7 +216,8 @@ function PayablesPageInner() {
       setCategoryId(coreCategoryMap.get("RENT")?.id ?? "");
     }
     setStatus(st ?? "");
-    setRentView(catCode === "RENT" && st === "PAID" ? "paid" : catCode === "RENT" && st === "UNPAID" ? "unpaid" : "all");
+    setRentView(st === "UPCOMING" ? "upcoming" : st === "PAID" ? "paid" : st === "UNPAID" ? "unpaid" : "all");
+    setFiltersReady(true);
     setSearch(q ?? "");
     setStoreState(ss ?? "");
     setStoreId(sid ?? "");
@@ -225,13 +230,13 @@ function PayablesPageInner() {
     } else {
       setDateFrom("");
       setDateTo("");
-      setYear(Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : "");
-      setMonth(Number.isInteger(m) && m >= 1 && m <= 12 ? m : "");
+      setYear(Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : monthly && !searchParams.has("all") ? new Date().getFullYear() : "");
+      setMonth(Number.isInteger(m) && m >= 1 && m <= 12 ? m : monthly && !searchParams.has("all") ? new Date().getMonth() + 1 : "");
     }
-  }, [searchParams, coreCategoryMap]);
+  }, [searchParams, coreCategoryMap, categories.length]);
 
   React.useEffect(() => {
-    if (!companyId || (urlCategoryCode && categories.length === 0)) return;
+    if (!companyId || !filtersReady || missingCategory || categories.length === 0) return;
     const params = new URLSearchParams();
     if (activeTab === "schedules" && canViewSchedules) {
       params.set("tab", "schedules");
@@ -253,6 +258,7 @@ function PayablesPageInner() {
     for (const [key, value] of Object.entries(values)) {
       if (value !== "") params.set(key, String(value));
     }
+    if (!year && !dateFrom && !dateTo) params.set("all", "1");
     if (page > 1) params.set("page", String(page));
     const nextSearch = params.toString();
     const nextUrl = nextSearch ? `/payables?${nextSearch}` : "/payables";
@@ -260,6 +266,8 @@ function PayablesPageInner() {
       window.history.replaceState(null, "", nextUrl);
     }
   }, [
+    filtersReady,
+    missingCategory,
     activeTab,
     canViewSchedules,
     categories.length,
@@ -291,11 +299,17 @@ function PayablesPageInner() {
       .catch(() => undefined);
   }, [companyId]);
 
+  const requestId = React.useRef(0);
   const load = React.useCallback(async () => {
     if (!companyId) return;
-    if (urlCategoryCode && categories.length === 0) return;
+    if (!filtersReady || missingCategory || categories.length === 0 || activeTab === "schedules") return;
+    const request = ++requestId.current;
     setLoading(true);
     try {
+      if ((canCreate || canEdit) && effectiveCategoryId && effectiveCategoryId === coreCategoryMap.get("RENT")?.id) {
+        const period = dateFrom ? new Date(dateFrom + "T12:00:00") : new Date();
+        await api.post("/api/payables/monthly-rent", { companyId, year: year || period.getFullYear(), month: month || period.getMonth() + 1 });
+      }
       const q = queryString({
         companyId,
         storeState,
@@ -311,24 +325,21 @@ function PayablesPageInner() {
         pageSize: 50,
       });
       const res = await api.get<ListResponse>(`/api/payables${q}`);
+      if (request !== requestId.current) return;
       setData(res);
       if (page > Math.max(1, res.pageCount)) {
         setPage(Math.max(1, res.pageCount));
       }
       setError(null);
     } catch (err) {
-      setError(formatApiError(err));
+      if (request === requestId.current) setError(formatApiError(err));
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
-  }, [companyId, urlCategoryCode, categories.length, storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo, page]);
+  }, [filtersReady, missingCategory, activeTab, canCreate, canEdit, coreCategoryMap, companyId, categories.length, storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo, page]);
 
   React.useEffect(() => {
     void load();
-  }, [load]);
-
-  React.useEffect(() => {
-    if (refreshKey > 0) void load();
   }, [refreshKey, load]);
 
   React.useEffect(() => {
@@ -359,6 +370,8 @@ function PayablesPageInner() {
   );
 
   if (!companyId) return <LoadingBlock />;
+
+  if (missingCategory) return <Alert tone="warning">{urlCategoryCode} is unavailable. Check the active expense categories.</Alert>;
 
   const activeCategoryName = effectiveCategoryId
     ? categories.find((c) => c.id === effectiveCategoryId)?.name ?? "Expenses"
@@ -433,9 +446,10 @@ function PayablesPageInner() {
     setPaymentFor(uniqueIds[0]);
   };
 
-  const selectRentView = (view: "all" | "unpaid" | "paid") => {
+  const selectRentView = (view: "upcoming" | "all" | "unpaid" | "paid") => {
     setRentView(view);
-    setStatus(view === "paid" ? "PAID" : view === "unpaid" ? "UNPAID" : "");
+    setPage(1);
+    setStatus(view === "upcoming" ? "UPCOMING" : view === "paid" ? "PAID" : view === "unpaid" ? "UNPAID" : "");
   };
 
   const updateStoreRent = async (storeId: string, value: string) => {
@@ -582,7 +596,7 @@ function PayablesPageInner() {
   const columns: ColumnDef<PayableRow, unknown>[] =
     resolvedTabKey === "RENT"
       ? [
-          storeCol,
+          storeCol, periodAndMoneyCols[2], periodAndMoneyCols[1], periodAndMoneyCols[4], periodAndMoneyCols[0], periodAndMoneyCols[5],
           {
             id: "landlordCompany",
             accessorFn: (r) => r.landlordCompany ?? r.vendor ?? "",
@@ -642,11 +656,11 @@ function PayablesPageInner() {
               </span>
             ),
           },
-          ...periodAndMoneyCols,
+          periodAndMoneyCols[3], periodAndMoneyCols[6],
         ]
       : resolvedTabKey === "ELECTRICITY" || resolvedTabKey === "INTERNET"
         ? [
-            storeCol,
+            storeCol, periodAndMoneyCols[2], periodAndMoneyCols[1], periodAndMoneyCols[4], periodAndMoneyCols[0], periodAndMoneyCols[5],
             {
               id: "provider",
               accessorFn: (r) => r.payeeName ?? r.vendor ?? "",
@@ -683,10 +697,10 @@ function PayablesPageInner() {
                 </span>
               ),
             },
-            ...periodAndMoneyCols,
+            periodAndMoneyCols[3], periodAndMoneyCols[6],
           ]
         : [
-            storeCol,
+            storeCol, periodAndMoneyCols[2], periodAndMoneyCols[1], periodAndMoneyCols[4], periodAndMoneyCols[0], periodAndMoneyCols[5],
             {
               accessorKey: "category",
               header: "Category",
@@ -738,7 +752,7 @@ function PayablesPageInner() {
                 </span>
               ),
             },
-            ...periodAndMoneyCols,
+            periodAndMoneyCols[3], periodAndMoneyCols[6],
           ];
 
   const selectableRows = (data?.rows ?? []).filter(
@@ -807,12 +821,13 @@ function PayablesPageInner() {
         <div className="mb-4">
           <TabNav
             tabs={[
-              { key: "all", label: "All rent" },
+              { key: "upcoming", label: "Upcoming rents" },
+              { key: "all", label: "All rents" },
               { key: "unpaid", label: "Unpaid" },
               { key: "paid", label: "Paid" },
             ]}
             active={rentView}
-            onChange={(key) => selectRentView(key as "all" | "unpaid" | "paid")}
+            onChange={(key) => selectRentView(key as "upcoming" | "all" | "unpaid" | "paid")}
           />
         </div>
       )}
@@ -1345,10 +1360,6 @@ function PayableDetailModal({
 
   React.useEffect(() => {
     void load();
-  }, [load]);
-
-  React.useEffect(() => {
-    if (refreshKey > 0) void load();
   }, [refreshKey, load]);
 
   const after = async () => {

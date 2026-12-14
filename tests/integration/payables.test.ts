@@ -9,7 +9,7 @@ import {
   setVariableAmount,
 } from "@/server/services/payables";
 import { deletePayment, recordPayment, reversePayment, verifyCashPayment } from "@/server/services/payments";
-import { listPayables } from "@/server/services/payablesQuery";
+import { ensureMonthlyRent, listPayables } from "@/server/services/payablesQuery";
 import { getDashboardData } from "@/server/services/reports";
 import { updateStoreBusinessDetails } from "@/server/services/store-business-profile";
 import { createManualSalaries } from "@/server/services/salary";
@@ -771,4 +771,24 @@ describe("Monthly expense workbench", () => {
     expect(december.rows.some((row) => row.storeId === newStore.id && row.isDraft)).toBe(true);
     expect(january.rows.map((row) => row.storeId).sort()).toEqual([fixture.storeB.id, newStore.id].sort());
   });
+});
+
+it("carries store rent forward once without carrying payments", async () => {
+  const date = new Date();
+  const year = date.getFullYear();
+  const month = date.getMonth() + 1;
+  const storeId = fixture.storeA.id;
+  await prisma.storeBusinessProfile.create({ data: { storeId, rentAmountCents: 125000 } });
+  const generate = () => ensureMonthlyRent(fixture.users.admin.auth, fixture.companyId, year, month);
+  await Promise.all([generate(), generate()]);
+  const bills = await prisma.payable.findMany({ where: { storeId, billingYear: year, billingMonth: month, categoryId: fixture.categories.RENT } });
+  expect(bills).toHaveLength(1);
+  expect(bills[0]).toMatchObject({ totalAmountCents: 125000, paidCents: 0, paymentStatus: "UNPAID" });
+  const next = new Date(year, month, 1);
+  await ensureMonthlyRent(fixture.users.admin.auth, fixture.companyId, next.getFullYear(), next.getMonth() + 1);
+  expect(await prisma.payable.findFirst({ where: { storeId, billingYear: next.getFullYear(), billingMonth: next.getMonth() + 1 } }))
+    .toMatchObject({ totalAmountCents: 125000, paidCents: 0, paymentStatus: "UNPAID" });
+  const previous = new Date(year, month - 2, 1);
+  await ensureMonthlyRent(fixture.users.admin.auth, fixture.companyId, previous.getFullYear(), previous.getMonth() + 1);
+  expect(await prisma.payable.count({ where: { storeId, billingYear: previous.getFullYear(), billingMonth: previous.getMonth() + 1 } })).toBe(0);
 });

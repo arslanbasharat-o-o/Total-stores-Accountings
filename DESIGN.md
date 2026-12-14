@@ -34,12 +34,15 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 - **Payment progress & type breakdown**: Show `All expenses`, `Rent`, `Electricity`, `Internet`, and `Salaries`.
 
 ### Expenses (`/payables` — Rent, Electricity, Internet, All expenses, Schedules)
-- **Tabs**: `Rent`, `Electricity`, `Internet`, `Salaries`, and **Schedules** (managing recurring templates and "Create monthly expenses"). Selecting another category or "All categories" displays generic expense columns.
-- **Rent table columns**: `Store`, `Landlord`, `Landlord contact`, `Landlord bank`, `Landlord bank account`, `Routing`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`. Additional landlord information remains available in the record details.
+- Dedicated expense pages retain a **Schedules** shortcut. Rent offers **Upcoming rents**, **All rents**, **Unpaid**, and **Paid** views. Upcoming shows positive remaining payments due today or later within the selected period.
+- **Rent table defaults**: `Store`, `Total`, `Due`, `Remaining`, `Period`, `Status`, landlord details, `Paid`, and `Actions`. Additional landlord information remains available in the record details.
 - **Salary status columns**: show one `Payment` state and a separate `Bank match` state. Do not repeat the salary record's paid/pending state in an extra column; preserve cancellation in the Payment state.
+- Blank salary periods remain available for entry in the main worksheet. **Unpaid** shows only positive remaining balances.
 - **Salaries**: offer `Both pay periods`, `1–15 · due 16th`, and `16–end · due 1st` filters plus `Paid`, `Unpaid`, and `Reversed` payment filters. Show employee pay rate as read-only (`/hr` or `/mo`); edit rates only on Employees. Keep legacy monthly records intact and avoid generating half-month drafts where a monthly record already exists.
 - **Electricity / Internet table columns**: `Store`, `Provider`, `Account #`, `Login / Info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
 - **All / other expense table columns**: `Store`, `Category`, `Landlord / Payee`, `Bank / Account`, `Other info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
+
+- Opening an authorized current or future monthly rent view creates missing bills from saved monthly rent, with no paid balance carried over. Preserve existing bills and use the schedule due day or previous rent due day, defaulting to the 1st if neither exists. Historical views never create bills. Electricity and internet retain monthly blank entry rows because their actual charges can vary.
 
 ### Record Payment (`/payments` & Expense Actions)
 - Replace generic bill/expense mode switching with a clear **Payment for** category picker (`All open expenses`, `Rent`, `Electricity`, `Internet`, `Salaries`, `Other`), backed by `openOnly` server filtering so open items are never truncated.
@@ -51,6 +54,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 - **Match payments**: Confirm suggested matches, match manually, or record missing debits.
 
 ### Employee onboarding and bank verification
+- Employee actions offer termination, leave, and reactivation while preserving salary history. Inactive employee links cannot be submitted. Documents are available from the Employees table, with review notes saved in the private record history.
 - Creating an employee requires a first name, last name, and assigned store, then offers a seven-day, one-time details link.
 - The employee link collects contact and address details, salary type, payment method, bank or Zelle details, and optional SSN, date of birth, driver’s license, identity, and tax documents. Bank proof is required before new bank account details can be submitted.
 - Authorized administrators review the bank document, record a $3–$4 microdeposit, and create a short-lived verification link. The employee enters the deposit amount; the link never reveals the expected amount. Limit attempts and record the result without storing sensitive values in audit logs.
@@ -61,6 +65,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 ## 3. UI & Copy Rules
 
 - Preserve Azure Mono light and dark themes using tokens in [globals.css](src/app/globals.css) and shared controls in [src/components/ui](src/components/ui).
+- Default the first data column to Store on expense tables and Employee on salary and employee tables. Users can drag headers to choose their own order. Persist column order by user, page, and table in this browser.
 - Give every table a `Columns` menu so users can choose visible fields. Let the main workspace use available desktop width, and keep inline editors within their existing cells so editing does not resize columns.
 - **No subtitles**: Do not add subtitles, taglines, or filler hint text to page headers, stat cards, table cards, or export report headers. Keep labels short and sentence-case (`Upload sheet`, `Record payment`, `Find matches`, `Save changes`, `Add bank account`).
 - Keep statuses as plain text with a small colored dot (`StatusBadge`); avoid pill borders or heavy badges.

@@ -116,7 +116,7 @@ export async function getEmployeeProfileLink(token: string) {
 
 export async function getEmployeeProfileLinkId(token: string) {
   const link = await findValidLink(prisma, token);
-  if (link.employee.status === "TERMINATED") throw new ApiError(409, "This employee is no longer active", "inactive_employee");
+  if (link.employee.status !== "ACTIVE") throw new ApiError(409, "This employee is no longer active", "inactive_employee");
   return link.employeeId;
 }
 
@@ -134,7 +134,7 @@ export async function submitEmployeeProfileLink(token: string, input: Record<str
     ) {
       throw new ApiError(409, "The name does not match this employee link", "name_mismatch");
     }
-    if (link.employee.status === "TERMINATED") throw new ApiError(409, "This employee is no longer active", "inactive_employee");
+    if (link.employee.status !== "ACTIVE") throw new ApiError(409, "This employee is no longer active", "inactive_employee");
 
     // Keep the administrator's authoritative spelling after identity matching.
     const canonicalFirstName = link.employee.firstName;

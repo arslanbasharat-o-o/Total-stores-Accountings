@@ -370,6 +370,20 @@ export default function EmployeesPage() {
     }
   };
 
+  const [statusBusy, setStatusBusy] = React.useState(false);
+  const changeStatus = async (row: EmployeeRow, status: string) => {
+    if (statusBusy) return;
+    const action = status === "ACTIVE" ? "Reactivate" : status === "TERMINATED" ? "Terminate" : "Place on leave";
+    if (!window.confirm(`${action} — ${row.name}? Existing salary records will be retained.`)) return;
+    setStatusBusy(true);
+    try {
+      await api.patch(`/api/employees/${row.id}`, { status });
+      await load();
+      toast.success("Employee status updated");
+    } catch (err) { toast.error(formatApiError(err)); }
+    finally { setStatusBusy(false); }
+  };
+
   const openVerification = async (row: EmployeeRow) => {
     setVerificationEmployee(row);
     setVerificationLink(null);
@@ -387,15 +401,15 @@ export default function EmployeesPage() {
     }
   };
 
-  const savePrivateNote = async () => {
-    if (!verificationEmployee || !privateNote.trim() || privateNoteBusy) return;
+  const savePrivateNote = async (review?: string) => {
+    if (!verificationEmployee || !(review ?? privateNote).trim() || privateNoteBusy) return;
     setPrivateNoteBusy(true);
     setVerificationError(null);
     try {
-      await api.post(`/api/employees/${verificationEmployee.id}/private-notes`, { type: "CHAT_TRANSCRIPT", content: privateNote });
-      setPrivateNote("");
+      await api.post(`/api/employees/${verificationEmployee.id}/private-notes`, { type: review ? "NOTE" : "CHAT_TRANSCRIPT", content: review ?? privateNote });
+      if (!review) setPrivateNote("");
       setPrivateNotes(await api.get<EmployeePrivateNote[]>(`/api/employees/${verificationEmployee.id}/private-notes`));
-      toast.success("Transcript saved securely");
+      toast.success(review ? "Document review recorded" : "Transcript saved securely");
     } catch (err) {
       setVerificationError(formatApiError(err));
     } finally {
@@ -562,6 +576,11 @@ export default function EmployeesPage() {
       cell: ({ row }) => <span className="text-xs tabular-nums">{toDateInput(row.original.employmentStartDate) || "-"}</span>,
     },
     {
+      id: "documents",
+      header: "Documents",
+      cell: ({ row }) => canManageSensitive ? <Button variant="ghost" size="sm" onClick={() => void openVerification(row.original)}>View ({row.original.documents?.length ?? 0})</Button> : "—",
+    },
+    {
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => <StatusBadge status={row.original.status} />,
@@ -578,7 +597,10 @@ export default function EmployeesPage() {
             <DropdownMenuLabel>Employee actions</DropdownMenuLabel>
             <DropdownMenuSeparator />
             {canManage && <DropdownMenuItem onSelect={() => openEdit(row.original)}>Edit employee</DropdownMenuItem>}
-            {canManage && <DropdownMenuItem onSelect={() => void createProfileLink(row.original)}>Create details link</DropdownMenuItem>}
+            {canManage && row.original.status !== "ACTIVE" && <DropdownMenuItem disabled={statusBusy} onSelect={() => void changeStatus(row.original, "ACTIVE")}>Reactivate</DropdownMenuItem>}
+            {canManage && row.original.status === "ACTIVE" && <DropdownMenuItem disabled={statusBusy} onSelect={() => void changeStatus(row.original, "ON_LEAVE")}>Place on leave</DropdownMenuItem>}
+            {canManage && row.original.status !== "TERMINATED" && <DropdownMenuItem disabled={statusBusy} onSelect={() => void changeStatus(row.original, "TERMINATED")}>Terminate employee</DropdownMenuItem>}
+            {canManage && row.original.status === "ACTIVE" && <DropdownMenuItem onSelect={() => void createProfileLink(row.original)}>Create details link</DropdownMenuItem>}
             {canManageSensitive && <DropdownMenuItem onSelect={() => void openVerification(row.original)}>Bank verification & records</DropdownMenuItem>}
           </RowActions>
         ) : (
@@ -859,7 +881,7 @@ export default function EmployeesPage() {
       <Modal
         open={Boolean(verificationEmployee)}
         onClose={() => { if (!verificationBusy && !privateNoteBusy) setVerificationEmployee(null); }}
-        title={verificationEmployee ? `Bank verification · ${verificationEmployee.name}` : "Bank verification"}
+        title={verificationEmployee ? `Employee records · ${verificationEmployee.name}` : "Bank verification"}
         width="lg"
         footer={<Button variant="secondary" onClick={() => setVerificationEmployee(null)} disabled={verificationBusy || privateNoteBusy}>Close</Button>}
       >
@@ -874,18 +896,24 @@ export default function EmployeesPage() {
                 {verificationEmployee?.bankVerification?.sentAmountCents != null ? ` · Sent ${formatCents(verificationEmployee.bankVerification.sentAmountCents)}` : ""}
               </p>
             </div>
-            {(verificationEmployee?.documents ?? []).filter((document) => document.type === "BANK_PROOF").length > 0 ? (
+            <h3 className="text-sm font-semibold">Uploaded documents</h3>
+            {(verificationEmployee?.documents ?? []).length > 0 ? (
               <ul className="divide-y divide-border rounded-lg border border-border">
-                {(verificationEmployee?.documents ?? []).filter((document) => document.type === "BANK_PROOF").map((document) => (
-                  <li key={document.id} className="flex items-center justify-between gap-3 px-3 py-2">
-                    <span className="min-w-0 truncate text-xs text-foreground">{document.fileName}</span>
+                <h3 className="text-sm font-semibold">Uploaded documents</h3>
+            {(verificationEmployee?.documents ?? []).map((document) => (
+                  <li key={document.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                    <span className="min-w-0 flex-1 basis-40 break-all text-xs text-foreground">{document.type.replaceAll("_", " ")} · {document.fileName}</span>
                     <Button type="button" variant="ghost" size="sm" onClick={() => downloadFile(`/api/employees/${verificationEmployee?.id}/documents/${document.id}`)}>Download</Button>
+                    <Button type="button" size="sm" variant="secondary" disabled={privateNoteBusy || verificationBusy || privateNotes.some(note => note.content.endsWith(`[${document.id}]`))} onClick={() => {
+                      if (window.confirm(`Confirm you reviewed ${document.fileName}?`)) void savePrivateNote(`Reviewed ${document.type} · ${document.fileName} [${document.id}]`);
+                    }}>{privateNotes.some(note => note.content.endsWith(`[${document.id}]`)) ? "Reviewed" : "Mark reviewed"}</Button>
                   </li>
                 ))}
               </ul>
-            ) : <Alert tone="warning">A bank verification document is required before the microdeposit check can start.</Alert>}
+            ) : <p>No documents uploaded.</p>}
+            {!(verificationEmployee?.documents ?? []).some(doc => doc.type === "BANK_PROOF") && <Alert tone="warning">A bank verification document is required before the microdeposit check can start.</Alert>}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <Field label="Microdeposit sent" hint="Enter the exact amount you sent, from $3.00 to $4.00" className="flex-1">
+              <Field label="Microdeposit sent ($3.00–$4.00)" className="flex-1">
                 <Input inputMode="decimal" value={depositAmount} onChange={(event) => setDepositAmount(event.target.value)} placeholder="3.00" />
               </Field>
               <Button
@@ -906,7 +934,7 @@ export default function EmployeesPage() {
           </section>
           <section className="space-y-3 border-t border-border pt-4">
             <div>
-              <h3 className="text-sm font-semibold text-foreground">Chat transcript</h3>
+              <h3 className="text-sm font-semibold text-foreground">Transcripts and review history</h3>
               <p className="mt-1 text-xs text-muted-foreground">Private records are encrypted before storage and visible to authorized employee managers.</p>
             </div>
             <Textarea value={privateNote} onChange={(event) => setPrivateNote(event.target.value)} maxLength={50_000} rows={4} placeholder="Paste the employee chat transcript or verification notes." />
