@@ -784,4 +784,11 @@ it("carries store rent forward once without carrying payments", async () => {
   const bills = await prisma.payable.findMany({ where: { storeId, billingYear: year, billingMonth: month, categoryId: fixture.categories.RENT } });
   expect(bills).toHaveLength(1);
   expect(bills[0]).toMatchObject({ totalAmountCents: 125000, paidCents: 0, paymentStatus: "UNPAID" });
+  const next = new Date(year, month, 1);
+  await ensureMonthlyRent(fixture.users.admin.auth, fixture.companyId, next.getFullYear(), next.getMonth() + 1);
+  expect(await prisma.payable.findFirst({ where: { storeId, billingYear: next.getFullYear(), billingMonth: next.getMonth() + 1 } }))
+    .toMatchObject({ totalAmountCents: 125000, paidCents: 0, paymentStatus: "UNPAID" });
+  const previous = new Date(year, month - 2, 1);
+  await ensureMonthlyRent(fixture.users.admin.auth, fixture.companyId, previous.getFullYear(), previous.getMonth() + 1);
+  expect(await prisma.payable.count({ where: { storeId, billingYear: previous.getFullYear(), billingMonth: previous.getMonth() + 1 } })).toBe(0);
 });

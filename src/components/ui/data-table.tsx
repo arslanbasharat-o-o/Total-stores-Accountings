@@ -102,7 +102,7 @@ export function DataTable<TData>({
                           "whitespace-nowrap border-b border-r border-border bg-muted/50 px-4 py-2.5 align-middle text-sm font-medium text-muted-foreground last:border-r-0",
                           meta?.align === "right" && "text-right",
                           meta?.align === "center" && "text-center",
-                          stickyFirstColumn && headerIndex === 0 && "sticky left-0 z-20 bg-muted/90 shadow-[1px_0_0_hsl(var(--border))]",
+                          stickyFirstColumn && headerIndex === 0 && "sticky left-0 z-20 bg-muted shadow-[1px_0_0_hsl(var(--border))]",
                         )}
                         style={meta?.width ? { width: meta.width } : undefined}
                       >

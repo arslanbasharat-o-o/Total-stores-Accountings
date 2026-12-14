@@ -478,7 +478,7 @@ export async function ensureMonthlyRent(user: AuthUser, companyId: string, year:
   assertCompanyAccess(user, companyId);
   const now = new Date();
   const offset = (year - now.getFullYear()) * 12 + month - now.getMonth() - 1;
-  if (offset < 0 || offset > 1) return;
+  if (offset < 0) return;
   const category = await prisma.expenseCategory.findFirst({ where: { code: "RENT", active: true } });
   if (!category) return;
   const categoryId = category.id;

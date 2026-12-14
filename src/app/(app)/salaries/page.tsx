@@ -490,15 +490,12 @@ export default function SalariesPage() {
                 }}
               />
               <FilterDivider />
-              <FilterPanel active={Boolean(periodIndex)} onClear={() => setPeriodIndex("")}>
+              <FilterPanel active={Boolean(periodIndex || status)} onClear={() => { setPeriodIndex(""); setStatus(""); }}>
                 <Select value={String(periodIndex)} onChange={(e) => setPeriodIndex(e.target.value ? Number(e.target.value) : "")} className="h-10 w-auto text-sm" aria-label="Filter by salary pay period">
                   <option value="">Both halves of the month</option>
                   <option value="1">1–15 · due 16th</option>
                   <option value="2">16–month end · due next 1st</option>
                 </Select>
-              </FilterPanel>
-              <FilterDivider />
-              <FilterPanel active={Boolean(status)} onClear={() => setStatus("")}>
                 <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by salary status">
                   <option value="">All statuses</option>
                   <option value="UNPAID">Unpaid</option>

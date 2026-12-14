@@ -370,14 +370,18 @@ export default function EmployeesPage() {
     }
   };
 
+  const [statusBusy, setStatusBusy] = React.useState(false);
   const changeStatus = async (row: EmployeeRow, status: string) => {
+    if (statusBusy) return;
     const action = status === "ACTIVE" ? "Reactivate" : status === "TERMINATED" ? "Terminate" : "Place on leave";
     if (!window.confirm(`${action} — ${row.name}? Existing salary records will be retained.`)) return;
+    setStatusBusy(true);
     try {
       await api.patch(`/api/employees/${row.id}`, { status });
       await load();
       toast.success("Employee status updated");
     } catch (err) { toast.error(formatApiError(err)); }
+    finally { setStatusBusy(false); }
   };
 
   const openVerification = async (row: EmployeeRow) => {
@@ -593,9 +597,9 @@ export default function EmployeesPage() {
             <DropdownMenuLabel>Employee actions</DropdownMenuLabel>
             <DropdownMenuSeparator />
             {canManage && <DropdownMenuItem onSelect={() => openEdit(row.original)}>Edit employee</DropdownMenuItem>}
-            {canManage && row.original.status !== "ACTIVE" && <DropdownMenuItem onSelect={() => void changeStatus(row.original, "ACTIVE")}>Reactivate</DropdownMenuItem>}
-            {canManage && row.original.status === "ACTIVE" && <DropdownMenuItem onSelect={() => void changeStatus(row.original, "ON_LEAVE")}>Place on leave</DropdownMenuItem>}
-            {canManage && row.original.status !== "TERMINATED" && <DropdownMenuItem onSelect={() => void changeStatus(row.original, "TERMINATED")}>Terminate employee</DropdownMenuItem>}
+            {canManage && row.original.status !== "ACTIVE" && <DropdownMenuItem disabled={statusBusy} onSelect={() => void changeStatus(row.original, "ACTIVE")}>Reactivate</DropdownMenuItem>}
+            {canManage && row.original.status === "ACTIVE" && <DropdownMenuItem disabled={statusBusy} onSelect={() => void changeStatus(row.original, "ON_LEAVE")}>Place on leave</DropdownMenuItem>}
+            {canManage && row.original.status !== "TERMINATED" && <DropdownMenuItem disabled={statusBusy} onSelect={() => void changeStatus(row.original, "TERMINATED")}>Terminate employee</DropdownMenuItem>}
             {canManage && row.original.status === "ACTIVE" && <DropdownMenuItem onSelect={() => void createProfileLink(row.original)}>Create details link</DropdownMenuItem>}
             {canManageSensitive && <DropdownMenuItem onSelect={() => void openVerification(row.original)}>Bank verification & records</DropdownMenuItem>}
           </RowActions>

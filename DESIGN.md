@@ -42,7 +42,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 - **Electricity / Internet table columns**: `Store`, `Provider`, `Account #`, `Login / Info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
 - **All / other expense table columns**: `Store`, `Category`, `Landlord / Payee`, `Bank / Account`, `Other info`, `Period`, `Due`, `Total`, `Paid`, `Remaining`, `Status`, `Actions`.
 
-- Opening an authorized current or next-month rent view creates missing bills from saved monthly rent, with no paid balance carried over. Preserve existing bills and use the schedule due day or previous rent due day, defaulting to the 1st if neither exists. Historical views never create bills. Electricity and internet retain monthly blank entry rows because their actual charges can vary.
+- Opening an authorized current or future monthly rent view creates missing bills from saved monthly rent, with no paid balance carried over. Preserve existing bills and use the schedule due day or previous rent due day, defaulting to the 1st if neither exists. Historical views never create bills. Electricity and internet retain monthly blank entry rows because their actual charges can vary.
 
 ### Record Payment (`/payments` & Expense Actions)
 - Replace generic bill/expense mode switching with a clear **Payment for** category picker (`All open expenses`, `Rent`, `Electricity`, `Internet`, `Salaries`, `Other`), backed by `openOnly` server filtering so open items are never truncated.

@@ -162,6 +162,7 @@ function PayablesPageInner() {
   const [paymentFor, setPaymentFor] = React.useState<string | null>(null);
   const [paymentForIds, setPaymentForIds] = React.useState<string[]>([]);
   const [selectedPayableIds, setSelectedPayableIds] = React.useState<string[]>([]);
+  const [filtersReady, setFiltersReady] = React.useState(false);
   const [rentView, setRentView] = React.useState<"upcoming" | "all" | "unpaid" | "paid">("all");
   const [activeTab, setActiveTab] = React.useState<string>("all");
 
@@ -185,6 +186,7 @@ function PayablesPageInner() {
   const effectiveCategoryId = categoryId || (urlCategoryCode ? coreCategoryMap.get(urlCategoryCode)?.id ?? "" : "");
 
   React.useEffect(() => {
+    if (!categories.length) return;
     const tab = searchParams.get("tab");
     const catCode = searchParams.get("category")?.toUpperCase();
     const cat = searchParams.get("categoryId");
@@ -215,6 +217,7 @@ function PayablesPageInner() {
     }
     setStatus(st ?? "");
     setRentView(st === "UPCOMING" ? "upcoming" : st === "PAID" ? "paid" : st === "UNPAID" ? "unpaid" : "all");
+    setFiltersReady(true);
     setSearch(q ?? "");
     setStoreState(ss ?? "");
     setStoreId(sid ?? "");
@@ -230,10 +233,10 @@ function PayablesPageInner() {
       setYear(Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : monthly && !searchParams.has("all") ? new Date().getFullYear() : "");
       setMonth(Number.isInteger(m) && m >= 1 && m <= 12 ? m : monthly && !searchParams.has("all") ? new Date().getMonth() + 1 : "");
     }
-  }, [searchParams, coreCategoryMap]);
+  }, [searchParams, coreCategoryMap, categories.length]);
 
   React.useEffect(() => {
-    if (!companyId || missingCategory || categories.length === 0) return;
+    if (!companyId || !filtersReady || missingCategory || categories.length === 0) return;
     const params = new URLSearchParams();
     if (activeTab === "schedules" && canViewSchedules) {
       params.set("tab", "schedules");
@@ -263,6 +266,7 @@ function PayablesPageInner() {
       window.history.replaceState(null, "", nextUrl);
     }
   }, [
+    filtersReady,
     missingCategory,
     activeTab,
     canViewSchedules,
@@ -298,7 +302,7 @@ function PayablesPageInner() {
   const requestId = React.useRef(0);
   const load = React.useCallback(async () => {
     if (!companyId) return;
-    if (missingCategory || categories.length === 0 || activeTab === "schedules") return;
+    if (!filtersReady || missingCategory || categories.length === 0 || activeTab === "schedules") return;
     const request = ++requestId.current;
     setLoading(true);
     try {
@@ -332,7 +336,7 @@ function PayablesPageInner() {
     } finally {
       if (request === requestId.current) setLoading(false);
     }
-  }, [missingCategory, activeTab, canCreate, canEdit, coreCategoryMap, companyId, categories.length, storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo, page]);
+  }, [filtersReady, missingCategory, activeTab, canCreate, canEdit, coreCategoryMap, companyId, categories.length, storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo, page]);
 
   React.useEffect(() => {
     void load();
