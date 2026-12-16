@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { PDFParse } from "pdf-parse";
 import ExcelJS from "exceljs";
-import { requiresStoreAssignment, type AuthUser } from "@/lib/auth/access";
+import { hasPermission, requiresStoreAssignment, type AuthUser } from "@/lib/auth/access";
 import { prisma } from "@/lib/db";
 import { assertBankAccountAccess, assertCompanyAccess } from "@/server/access";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
+
+import { PERMISSIONS } from "@/lib/constants";
 
 const INBOX = "System statement inbox; account identification pending";
 async function statementHeader(buffer: Buffer, fileName: string) {
@@ -23,6 +25,7 @@ async function statementHeader(buffer: Buffer, fileName: string) {
   return buffer.toString("utf8").slice(0, 16000);
 }
 export async function identifyStatementAccount(user: AuthUser, companyId: string, buffer: Buffer, fileName: string) {
+  if (!hasPermission(user, PERMISSIONS.STATEMENT_UPLOAD)) throw new ApiError(403, "Statement upload access is required", "forbidden");
   assertCompanyAccess(user, companyId);
   if (requiresStoreAssignment(user.roleKey) && !user.storeIds.length) throw new ApiError(403, "No stores are assigned to this user", "store_forbidden");
   const known = await prisma.bankStatement.findMany({ where: { fileHash: createHash("sha256").update(buffer).digest("hex"), bankAccount: { companyId, active: true } }, include: { bankAccount: true } });
@@ -40,6 +43,7 @@ export async function identifyStatementAccount(user: AuthUser, companyId: string
   return null;
 }
 export async function saveUnidentifiedStatement(user: AuthUser, input: { companyId: string; periodStart: Date; periodEnd: Date; fileName: string; storedPath: string; fileHash: string; notes: string | null }) {
+  if (!hasPermission(user, PERMISSIONS.STATEMENT_UPLOAD)) throw new ApiError(403, "Statement upload access is required", "forbidden");
   assertCompanyAccess(user, input.companyId);
   return prisma.$transaction(async tx => {
     // Unknown files stay outside real bank ledgers and have no matchable transactions.

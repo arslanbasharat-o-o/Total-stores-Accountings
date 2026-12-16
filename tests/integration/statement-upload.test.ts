@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
 import { POST } from "@/app/api/statements/import/route";
 import { GET as downloadDraft } from "@/app/api/imports/drafts/route";
+import { identifyStatementAccount } from "@/server/services/statement-account";
 import { runReconciliation } from "@/server/services/reconciliation";
 import { createPayable } from "@/server/services/payables";
 import { recordPayment } from "@/server/services/payments";
@@ -92,5 +93,6 @@ describe("direct statement uploads", () => {
     expect((await upload("valid.csv", csv)).status).toBe(403);
     expect(extractStatementWithOpenAI).not.toHaveBeenCalled();
     expect(await prisma.bankStatement.count()).toBe(0);
+    await expect(identifyStatementAccount({ ...f.users.finance.auth, permissions: [] }, f.companyId, Buffer.from(csv), "valid.csv")).rejects.toMatchObject({ code: "forbidden" });
   });
 });
