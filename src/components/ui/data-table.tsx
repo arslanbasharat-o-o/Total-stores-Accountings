@@ -111,7 +111,7 @@ export function DataTable<TData>({
                             type="button"
                             onClick={header.column.getToggleSortingHandler()}
                             className={cn(
-                              "inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              "group inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                               meta?.align === "right" && "flex-row-reverse",
                             )}
                           >
@@ -121,7 +121,7 @@ export function DataTable<TData>({
                             ) : sorted === "desc" ? (
                               <ArrowDown className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
                             ) : (
-                              <ArrowUpDown className="h-3 w-3 opacity-50" strokeWidth={1.5} aria-hidden="true" />
+                              <ArrowUpDown className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-60 group-focus-visible:opacity-60" strokeWidth={1.5} aria-hidden="true" />
                             )}
                           </button>
                         ) : (
@@ -133,37 +133,36 @@ export function DataTable<TData>({
                 </tr>
               ))}
             </thead>
-            <tbody>
-              {table.getRowModel().rows.length === 0 ? (
-                <tr>
-                  <td colSpan={Math.max(1, table.getVisibleLeafColumns().length)} className="p-0">
-                    <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
-                  </td>
-                </tr>
-              ) : table.getRowModel().rows.map((row) => (
-                <tr key={row.id} className="transition-colors duration-100 hover:bg-muted/40">
-                  {row.getVisibleCells().map((cell, cellIndex) => {
-                    const meta = cell.column.columnDef.meta as { align?: "left" | "right" | "center"; width?: string } | undefined;
-                    return (
-                      <td
-                        key={cell.id}
-                        className={cn(
-                          "border-b border-r border-border/70 px-4 py-2.5 align-middle text-card-foreground last:border-r-0",
-                          meta?.align === "right" && "text-right tabular-nums",
-                          meta?.align === "center" && "text-center",
-                          stickyFirstColumn && cellIndex === 0 && "sticky left-0 z-10 bg-card shadow-[1px_0_0_hsl(var(--border))]",
-                        )}
-                        style={meta?.width ? { width: meta.width } : undefined}
-                      >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
+            {table.getRowModel().rows.length > 0 && (
+              <tbody>
+                {table.getRowModel().rows.map((row) => (
+                  <tr key={row.id} className="transition-colors duration-100 hover:bg-muted/40">
+                    {row.getVisibleCells().map((cell, cellIndex) => {
+                      const meta = cell.column.columnDef.meta as { align?: "left" | "right" | "center"; width?: string } | undefined;
+                      return (
+                        <td
+                          key={cell.id}
+                          className={cn(
+                            "border-b border-r border-border/70 px-4 py-2.5 align-middle text-card-foreground last:border-r-0",
+                            meta?.align === "right" && "text-right tabular-nums",
+                            meta?.align === "center" && "text-center",
+                            stickyFirstColumn && cellIndex === 0 && "sticky left-0 z-10 bg-card shadow-[1px_0_0_hsl(var(--border))]",
+                          )}
+                          style={meta?.width ? { width: meta.width } : undefined}
+                        >
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            )}
           </table>
         </div>
+        {table.getRowModel().rows.length === 0 && (
+          <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
+        )}
     </div>
   );
 }
