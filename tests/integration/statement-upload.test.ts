@@ -43,6 +43,28 @@ describe("direct statement uploads", () => {
     const matched = await runReconciliation(f.users.admin.auth, { companyId: f.companyId, bankAccountId: f.bankAccountId });
     expect(matched.suggested + matched.autoConfirmed).toBeGreaterThan(0);
   });
+  it("identifies an account from the file without a bank account field", async () => {
+    await prisma.bankAccount.update({ where: { id: f.bankAccountId }, data: { last4: "1234" } });
+    const response = await upload("auto.csv", "Account ending,1234\nDate,Description,Debit\n2026-12-02,Expense,20.00\n", { bankAccountId: "", companyId: f.companyId });
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ imported: 1 });
+    expect((await prisma.bankStatement.findFirstOrThrow()).bankAccountId).toBe(f.bankAccountId);
+  });
+  it("stores unidentified originals without assigning a real account or creating transactions", async () => {
+    const response = await upload("unknown.csv", "Date,Description,Debit\n2026-12-02,Expense,20.00\n", { bankAccountId: "", companyId: f.companyId });
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ accountPending: true, status: "NEEDS_REVIEW" });
+    const saved = await prisma.bankStatement.findFirstOrThrow({ include: { bankAccount: true } });
+    expect(saved.storedPath).toBeTruthy();
+    expect(saved.bankAccount.active).toBe(false);
+    expect(await prisma.bankTransaction.count()).toBe(0);
+    expect(await prisma.reconciliationMatch.count()).toBe(0);
+  });
+  it("does not identify an account from a transaction's counterparty reference", async () => {
+    await prisma.bankAccount.update({ where: { id: f.bankAccountId }, data: { last4: "1234" } });
+    const response = await upload("reference.csv", "Date,Description,Debit\n2026-12-02,Transfer to account 1234,20.00\n", { bankAccountId: "", companyId: f.companyId });
+    expect((await response.json()).data.accountPending).toBe(true);
+  });
   it("uses automatic document extraction directly without a preview token", async () => {
     vi.stubEnv("OPENAI_API_KEY", "test-only");
     vi.mocked(extractStatementWithOpenAI).mockResolvedValue({ headers: ["Date", "Description", "Debit", "Credit"], rows: [["2026-12-02", "Store expense", "20.00", ""]], openingBalanceCents: 10000, closingBalanceCents: 8000 });
