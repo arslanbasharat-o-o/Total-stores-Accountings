@@ -4,6 +4,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Group daily cash and supply work under Store operations, keep Stores before Employees, and distinguish cash and salary icons.
+
 ### Added
 - Daily store cash reports with withdrawals, employee loans, expenses, counts, variances, pickup records, and audited corrections.
 - Reusable employee portal links with automatic monthly refresh and assigned-store cash reporting.
@@ -102,6 +104,12 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
 - Enhance uploaded salary and entity spreadsheets with OpenAI resolution, address matching, automatic period alignment, hourly rate detection in regular pay, and automatic creation of missing stores and employees during confirmed imports.
 - Handle blank merged cells, formula cells, trailing blank columns, and invalid workbook errors cleanly in Excel spreadsheet previews.
+
+## [1.5.1] - 2026-12-17
+
+### Changed
+
+- Order the sidebar by daily operations, expenses, bank activity, and store/team management, with distinct cash and salary icons.
 
 ## [1.5.0] - 2026-12-16
 
