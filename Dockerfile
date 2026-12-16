@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # ---------------------------------------------------------------------------
 # Total Stores Management — production image (multi-stage)
 #
@@ -12,7 +11,8 @@
 # ---------------------------------------------------------------------------
 
 # --- Base: shared Alpine + Prisma system dependencies ----------------------
-FROM node:26-alpine AS base
+# Docker's official mirror avoids Docker Hub pull throttling during releases.
+FROM public.ecr.aws/docker/library/node:26-alpine AS base
 RUN apk add --no-cache openssl libc6-compat
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
