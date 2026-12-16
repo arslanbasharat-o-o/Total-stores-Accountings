@@ -875,22 +875,7 @@ async function detectPaymentExceptions(companyId: string, payments: LoadedPaymen
     const suggested = await prisma.reconciliationMatch.count({
       where: { paymentId: payment.id, status: "SUGGESTED" },
     });
-    if (suggested > 0) {
-      await prisma.reconciliationException.updateMany({
-        where: {
-          paymentId: payment.id,
-          status: { in: ["OPEN", "IN_REVIEW", "REOPENED"] },
-          type: { in: ["WRONG_ACCOUNT", "MISSING_BANK_STATEMENT"] },
-        },
-        data: {
-          status: "RESOLVED",
-          resolvedAt: new Date(),
-          resolutionAction: "Suggested bank match found",
-          resolutionNotes: "A candidate bank transaction match was found for review.",
-        },
-      });
-      continue;
-    }
+    if (suggested > 0) continue;
 
     if (!payment.bankAccountId) {
       await upsertException({
