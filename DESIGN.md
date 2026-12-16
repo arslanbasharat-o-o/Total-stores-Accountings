@@ -8,6 +8,8 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 | --- | --- | --- | --- |
 | Overview | **Dashboard** | `/dashboard` | Period totals, recorded payments, pending-by-category cards (`Rent`, `Electricity`, `Internet`, `Salaries`, active categories), payment progress, attention queue, and charts. |
 | Overview | **Reports** | `/reports` | Expenses report, aging, expense matrix, store profile, comparison, and clean PDF/XLSX exports. |
+| Store operations | **Cash management** | `/cash` | Daily store cash reports, withdrawals, employee loans, counts, variances, and pickup records. |
+| Store operations | **Store supplies** | `/supplies` | Manage a catalog of described items, place and fulfill item-only store requests, review request counts, and see demand estimates for the next 30 and 60 days. Delete unused catalog items; archive items with order history. The shared store requester can place requests for any store in its workspace and cannot manage the catalog. |
 | Expenses | **Rent** | `/payables?category=RENT` | Rent records with dedicated Store, Landlord, Landlord Contact, Landlord Bank, Bank Account, Routing, Period, Due, Total, Paid, and Remaining columns; additional landlord information remains available in each record's details. Updates to store monthly rent automatically sync to active fixed templates and open unpaid current/future rent records. |
 | Expenses | **Electricity** | `/payables?category=ELECTRICITY` | Electricity records with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
 | Expenses | **Internet** | `/payables?category=INTERNET` | Internet records with Store, Provider, Account #, Login/Info, Period, Due, Total, Paid, and Remaining columns. |
@@ -16,10 +18,11 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 | Bank activity | **Bank accounts** | `/bank-accounts` | Manage company bank and card accounts (`nickname`, `institution`, `last4`, `type`, `store`, `active`). Dedicated screen; never redirect to Statements. |
 | Bank activity | **Statements** | `/bank-statements` | Upload or manually enter bank statements (`.csv`, `.xlsx`, `.pdf`, or manual transaction rows) with full period filtering across statements, coverage, and summary KPIs. |
 | Bank activity | **Match payments** | `/reconciliation` | Match bank statement entries to recorded payments, inspect and filter exceptions by bank account, resolve exceptions automatically on match confirmation, and record missing debits. |
-| Stores & team | **Store supplies** | `/supplies` | Manage a catalog of described items, place and fulfill item-only store requests, review request counts, and see demand estimates for the next 30 and 60 days. Delete unused catalog items; archive items with order history. The shared store requester can place requests for any store in its workspace and cannot manage the catalog. |
 | Stores & team | **Stores** | `/stores` | Manage stores, verified U.S. addresses, monthly rent, landlord details, bank details, and utility accounts in readable plain text for authorized roles. |
 | Stores & team | **Employees** | `/employees` | Create employees with a first name, last name, and store; issue a reusable employee details and cash reporting link; manage store assignments, pay rates, encrypted bank and identity details, documents, and bank verification. |
 | System | **Settings** | `/settings` | Workspace rules, security controls, AI provider integration, user access, and data reset. |
+
+Sidebar sections follow this order: **Overview → Store operations → Expenses → Bank activity → Stores & team → System**. Put daily cash and supply work before expenses; keep bank transactions together, and list Stores before Employees. The desktop sidebar, mobile menu, and Quick Jump use the same navigation source.
 
 `/payables` also supports category-filtered expense views and **Schedules**; `/recurring` permanently redirects to `/payables?tab=schedules`.
 

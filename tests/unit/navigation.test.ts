@@ -27,9 +27,9 @@ function visibleHrefs(user: AuthUser) {
 }
 
 describe("App navigation", () => {
-  it("exposes Store supplies under Stores & team gated by supply.view", () => {
-    const storesTeam = APP_NAVIGATION_SECTIONS.find((section) => section.title === "Stores & team");
-    const suppliesItem = storesTeam?.items.find((item) => item.href === "/supplies");
+  it("exposes Store supplies under Store operations gated by supply.view", () => {
+    const operations = APP_NAVIGATION_SECTIONS.find((section) => section.title === "Store operations");
+    const suppliesItem = operations?.items.find((item) => item.href === "/supplies");
     expect(suppliesItem).toMatchObject({
       href: "/supplies",
       label: "Store supplies",

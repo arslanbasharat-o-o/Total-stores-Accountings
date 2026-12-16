@@ -1,6 +1,8 @@
 import type { ComponentType } from "react";
 import {
+  BadgeDollarSign,
   Banknote,
+  Coins,
   FileBarChart,
   FileText,
   Home,
@@ -11,7 +13,6 @@ import {
   Settings,
   ShieldCheck,
   Store,
-  Upload,
   Users,
   Wifi,
   Zap,
@@ -34,18 +35,24 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
     ],
   },
   {
+    title: "Store operations",
+    items: [
+      { href: "/cash", label: "Cash management", icon: Coins, permission: PERMISSIONS.PAYMENT_VIEW },
+      { href: "/supplies", label: "Store supplies", icon: Package, permission: PERMISSIONS.SUPPLY_VIEW },
+    ],
+  },
+  {
     title: "Expenses",
     items: [
       { href: "/payables?category=RENT", label: "Rent", icon: Home, permission: PERMISSIONS.PAYABLE_VIEW },
       { href: "/payables?category=ELECTRICITY", label: "Electricity", icon: Zap, permission: PERMISSIONS.PAYABLE_VIEW },
       { href: "/payables?category=INTERNET", label: "Internet", icon: Wifi, permission: PERMISSIONS.PAYABLE_VIEW },
-      { href: "/salaries", label: "Salaries", icon: Upload, permission: PERMISSIONS.SALARY_VIEW },
+      { href: "/salaries", label: "Salaries", icon: BadgeDollarSign, permission: PERMISSIONS.SALARY_VIEW },
     ],
   },
   {
     title: "Bank activity",
     items: [
-      { href: "/cash", label: "Cash management", icon: Banknote, permission: PERMISSIONS.PAYMENT_VIEW },
       { href: "/payments", label: "Payments", icon: Banknote, permission: PERMISSIONS.PAYMENT_VIEW },
       { href: "/bank-accounts", label: "Bank accounts", icon: Landmark, permission: PERMISSIONS.BANKACCOUNT_VIEW },
       { href: "/bank-statements", label: "Statements", icon: FileText, permission: PERMISSIONS.STATEMENT_VIEW },
@@ -55,7 +62,6 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
   {
     title: "Stores & team",
     items: [
-      { href: "/supplies", label: "Store supplies", icon: Package, permission: PERMISSIONS.SUPPLY_VIEW },
       { href: "/stores", label: "Stores", icon: Store, permission: PERMISSIONS.STORE_VIEW },
       { href: "/employees", label: "Employees", icon: Users, permission: PERMISSIONS.EMPLOYEE_VIEW },
     ],
