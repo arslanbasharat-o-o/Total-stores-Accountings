@@ -4,6 +4,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Bundle the PDF parser worker inside the standalone server build, restore bank account listings for accounts without notes, and resolve stale statement-coverage exceptions when matches are found.
+
 - Support combined multi-account bank statements, shared account alias matching, statement reprocessing, and paginated statement and reconciliation views.
 
 - Remove bank account selection from statement uploads; identify accounts automatically and safely retain unidentified originals.
@@ -110,6 +112,13 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
 - Enhance uploaded salary and entity spreadsheets with OpenAI resolution, address matching, automatic period alignment, hourly rate detection in regular pay, and automatic creation of missing stores and employees during confirmed imports.
 - Handle blank merged cells, formula cells, trailing blank columns, and invalid workbook errors cleanly in Excel spreadsheet previews.
+
+## [1.5.5] - 2026-12-17
+
+### Fixed
+
+- Include the PDF worker script in Next.js standalone tracing so PDF statement uploads and reprocessing succeed in production.
+- Restore bank accounts with empty notes in the Bank accounts listing and resolve stale coverage and source-account exceptions once matching transactions are imported.
 
 ## [1.5.4] - 2026-12-17
 

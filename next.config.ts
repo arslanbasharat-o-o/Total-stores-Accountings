@@ -13,7 +13,10 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "25mb",
     },
   },
-  serverExternalPackages: ["exceljs", "pdf-parse"],
+  serverExternalPackages: ["exceljs", "pdf-parse", "pdfjs-dist"],
+  outputFileTracingIncludes: {
+    "/api/**": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"],
+  },
   output: "standalone",
 };
 

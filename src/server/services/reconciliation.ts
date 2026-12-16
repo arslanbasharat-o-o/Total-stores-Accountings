@@ -611,7 +611,7 @@ export async function confirmMatch(
         where: {
           paymentId: freshPayment.id,
           status: { in: ["OPEN", "IN_REVIEW", "REOPENED"] },
-          type: { in: ["MARKED_PAID_NOT_IN_BANK", "PARTIAL_SETTLEMENT"] },
+          type: { in: ["MARKED_PAID_NOT_IN_BANK", "PARTIAL_SETTLEMENT", "WRONG_ACCOUNT", "MISSING_BANK_STATEMENT"] },
         },
         data: {
           status: "RESOLVED",
@@ -875,7 +875,22 @@ async function detectPaymentExceptions(companyId: string, payments: LoadedPaymen
     const suggested = await prisma.reconciliationMatch.count({
       where: { paymentId: payment.id, status: "SUGGESTED" },
     });
-    if (suggested > 0) continue;
+    if (suggested > 0) {
+      await prisma.reconciliationException.updateMany({
+        where: {
+          paymentId: payment.id,
+          status: { in: ["OPEN", "IN_REVIEW", "REOPENED"] },
+          type: { in: ["WRONG_ACCOUNT", "MISSING_BANK_STATEMENT"] },
+        },
+        data: {
+          status: "RESOLVED",
+          resolvedAt: new Date(),
+          resolutionAction: "Suggested bank match found",
+          resolutionNotes: "A candidate bank transaction match was found for review.",
+        },
+      });
+      continue;
+    }
 
     if (!payment.bankAccountId) {
       await upsertException({
@@ -909,6 +924,20 @@ async function detectPaymentExceptions(companyId: string, payments: LoadedPaymen
       count += 1;
       continue;
     }
+
+    await prisma.reconciliationException.updateMany({
+      where: {
+        paymentId: payment.id,
+        status: { in: ["OPEN", "IN_REVIEW", "REOPENED"] },
+        type: "MISSING_BANK_STATEMENT",
+      },
+      data: {
+        status: "RESOLVED",
+        resolvedAt: new Date(),
+        resolutionAction: "Statement uploaded",
+        resolutionNotes: "A bank statement covering this payment date is now available.",
+      },
+    });
 
     const partial = payment.verifiedCents > 0;
     await upsertException({

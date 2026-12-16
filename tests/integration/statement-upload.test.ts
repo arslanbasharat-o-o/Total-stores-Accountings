@@ -6,6 +6,7 @@ import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
 import { POST } from "@/app/api/statements/import/route";
 import { GET as downloadDraft } from "@/app/api/imports/drafts/route";
 import { listStatements, statementCoverage } from "@/server/services/statementsQuery";
+import { listBankAccounts } from "@/server/services/masterData";
 import { GET as downloadOriginal } from "@/app/api/statements/[id]/file/route";
 import { POST as reprocessStatement } from "@/app/api/statements/[id]/reprocess/route";
 import { identifyStatementAccount, saveUnidentifiedStatement } from "@/server/services/statement-account";
@@ -67,6 +68,9 @@ describe("direct statement uploads", () => {
     expect(saved.bankAccount.active).toBe(false);
     expect(await prisma.bankTransaction.count()).toBe(0);
     expect(await prisma.reconciliationMatch.count()).toBe(0);
+    const listedAccounts = await listBankAccounts(f.users.admin.auth, f.companyId);
+    expect(listedAccounts.map((a) => a.id)).toContain(f.bankAccountId);
+    expect(listedAccounts.map((a) => a.id)).not.toContain(saved.bankAccountId);
   });
   it("keeps unidentified originals private between store-scoped uploaders", async () => {
     auth.user = { ...f.users.storeManager.auth, permissions: ["statement.upload", "statement.view"] };
