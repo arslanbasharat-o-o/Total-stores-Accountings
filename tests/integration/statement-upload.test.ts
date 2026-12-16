@@ -4,6 +4,7 @@ import type { AuthUser } from "@/lib/auth/access";
 import { prisma } from "@/lib/db";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
 import { POST } from "@/app/api/statements/import/route";
+import { GET as downloadDraft } from "@/app/api/imports/drafts/route";
 import { runReconciliation } from "@/server/services/reconciliation";
 import { createPayable } from "@/server/services/payables";
 import { recordPayment } from "@/server/services/payments";
@@ -50,6 +51,17 @@ describe("direct statement uploads", () => {
     expect((await response.json()).data).toMatchObject({ imported: 1, aiAssisted: true });
     expect(extractStatementWithOpenAI).toHaveBeenCalledOnce();
     expect((await prisma.bankStatement.findFirstOrThrow()).closingBalanceCents).toBe(8000);
+  });
+  it("keeps invalid rows downloadable after importing valid rows", async () => {
+    const response = await upload("partial.csv", "Date,Description,Debit\n2026-12-02,Good expense,10.00\n2026-12-03,Needs correction,unknown\n");
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ imported: 1, savedForReview: 1 });
+    const draft = await prisma.importDraft.findFirstOrThrow({ where: { ownerId: f.users.admin.id, companyId: f.companyId, kind: "statements" } });
+    const download = await downloadDraft(new NextRequest(`http://localhost/api/imports/drafts?companyId=${f.companyId}&kind=statements&id=${draft.id}`), undefined);
+    expect(download.status).toBe(200);
+    expect(download.headers.get("content-disposition")).toContain("review.xlsx");
+    expect((await download.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    expect(await prisma.bankTransaction.count()).toBe(1);
   });
   it("rejects invalid periods and unauthorized accounts before processing files", async () => {
     const csv = "Date,Description,Debit\n2026-12-02,Expense,20.00\n";

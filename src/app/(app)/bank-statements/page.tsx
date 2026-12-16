@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { SavedImportFiles } from "@/components/imports/saved-import-files";
 
 import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import * as React from "react";
@@ -748,6 +749,7 @@ export default function BankStatementsPage() {
               <Textarea maxLength={2000} disabled={importBusy} value={notes} onChange={(event) => setNotes(event.target.value)} />
             </Field>
           </form>
+        {uploadOpen && <SavedImportFiles companyId={companyId} kind="statements" refreshKey={uploadResults.length} />}
       </Modal>
 
       {/* Statement detail modal */}
