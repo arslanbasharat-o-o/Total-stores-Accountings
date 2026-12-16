@@ -5,6 +5,8 @@ import { prisma } from "@/lib/db";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
 import { POST } from "@/app/api/statements/import/route";
 import { GET as downloadDraft } from "@/app/api/imports/drafts/route";
+import { listStatements } from "@/server/services/statementsQuery";
+import { GET as downloadOriginal } from "@/app/api/statements/[id]/file/route";
 import { identifyStatementAccount } from "@/server/services/statement-account";
 import { runReconciliation } from "@/server/services/reconciliation";
 import { createPayable } from "@/server/services/payables";
@@ -60,6 +62,19 @@ describe("direct statement uploads", () => {
     expect(saved.bankAccount.active).toBe(false);
     expect(await prisma.bankTransaction.count()).toBe(0);
     expect(await prisma.reconciliationMatch.count()).toBe(0);
+  });
+  it("keeps unidentified originals private between store-scoped uploaders", async () => {
+    auth.user = { ...f.users.storeManager.auth, permissions: ["statement.upload", "statement.view"] };
+    const csv = "Date,Description,Debit\n2026-12-02,Private store expense,20.00\n";
+    const response = await upload("private.csv", csv, { bankAccountId: "", companyId: f.companyId });
+    const saved = (await response.json()).data;
+    expect(saved.accountPending).toBe(true);
+    expect(await listStatements(auth.user, f.companyId)).toHaveLength(1);
+    const original = await downloadOriginal(new NextRequest("http://localhost/file"), { params: Promise.resolve({ id: saved.statementId }) });
+    expect(Buffer.from(await original.arrayBuffer()).toString()).toBe(csv);
+    auth.user = { ...f.users.accountant.auth, storeIds: [f.storeA.id], permissions: ["statement.view"] };
+    expect(await listStatements(auth.user, f.companyId)).toHaveLength(0);
+    expect((await downloadOriginal(new NextRequest("http://localhost/file"), { params: Promise.resolve({ id: saved.statementId }) })).status).toBe(403);
   });
   it("does not identify an account from a transaction's counterparty reference", async () => {
     await prisma.bankAccount.update({ where: { id: f.bankAccountId }, data: { last4: "1234" } });

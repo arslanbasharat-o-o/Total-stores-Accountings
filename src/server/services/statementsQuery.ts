@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { periodEnd, periodStart } from "@/lib/dates";
@@ -11,11 +12,24 @@ function bankAccountScope(user: AuthUser) {
   return {};
 }
 
+function statementScope(user: AuthUser, companyId: string): Prisma.BankStatementWhereInput {
+  if (user.roleKey === "STORE_MANAGER" && !user.storeIds.length) return { id: "__none__" };
+  return {
+    bankAccount: { companyId },
+    ...(user.roleKey === "STORE_MANAGER" || user.storeIds.length > 0 ? {
+      OR: [
+        { bankAccount: { storeId: { in: user.storeIds } } },
+        { uploadedById: user.id, meta: { path: ["accountPending"], equals: true } },
+      ],
+    } : {}),
+  };
+}
+
 export async function listStatements(user: AuthUser, companyId: string, from?: Date, to?: Date) {
   assertCompanyAccess(user, companyId);
   return prisma.bankStatement.findMany({
     where: {
-      bankAccount: { companyId, ...bankAccountScope(user) },
+      ...statementScope(user, companyId),
       ...(from || to
         ? {
             ...(to ? { periodStart: { lte: to } } : {}),
@@ -49,7 +63,12 @@ export async function getStatementDetail(user: AuthUser, statementId: string) {
     },
   });
   if (!statement) throw new ApiError(404, "Statement not found", "not_found");
-  assertBankAccountAccess(user, statement.bankAccount);
+  assertCompanyAccess(user, statement.bankAccount.companyId);
+  if (user.roleKey === "STORE_MANAGER" && !user.storeIds.length) throw new ApiError(403, "No stores are assigned to this user", "store_forbidden");
+  const pending = (statement.meta as { accountPending?: boolean } | null)?.accountPending === true;
+  if (pending && (user.roleKey === "STORE_MANAGER" || user.storeIds.length > 0)) {
+    if (statement.uploadedById !== user.id) throw new ApiError(403, "This unidentified statement belongs to another uploader", "forbidden");
+  } else assertBankAccountAccess(user, statement.bankAccount);
   return statement;
 }
 
@@ -96,7 +115,7 @@ export async function statementSummary(user: AuthUser, companyId: string, from?:
   const accountFilter = { companyId, ...bankAccountScope(user) };
   const hasRange = Boolean(from || to);
   const statementWhere = {
-    bankAccount: accountFilter,
+    ...statementScope(user, companyId),
     ...(hasRange
       ? {
           ...(to ? { periodStart: { lte: to } } : {}),

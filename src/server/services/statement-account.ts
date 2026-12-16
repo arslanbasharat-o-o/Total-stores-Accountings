@@ -52,7 +52,7 @@ export async function saveUnidentifiedStatement(user: AuthUser, input: { company
     if ((user.storeIds.length || requiresStoreAssignment(user.roleKey)) && !store) throw new ApiError(403, "No accessible store in this workspace", "store_forbidden");
     const marker = `${INBOX}; uploader=${user.id}`;
     let account = await tx.bankAccount.findFirst({ where: { companyId: input.companyId, notes: marker } });
-    if (!account) account = await tx.bankAccount.create({ data: { companyId: input.companyId, institution: "Unidentified", nickname: "Statement inbox", type: "OTHER", last4: "0000", maskedNumber: "Not identified", active: false, storeId: store?.id ?? null, notes: marker } });
+    if (!account) account = await tx.bankAccount.create({ data: { companyId: input.companyId, institution: "Unidentified", nickname: "Statement inbox", type: "OTHER", last4: "0000", maskedNumber: "Not identified", active: false, storeId: null, notes: marker } });
     const existing = await tx.bankStatement.findUnique({ where: { bankAccountId_fileHash: { bankAccountId: account.id, fileHash: input.fileHash } } });
     if (existing) return { statementId: existing.id, imported: 0, skippedDuplicates: 0, duplicateFile: true, status: existing.status, accountPending: true };
     const statement = await tx.bankStatement.create({ data: { bankAccountId: account.id, periodStart: input.periodStart, periodEnd: input.periodEnd, fileName: input.fileName, storedPath: input.storedPath, fileHash: input.fileHash, notes: input.notes, uploadedById: user.id, status: "NEEDS_REVIEW", meta: { accountPending: true, reason: "No unique accessible account could be identified from the statement heading" } } });
