@@ -8,7 +8,7 @@ import { safeUploadPath } from "@/server/storage";
 export async function getCleanupSummary(companyId: string) {
   const workspace = await prisma.company.findUnique({ where: { id: companyId }, select: { id: true } });
   if (!workspace) throw new ApiError(404, "Workspace not found", "not_found");
-  const [stores, employees, vendors, recurring, payables, payments, bankAccounts, salaryImports, importDrafts] = await Promise.all([
+  const [stores, employees, vendors, recurring, payables, payments, bankAccounts, salaryImports, importDrafts, cashReports] = await Promise.all([
     prisma.store.count({ where: { companyId } }),
     prisma.employee.count({ where: { OR: [{ store: { companyId } }, { storeAssignments: { some: { store: { companyId } } } }, { salaryRecords: { some: { store: { companyId } } } }, { payables: { some: { companyId } } }, { payments: { some: { companyId } } }] } }),
     prisma.vendor.count({ where: { companyId } }),
@@ -18,12 +18,13 @@ export async function getCleanupSummary(companyId: string) {
     prisma.bankAccount.count({ where: { companyId } }),
     prisma.salaryImport.count({ where: { companyId } }),
     prisma.importDraft.count({ where: { companyId } }),
+    prisma.cashReport.count({ where: { store: { companyId } } }),
   ]);
   const [statements, transactions] = await Promise.all([
     prisma.bankStatement.count({ where: { bankAccount: { companyId } } }),
     prisma.bankTransaction.count({ where: { bankAccount: { companyId } } }),
   ]);
-  return { counts: { stores, employees, vendors, recurring, payables, payments, bankAccounts, statements, transactions, salaryImports, importDrafts } };
+  return { counts: { stores, employees, vendors, recurring, payables, payments, bankAccounts, statements, transactions, salaryImports, importDrafts, cashReports } };
 }
 
 export async function cleanCompanyData(auth: AuthUser, companyId: string, confirmation: string) {
@@ -119,9 +120,11 @@ export async function cleanCompanyData(auth: AuthUser, companyId: string, confir
         },
       }) : { count: 0 };
     const vendors = await tx.vendor.deleteMany({ where: { companyId } });
+    const cashReports = await tx.cashReport.deleteMany({ where: { storeId: { in: storeIds } } });
     const storesDeleted = await tx.store.deleteMany({ where: { companyId } });
     return {
       counts: {
+        cashReports: cashReports.count,
         stores: storesDeleted.count,
         employees: employeesDeleted.count,
         vendors: vendors.count,

@@ -45,6 +45,7 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
   {
     title: "Bank activity",
     items: [
+      { href: "/cash", label: "Cash management", icon: Banknote, permission: PERMISSIONS.PAYMENT_VIEW },
       { href: "/payments", label: "Payments", icon: Banknote, permission: PERMISSIONS.PAYMENT_VIEW },
       { href: "/bank-accounts", label: "Bank accounts", icon: Landmark, permission: PERMISSIONS.BANKACCOUNT_VIEW },
       { href: "/bank-statements", label: "Statements", icon: FileText, permission: PERMISSIONS.STATEMENT_VIEW },

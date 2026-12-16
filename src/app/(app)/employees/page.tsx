@@ -870,10 +870,10 @@ export default function EmployeesPage() {
         <div className="space-y-4">
           {profileLinkError && <Alert tone="error">{profileLinkError}</Alert>}
           {profileLinkBusy ? (
-            <p className="text-sm text-muted-foreground">Creating a one-time link…</p>
+            <p className="text-sm text-muted-foreground">Creating an employee link…</p>
           ) : profileLink ? (
             <>
-              <Alert tone="success">The link was copied when it was created. It expires in seven days and can be used once.</Alert>
+              <Alert tone="success">The link was copied when it was created. It stays available and refreshes each month. Creating a replacement revokes the previous link.</Alert>
               <Field label="Link to send">
                 <Input value={profileLink.url} readOnly onFocus={(event) => event.currentTarget.select()} />
               </Field>

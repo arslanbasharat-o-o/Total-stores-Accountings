@@ -18,7 +18,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 | Bank activity | **Match payments** | `/reconciliation` | Match bank statement entries to recorded payments, inspect and filter exceptions by bank account, resolve exceptions automatically on match confirmation, and record missing debits. |
 | Stores & team | **Store supplies** | `/supplies` | Manage a catalog of described items, place and fulfill item-only store requests, review request counts, and see demand estimates for the next 30 and 60 days. Delete unused catalog items; archive items with order history. The shared store requester can place requests for any store in its workspace and cannot manage the catalog. |
 | Stores & team | **Stores** | `/stores` | Manage stores, verified U.S. addresses, monthly rent, landlord details, bank details, and utility accounts in readable plain text for authorized roles. |
-| Stores & team | **Employees** | `/employees` | Create employees with a first name, last name, and store; issue a one-time employee details link; manage store assignments, pay rates, encrypted bank and identity details, documents, and bank verification. |
+| Stores & team | **Employees** | `/employees` | Create employees with a first name, last name, and store; issue a reusable employee details and cash reporting link; manage store assignments, pay rates, encrypted bank and identity details, documents, and bank verification. |
 | System | **Settings** | `/settings` | Workspace rules, security controls, AI provider integration, user access, and data reset. |
 
 `/payables` also supports category-filtered expense views and **Schedules**; `/recurring` permanently redirects to `/payables?tab=schedules`.
@@ -55,7 +55,7 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 
 ### Employee onboarding and bank verification
 - Employee actions offer termination, leave, and reactivation while preserving salary history. Inactive employee links cannot be submitted. Documents are available from the Employees table, with review notes saved in the private record history.
-- Creating an employee requires a first name, last name, and assigned store, then offers a seven-day, one-time details link.
+- Creating an employee requires a first name, last name, and assigned store, then offers a reusable details and cash reporting link. Its monthly reporting window refreshes automatically without changing the URL; creating a replacement revokes the old link. Inactive employees cannot open or submit it.
 - The employee link collects contact and address details, salary type, payment method, bank or Zelle details, and optional SSN, date of birth, driver’s license, identity, and tax documents. Bank proof is required before new bank account details can be submitted.
 - Authorized administrators review the bank document, record a $3–$4 microdeposit, and create a short-lived verification link. The employee enters the deposit amount; the link never reveals the expected amount. Limit attempts and record the result without storing sensitive values in audit logs.
 - Encrypt employee bank account, routing, SSN, birth date, driver’s license, Zelle details, private transcripts, and uploaded documents at rest. Require `employee.sensitive.manage` and company/store scope to view them.
@@ -91,3 +91,10 @@ Every route has one clear job and uses plain, store-staff vocabulary. Exclude re
 - Update `CHANGELOG.md` under `## [Unreleased]` for user-facing changes (required by CI release checks).
 - Commit subjects and PR squash titles: 5–10 words, under 60 characters, sentence case (proper names/acronyms capitalized), no `feat:`/`fix:` prefix, and no trailing period.
 - Before finishing UI or backend work, run `npm run typecheck`, `npm run lint`, `npm test`, and production `next build`, and verify changed screens in both light/dark themes and desktop/mobile widths.
+
+### Cash management (`/cash`)
+- Daily store reports track cash received, Adnan cash, employee cash (including loans), expenses, expected cash, actual cash count, variance, notes, and pickup time.
+- Expected cash = received minus Adnan cash, employee cash, and expenses. Withdrawals require explanatory notes; loans are recorded here without automatically deducting payroll.
+- Employees use their reusable profile link to report only for their current primary and assigned stores in the current business month. Historical reports remain visible. A new month starts a fresh view and preserves history.
+- Payment view/create permissions govern administrator reporting; payment approve permission governs pickup and reopening. Picked-up reports are locked until an authorized administrator reopens them with a reason. Changes use version checks and append audit history.
+- Pickup means physical collection, not bank deposit verification. No screenshot data is imported as live financial records.

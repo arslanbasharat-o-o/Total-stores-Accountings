@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { CashReports } from "@/components/cash-reports";
 import { api, formatApiError } from "@/lib/client";
 import { PAYMENT_METHOD_LABELS } from "@/lib/constants";
 import {
@@ -27,6 +28,7 @@ interface EmployeeProfile {
   paymentMethod: string | null;
   bankName: string | null;
   bankAccountLast4: string | null;
+  hasZelleDetails: boolean;
   storeName: string | null;
 }
 
@@ -88,6 +90,7 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
   const [uploadingType, setUploadingType] = React.useState<EmployeeDocument["type"] | null>(null);
   const [uploadError, setUploadError] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [tab, setTab] = React.useState("cash");
   const [submitted, setSubmitted] = React.useState(false);
 
   React.useEffect(() => {
@@ -101,11 +104,8 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
   }, [token]);
 
   if (loading) return <main className="flex min-h-screen items-center justify-center p-4"><LoadingBlock /></main>;
-  if (error || !data || !form) {
+  if (!data || !form) {
     return <main className="flex min-h-screen items-center justify-center bg-background p-4"><Card className="w-full max-w-xl"><CardHeader title="Employee details link" /><div className="p-5"><Alert tone="error">{error ?? "This link is unavailable."}</Alert></div></Card></main>;
-  }
-  if (submitted) {
-    return <main className="flex min-h-screen items-center justify-center bg-background p-4"><Card className="w-full max-w-xl"><CardHeader title="Details received" /><div className="p-5"><Alert tone="success">Your employee details were saved. You can close this page.</Alert></div></Card></main>;
   }
 
   const update = (key: keyof FormState, value: string) => setForm((current) => current ? { ...current, [key]: value } : current);
@@ -119,12 +119,12 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
         setSaving(false);
         return;
       }
-      if ((form.paymentMethod === "ACH" || form.paymentMethod === "WIRE") && (!form.bankName.trim() || !form.bankAccount.trim() || !form.bankRouting.trim())) {
+      if ((form.paymentMethod === "ACH" || form.paymentMethod === "WIRE") && (!form.bankName.trim() || (!form.bankAccount.trim() && !data.employee.bankAccountLast4) || (!form.bankRouting.trim() && !data.employee.bankAccountLast4))) {
         setError("Enter the bank name, account number, and routing number for bank payments.");
         setSaving(false);
         return;
       }
-      if (form.paymentMethod === "ZELLE" && !form.zelleDetails.trim()) {
+      if (form.paymentMethod === "ZELLE" && !form.zelleDetails.trim() && !data.employee.hasZelleDetails) {
         setError("Enter the Zelle email address or phone number.");
         setSaving(false);
         return;
@@ -156,6 +156,9 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
         ...(form.zelleDetails.trim() ? { zelleDetails: form.zelleDetails } : {}),
       });
       setSubmitted(true);
+      const refreshed = await api.get<LinkData>(`/api/employee-onboarding/${encodeURIComponent(token)}`);
+      setData(refreshed);
+      setForm(formFromProfile(refreshed.employee));
       toast.success("Details saved");
     } catch (err) {
       setError(formatApiError(err));
@@ -183,13 +186,18 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
 
   return (
     <main className="min-h-screen bg-background px-4 py-8 sm:px-6">
-      <div className="mx-auto w-full max-w-2xl space-y-5">
+      <div className={`mx-auto w-full space-y-5 ${tab === "cash" ? "max-w-screen-2xl" : "max-w-2xl"}`}>
         <div>
-          <h1 className="page-title font-medium text-foreground">Complete your profile</h1>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">Store: {data.employee.storeName ?? "Not assigned"} · Link expires {new Date(data.expiresAt).toLocaleDateString()}.</p>
+          <h1 className="page-title font-medium text-foreground">Employee portal</h1>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">Store: {data.employee.storeName ?? "Not assigned"}</p>
         </div>
-        <Card>
+        <nav aria-label="Employee portal" className="flex gap-2">
+          <Button variant={tab === "cash" ? "primary" : "secondary"} onClick={() => setTab("cash")}>Cash reports</Button>
+          <Button variant={tab === "profile" ? "primary" : "secondary"} onClick={() => setTab("profile")}>My details</Button>
+        </nav>
+        {tab === "cash" ? <CashReports endpoint={`/api/employee-onboarding/${encodeURIComponent(token)}/cash`} employee /> : <Card>
           <form onSubmit={submit} className="space-y-5 p-5 sm:p-6">
+            {submitted && <Alert tone="success">Your details were saved. This link stays available for updates and cash reports.</Alert>}
             {error && <Alert tone="error">{error}</Alert>}
             <Alert tone="info">Use the first and last name from your invitation. Bank proof is required when you enter new bank details. Identity details and documents can be skipped if unavailable.</Alert>
             <div className="grid items-start gap-4 sm:grid-cols-2">
@@ -275,7 +283,7 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
               <Button type="submit" loading={saving} loadingLabel="Saving details…" disabled={Boolean(uploadingType)}>Save details</Button>
             </div>
           </form>
-        </Card>
+        </Card>}
       </div>
     </main>
   );
