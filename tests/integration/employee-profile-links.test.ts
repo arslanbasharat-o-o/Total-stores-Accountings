@@ -15,7 +15,7 @@ beforeEach(async () => {
 });
 
 describe("employee profile links", () => {
-  it("creates a one-time link, matches the employee name, and encrypts bank updates", async () => {
+  it("creates a reusable link, matches the employee name, and encrypts bank updates", async () => {
     const employee = await prisma.employee.create({
       data: {
         employeeNumber: "EMP-LINK-001",
@@ -68,8 +68,17 @@ describe("employee profile links", () => {
     expect(saved.bankAccountEncrypted).toBeTruthy();
     expect(saved.bankRoutingEncrypted).toBeTruthy();
     expect(await prisma.auditLog.findFirst({ where: { action: "EMPLOYEE_PROFILE_SUBMITTED", entityId: employee.id } })).toEqual(
-      expect.objectContaining({ reason: "Submitted through one-time employee profile link" }),
+      expect.objectContaining({ reason: "Submitted through employee profile link" }),
     );
+    expect((await getEmployeeProfileLink(link.token)).employee.id).toBe(employee.id);
+    await prisma.employeeProfileLink.updateMany({ where: { employeeId: employee.id }, data: { expiresAt: new Date("2020-01-01") } });
+    expect((await getEmployeeProfileLink(link.token)).employee.id).toBe(employee.id);
+    const replacements = await Promise.all([
+      createEmployeeProfileLink(fixture.users.admin.auth, employee.id),
+      createEmployeeProfileLink(fixture.users.admin.auth, employee.id),
+    ]);
+    const access = await Promise.allSettled(replacements.map(replacement => getEmployeeProfileLink(replacement.token)));
+    expect(access.filter(result => result.status === "fulfilled")).toHaveLength(1);
     await expect(getEmployeeProfileLink(link.token)).rejects.toMatchObject({ code: "invalid_link" });
   });
 });

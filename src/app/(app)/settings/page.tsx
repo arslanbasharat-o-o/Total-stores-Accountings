@@ -51,6 +51,7 @@ const COUNT_LABELS: Record<string, string> = {
   transactions: "Statement entries",
   salaryImports: "Salary imports",
   importDrafts: "Saved import files",
+  cashReports: "Cash reports",
 };
 
 function ToggleSetting({

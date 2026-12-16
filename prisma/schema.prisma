@@ -305,6 +305,7 @@ model Company {
 }
 
 model Store {
+  cashReports CashReport[]
   id           String      @id @default(cuid())
   companyId    String
   company      Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
@@ -547,6 +548,7 @@ model Employee {
 }
 
 model EmployeeProfileLink {
+  persistent Boolean @default(false)
   id          String    @id @default(cuid())
   employeeId  String
   employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
@@ -1377,4 +1379,25 @@ model SupplyOrderLine {
 
   @@id([orderId, itemId])
   @@index([itemId])
+}
+
+model CashReport {
+  id String @id @default(cuid())
+  storeId String
+  store Store @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  date String
+  cashCents Int
+  adnanCents Int @default(0)
+  employeeCents Int @default(0)
+  expenseCents Int @default(0)
+  countedCents Int?
+  notes String @default("")
+  updatedBy String
+  pickedUpAt DateTime?
+  pickedUpBy String?
+  version Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([storeId, date])
+  @@index([date])
 }

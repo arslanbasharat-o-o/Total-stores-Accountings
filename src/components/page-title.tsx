@@ -9,6 +9,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/dashboard": "Dashboard",
   "/payables": "Expenses",
   "/payments": "Payments",
+  "/cash": "Cash management",
   "/salaries": "Salaries",
   "/recurring": "Schedules",
   "/bank-accounts": "Bank accounts",

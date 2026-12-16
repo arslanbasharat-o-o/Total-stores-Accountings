@@ -112,7 +112,10 @@ describe("company data cleanup", () => {
     await expect(cleanCompanyData(fixture.users.admin.auth, fixture.companyId, "wrong name")).rejects.toMatchObject({ code: "confirmation_mismatch" });
     expect(await prisma.store.count({ where: { companyId: fixture.companyId } })).toBe(2);
 
+    await prisma.cashReport.create({ data: { storeId: fixture.storeA.id, date: "2026-12-16", cashCents: 10000, updatedBy: "test" } });
     const result = await cleanCompanyData(fixture.users.admin.auth, fixture.companyId, "CLEAR");
+    expect(result.counts.cashReports).toBe(1);
+    expect(await prisma.cashReport.count()).toBe(0);
     expect(result.counts.stores).toBe(2);
     expect(result.counts.employees).toBe(1);
     expect(result.counts.payables).toBe(1);

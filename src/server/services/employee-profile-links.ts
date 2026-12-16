@@ -8,7 +8,10 @@ import { PERMISSIONS } from "@/lib/constants";
 import { assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { privateEmployeeFields, safeEmployeeAudit } from "@/server/services/masterData";
 
-const LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+function nextMonth() {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+}
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
@@ -44,6 +47,7 @@ function linkEmployee(employee: {
   paymentMethod: string | null;
   bankName: string | null;
   bankAccountLast4: string | null;
+  zelleDetailsEncrypted?: string | null;
   store?: { name: string } | null;
 }) {
   return {
@@ -58,6 +62,7 @@ function linkEmployee(employee: {
     paymentMethod: employee.paymentMethod,
     bankName: employee.bankName,
     bankAccountLast4: employee.bankAccountLast4,
+    hasZelleDetails: Boolean(employee.zelleDetailsEncrypted),
     storeName: employee.store?.name ?? null,
   };
 }
@@ -76,17 +81,20 @@ export async function createEmployeeProfileLink(user: AuthUser, employeeId: stri
     assertStoreAccess(user, storeId);
   }
 
+  if (employee.status !== "ACTIVE") throw new ApiError(409, "This employee is no longer active", "inactive_employee");
   const token = randomBytes(32).toString("base64url");
-  const expiresAt = new Date(Date.now() + LINK_TTL_MS);
+  const expiresAt = nextMonth();
   await prisma.$transaction(async (tx) => {
-    await tx.employeeProfileLink.updateMany({ where: { employeeId, usedAt: null, expiresAt: { gt: new Date() } }, data: { usedAt: new Date() } });
-    const created = await tx.employeeProfileLink.create({ data: { employeeId, tokenHash: hashToken(token), expiresAt, createdById: user.id } });
+    // Serialize replacements without locking the employee row used by profile submissions.
+    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${employeeId}))`;
+    await tx.employeeProfileLink.updateMany({ where: { employeeId, usedAt: null }, data: { usedAt: new Date() } });
+    const created = await tx.employeeProfileLink.create({ data: { employeeId, persistent: true, tokenHash: hashToken(token), expiresAt, createdById: user.id } });
     await writeAudit({ userId: user.id, userEmail: user.email, action: "EMPLOYEE_PROFILE_LINK_CREATED", entityType: "EmployeeProfileLink", entityId: created.id, after: { employeeId, expiresAt } }, tx);
   });
   return { token, expiresAt, employeeId };
 }
 
-async function findValidLink(tx: Prisma.TransactionClient | typeof prisma, token: string, lock = false) {
+export async function findValidLink(tx: Prisma.TransactionClient | typeof prisma, token: string, lock = false) {
   if (lock) {
     await tx.$queryRaw`SELECT "id" FROM "EmployeeProfileLink" WHERE "tokenHash" = ${hashToken(token)} FOR UPDATE`;
   }
@@ -95,13 +103,18 @@ async function findValidLink(tx: Prisma.TransactionClient | typeof prisma, token
     include: {
       employee: {
         include: {
-          store: { select: { name: true } },
+          store: { select: { name: true, companyId: true } },
           documents: { select: { id: true, type: true, fileName: true, sizeBytes: true, createdAt: true }, orderBy: { createdAt: "asc" } },
         },
       },
     },
   });
-  if (!link || link.usedAt || link.expiresAt <= new Date()) throw new ApiError(404, "This employee link is invalid or expired", "invalid_link");
+  if (!link || link.usedAt || (!link.persistent && link.expiresAt <= new Date())) throw new ApiError(404, "This employee link is invalid or expired", "invalid_link");
+  if (link.employee.status !== "ACTIVE") throw new ApiError(409, "This employee is no longer active", "inactive_employee");
+  if (link.persistent && link.expiresAt <= new Date()) {
+    link.expiresAt = nextMonth();
+    await tx.employeeProfileLink.update({ where: { id: link.id }, data: { expiresAt: link.expiresAt } });
+  }
   return link;
 }
 
@@ -204,7 +217,7 @@ export async function submitEmployeeProfileLink(token: string, input: Record<str
       });
       await tx.employeeBankVerificationLink.updateMany({ where: { employeeId: before.id, usedAt: null }, data: { usedAt: new Date() } });
     }
-    await tx.employeeProfileLink.update({ where: { id: link.id }, data: { usedAt: new Date() } });
+    if (!link.persistent) await tx.employeeProfileLink.update({ where: { id: link.id }, data: { usedAt: new Date() } });
     await writeAudit({
       userId: null,
       userEmail: `employee-link:${before.employeeNumber}`,
@@ -213,7 +226,7 @@ export async function submitEmployeeProfileLink(token: string, input: Record<str
       entityId: before.id,
       before: safeEmployeeAudit(before),
       after: safeEmployeeAudit(updated),
-      reason: "Submitted through one-time employee profile link",
+      reason: "Submitted through employee profile link",
     }, tx);
     return { employee: linkEmployee(updated) };
   });

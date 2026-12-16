@@ -27,6 +27,12 @@ const unsafeSql = [
 
 const approvedOperations = new Map([
   [
+    "prisma/migrations/20261216190000_cash_reports/migration.sql",
+    [`UPDATE "EmployeeProfileLink"
+SET "persistent" = true
+WHERE "usedAt" IS NULL AND "expiresAt" > CURRENT_TIMESTAMP;`],
+  ],
+  [
     "prisma/migrations/20261214130000_employee_secure_onboarding/migration.sql",
     [
       `UPDATE "Employee"
