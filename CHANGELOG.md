@@ -4,6 +4,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Align Employee portal navigation, filter bar, form grouping, and centered table empty states on Cash reports and My details.
 - Group daily cash and supply work under Store operations, keep Stores before Employees, and distinguish cash and salary icons.
 
 ### Added
@@ -110,6 +111,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 ### Changed
 
 - Order the sidebar by daily operations, expenses, bank activity, and store/team management, with distinct cash and salary icons.
+- Align employee portal navigation, filter bar, form grouping, and centered table empty states.
 
 ## [1.5.0] - 2026-12-16
 

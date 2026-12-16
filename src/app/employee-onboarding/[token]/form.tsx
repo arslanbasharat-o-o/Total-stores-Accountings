@@ -12,7 +12,9 @@ import {
   Field,
   Input,
   LoadingBlock,
+  PageHeader,
   Select,
+  TabNav,
   toast,
 } from "@/components/ui";
 
@@ -186,104 +188,135 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
 
   return (
     <main className="min-h-screen bg-background px-4 py-8 sm:px-6">
-      <div className={`mx-auto w-full space-y-5 ${tab === "cash" ? "max-w-screen-2xl" : "max-w-2xl"}`}>
-        <div>
-          <h1 className="page-title font-medium text-foreground">Employee portal</h1>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">Store: {data.employee.storeName ?? "Not assigned"}</p>
+      <div className="mx-auto w-full max-w-7xl">
+        <PageHeader
+          title="Employee portal"
+          actions={
+            <p className="text-sm text-muted-foreground">
+              {data.employee.name}
+              {data.employee.storeName ? ` · ${data.employee.storeName}` : ""}
+            </p>
+          }
+        />
+        <div className="mb-5">
+          <TabNav
+            tabs={[
+              { key: "cash", label: "Cash reports" },
+              { key: "profile", label: "My details" },
+            ]}
+            active={tab}
+            onChange={setTab}
+          />
         </div>
-        <nav aria-label="Employee portal" className="flex gap-2">
-          <Button variant={tab === "cash" ? "primary" : "secondary"} onClick={() => setTab("cash")}>Cash reports</Button>
-          <Button variant={tab === "profile" ? "primary" : "secondary"} onClick={() => setTab("profile")}>My details</Button>
-        </nav>
-        {tab === "cash" ? <CashReports endpoint={`/api/employee-onboarding/${encodeURIComponent(token)}/cash`} employee /> : <Card>
-          <form onSubmit={submit} className="space-y-5 p-5 sm:p-6">
+        {tab === "cash" ? (
+          <CashReports endpoint={`/api/employee-onboarding/${encodeURIComponent(token)}/cash`} employee />
+        ) : (
+          <div className="space-y-5">
             {submitted && <Alert tone="success">Your details were saved. This link stays available for updates and cash reports.</Alert>}
             {error && <Alert tone="error">{error}</Alert>}
             <Alert tone="info">Use the first and last name from your invitation. Bank proof is required when you enter new bank details. Identity details and documents can be skipped if unavailable.</Alert>
-            <div className="grid items-start gap-4 sm:grid-cols-2">
-              <h2 className="border-b border-border pb-2 text-base font-medium sm:col-span-2">Personal details</h2>
-              <Field label="First name">
-                <Input value={form.firstName} onChange={(event) => update("firstName", event.target.value)} autoComplete="given-name" required />
-              </Field>
-              <Field label="Last name">
-                <Input value={form.lastName} onChange={(event) => update("lastName", event.target.value)} autoComplete="family-name" required />
-              </Field>
-              <Field label="Email">
-                <Input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" required />
-              </Field>
-              <Field label="Phone">
-                <Input value={form.phone} onChange={(event) => update("phone", event.target.value)} autoComplete="tel" required />
-              </Field>
-              <Field label="Address" className="sm:col-span-2">
-                <Input value={form.address} onChange={(event) => update("address", event.target.value)} autoComplete="street-address" required />
-              </Field>
-              <h2 className="border-b border-border pb-2 text-base font-medium sm:col-span-2">Pay and Zelle details</h2>
-              <Field label="Salary type">
-                <Select value={form.salaryType} onChange={(event) => update("salaryType", event.target.value)}>
-                  <option value="FIXED">Fixed</option>
-                  <option value="HOURLY">Hourly</option>
-                </Select>
-              </Field>
-              <Field label="Payment method">
-                <Select value={form.paymentMethod} onChange={(event) => update("paymentMethod", event.target.value)} required>
-                  <option value="">Select a payment method…</option>
-                  {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </Select>
-              </Field>
-              <Field label="Bank name">
-                <Input value={form.bankName} onChange={(event) => update("bankName", event.target.value)} autoComplete="organization" />
-              </Field>
-              <Field label="Zelle email or phone">
-                <Input placeholder="Email or mobile registered with Zelle" value={form.zelleDetails} onChange={(event) => update("zelleDetails", event.target.value)} autoComplete="off" />
-              </Field>
-              <Field label="New bank account number" hint={data.employee.bankAccountLast4 ? `Current ending in ••••${data.employee.bankAccountLast4}` : "Leave blank if not used"}>
-                <Input type="password" autoComplete="new-password" value={form.bankAccount} onChange={(event) => update("bankAccount", event.target.value)} />
-              </Field>
-              <Field label="New bank routing number" hint="Leave blank if not used">
-                <Input type="password" autoComplete="new-password" value={form.bankRouting} onChange={(event) => update("bankRouting", event.target.value)} />
-              </Field>
-              <h2 className="border-b border-border pb-2 text-base font-medium sm:col-span-2">Identity · optional</h2>
-              <Field label="SSN" hint="Optional when unavailable">
-                <Input autoComplete="off" value={form.ssn} onChange={(event) => update("ssn", event.target.value)} />
-              </Field>
-              <Field label="Date of birth" hint="Optional when unavailable">
-                <Input type="date" autoComplete="bday" value={form.dateOfBirth} onChange={(event) => update("dateOfBirth", event.target.value)} />
-              </Field>
-              <Field label="Driver’s license number" hint="Optional when unavailable">
-                <Input autoComplete="off" value={form.driverLicenseNumber} onChange={(event) => update("driverLicenseNumber", event.target.value)} />
-              </Field>
+            <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+              <Card>
+                <CardHeader title="Profile and pay details" />
+                <form onSubmit={submit} className="space-y-6 p-5 sm:p-6">
+                  <section className="space-y-4">
+                    <h3 className="text-sm font-medium text-foreground">Personal details</h3>
+                    <div className="grid items-start gap-4 sm:grid-cols-2">
+                      <Field label="First name">
+                        <Input value={form.firstName} onChange={(event) => update("firstName", event.target.value)} autoComplete="given-name" required />
+                      </Field>
+                      <Field label="Last name">
+                        <Input value={form.lastName} onChange={(event) => update("lastName", event.target.value)} autoComplete="family-name" required />
+                      </Field>
+                      <Field label="Email">
+                        <Input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" required />
+                      </Field>
+                      <Field label="Phone">
+                        <Input value={form.phone} onChange={(event) => update("phone", event.target.value)} autoComplete="tel" required />
+                      </Field>
+                      <Field label="Address" className="sm:col-span-2">
+                        <Input value={form.address} onChange={(event) => update("address", event.target.value)} autoComplete="street-address" required />
+                      </Field>
+                    </div>
+                  </section>
+                  <section className="space-y-4 border-t border-border pt-5">
+                    <h3 className="text-sm font-medium text-foreground">Pay and Zelle details</h3>
+                    <div className="grid items-start gap-4 sm:grid-cols-2">
+                      <Field label="Salary type">
+                        <Select value={form.salaryType} onChange={(event) => update("salaryType", event.target.value)}>
+                          <option value="FIXED">Fixed</option>
+                          <option value="HOURLY">Hourly</option>
+                        </Select>
+                      </Field>
+                      <Field label="Payment method">
+                        <Select value={form.paymentMethod} onChange={(event) => update("paymentMethod", event.target.value)} required>
+                          <option value="">Choose a payment method</option>
+                          {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                        </Select>
+                      </Field>
+                      <Field label="Bank name">
+                        <Input value={form.bankName} onChange={(event) => update("bankName", event.target.value)} autoComplete="organization" />
+                      </Field>
+                      <Field label="Zelle email or phone">
+                        <Input placeholder="Email or mobile registered with Zelle" value={form.zelleDetails} onChange={(event) => update("zelleDetails", event.target.value)} autoComplete="off" />
+                      </Field>
+                      <Field label="New bank account number" hint={data.employee.bankAccountLast4 ? `Current ending in ••••${data.employee.bankAccountLast4}` : "Leave blank if not used"}>
+                        <Input type="password" autoComplete="new-password" value={form.bankAccount} onChange={(event) => update("bankAccount", event.target.value)} />
+                      </Field>
+                      <Field label="New bank routing number" hint="Leave blank if not used">
+                        <Input type="password" autoComplete="new-password" value={form.bankRouting} onChange={(event) => update("bankRouting", event.target.value)} />
+                      </Field>
+                    </div>
+                  </section>
+                  <section className="space-y-4 border-t border-border pt-5">
+                    <h3 className="text-sm font-medium text-foreground">Identity (optional)</h3>
+                    <div className="grid items-start gap-4 sm:grid-cols-2">
+                      <Field label="SSN" hint="Optional when unavailable">
+                        <Input autoComplete="off" value={form.ssn} onChange={(event) => update("ssn", event.target.value)} />
+                      </Field>
+                      <Field label="Date of birth" hint="Optional when unavailable">
+                        <Input type="date" autoComplete="bday" value={form.dateOfBirth} onChange={(event) => update("dateOfBirth", event.target.value)} />
+                      </Field>
+                      <Field label="Driver’s license number" hint="Optional when unavailable">
+                        <Input autoComplete="off" value={form.driverLicenseNumber} onChange={(event) => update("driverLicenseNumber", event.target.value)} />
+                      </Field>
+                    </div>
+                  </section>
+                  <div className="flex justify-end border-t border-border pt-4">
+                    <Button type="submit" loading={saving} loadingLabel="Saving details…" disabled={Boolean(uploadingType)}>Save details</Button>
+                  </div>
+                </form>
+              </Card>
+              <Card>
+                <CardHeader title="Documents" />
+                <div className="space-y-4 p-5 sm:p-6">
+                  <p className="text-xs leading-relaxed text-muted-foreground">Uploads are encrypted before storage. Identity and tax documents are optional.</p>
+                  {uploadError && <Alert tone="error">{uploadError}</Alert>}
+                  {(["BANK_PROOF", "IDENTITY", "TAX_FORM"] as const).map((type) => {
+                    const label = type === "BANK_PROOF" ? "Bank verification document" : type === "IDENTITY" ? "Identity document" : "Tax document";
+                    const documents = data.documents.filter((document) => document.type === type);
+                    return (
+                      <Field key={type} label={label} hint={type === "BANK_PROOF" ? "Required when you submit new bank details" : "Optional"}>
+                        {documents.length > 0 && <p className="mb-2 text-xs text-success">{documents.map((document) => document.fileName).join(", ")}</p>}
+                        <Input
+                          type="file"
+                          accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                          disabled={Boolean(uploadingType)}
+                          className="h-auto py-2 text-xs file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-muted/80"
+                          onChange={(event) => {
+                            void uploadDocument(type, event.currentTarget.files?.[0]);
+                            event.currentTarget.value = "";
+                          }}
+                        />
+                        {uploadingType === type && <p className="mt-1 text-xs text-muted-foreground">Encrypting and uploading…</p>}
+                      </Field>
+                    );
+                  })}
+                </div>
+              </Card>
             </div>
-            <section className="space-y-3 border-t border-border pt-4">
-              <div>
-                <h2 className="text-sm font-medium text-foreground">Documents</h2>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">Uploads are encrypted before storage. Identity and tax documents are optional.</p>
-              </div>
-              {uploadError && <Alert tone="error">{uploadError}</Alert>}
-              {(["BANK_PROOF", "IDENTITY", "TAX_FORM"] as const).map((type) => {
-                const label = type === "BANK_PROOF" ? "Bank verification document" : type === "IDENTITY" ? "Identity document" : "Tax document";
-                const documents = data.documents.filter((document) => document.type === type);
-                return (
-                  <Field key={type} label={label} hint={type === "BANK_PROOF" ? "Required when you submit new bank details" : "Optional"}>
-                    {documents.length > 0 && <p className="mb-2 text-xs text-success">{documents.map((document) => document.fileName).join(", ")}</p>}
-                    <Input
-                      type="file"
-                      accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
-                      disabled={Boolean(uploadingType)}
-                      onChange={(event) => {
-                        void uploadDocument(type, event.currentTarget.files?.[0]);
-                        event.currentTarget.value = "";
-                      }}
-                    />
-                    {uploadingType === type && <p className="mt-1 text-xs text-muted-foreground">Encrypting and uploading…</p>}
-                  </Field>
-                );
-              })}
-            </section>
-            <div className="flex justify-end border-t border-border pt-4">
-              <Button type="submit" loading={saving} loadingLabel="Saving details…" disabled={Boolean(uploadingType)}>Save details</Button>
-            </div>
-          </form>
-        </Card>}
+          </div>
+        )}
       </div>
     </main>
   );
