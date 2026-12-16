@@ -1019,8 +1019,10 @@ export async function listBankAccounts(user: AuthUser, companyId: string) {
   return prisma.bankAccount.findMany({
     where: {
       companyId,
-      NOT: { notes: { startsWith: "System statement inbox;" } },
-      ...(storeScope ? { storeId: storeScope } : {}),
+      AND: [
+        { OR: [{ notes: null }, { NOT: { notes: { startsWith: "System statement inbox;" } } }] },
+        ...(storeScope ? [{ storeId: storeScope }] : []),
+      ],
     },
     include: {
       store: { select: { id: true, name: true } },
