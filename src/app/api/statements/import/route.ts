@@ -11,6 +11,7 @@ import { deleteUpload, saveUpload } from "@/server/storage";
 import { assertStatementUploadAccount, importStatement, previewStatement, suggestStatementMapping } from "@/server/services/statements";
 import { uploadSha256 } from "@/server/ai/statement-preview-token";
 
+import { importCombinedStatement } from "@/server/services/combined-statements";
 import { identifyStatementAccount, saveUnidentifiedStatement, assertStatementCompany } from "@/server/services/statement-account";
 
 export const runtime = "nodejs";
@@ -35,6 +36,8 @@ export const POST = withApi(async (req) => {
   const fileHash = uploadSha256(buffer);
   if (!bankAccountId) {
     const companyId = assertStatementCompany(formString(form, "companyId"));
+    const combined = await importCombinedStatement(user, { companyId, buffer, fileName, periodStart, periodEnd, notes });
+    if (combined) return NextResponse.json({ data: combined });
     const identified = await identifyStatementAccount(user, companyId, buffer, fileName);
     if (!identified) {
       const stored = await saveUpload(buffer, fileName, "statements");

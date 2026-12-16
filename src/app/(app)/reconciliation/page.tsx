@@ -10,6 +10,7 @@ import { EXCEPTION_TYPE_LABELS } from "@/lib/status";
 import { PERMISSIONS, PAYMENT_METHOD_LABELS } from "@/lib/constants";
 import { hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
+import { statementAccountIds } from "@/lib/statement-account-scope";
 import {
   Alert,
   Button,
@@ -25,6 +26,7 @@ import {
   Modal,
   Money,
   PageHeader,
+  Pagination,
   RowActions,
   Select,
   StatCard,
@@ -56,7 +58,14 @@ interface MatchRow {
   scoreReasons: string[] | null;
   createdAt: string;
   payment: { id: string; reference: string; amountCents: number; paymentDate: string; } | null;
-  bankTransaction: { id: string; description: string; transactionDate: string; debitCents: number; bankAccount: BankAccount; };
+  bankTransaction: {
+    id: string;
+    description: string;
+    transactionDate: string;
+    debitCents: number;
+    bankAccount: BankAccount;
+    statement?: { id: string; meta?: unknown } | null;
+  };
 }
 
 interface UnmatchedTx {
@@ -69,6 +78,7 @@ interface UnmatchedTx {
   checkNumber: string | null;
   reference: string | null;
   bankAccount: BankAccount;
+  statement?: { id: string; meta?: unknown } | null;
 }
 
 interface ExceptionRow {
@@ -111,6 +121,11 @@ export default function ReconciliationPage() {
   const [running, setRunning] = React.useState(false);
   const [runResult, setRunResult] = React.useState<string | null>(null);
   const [action, setAction] = React.useState<{ type: "reverse"; match: MatchRow; } | { type: "missing" | "manual"; tx: UnmatchedTx; } | null>(null);
+  const [page, setPage] = React.useState(1);
+
+  React.useEffect(() => {
+    setPage(1);
+  }, [tab, bankAccountId, search, matchStatus]);
 
   React.useEffect(() => {
     const accountId = new URLSearchParams(window.location.search).get("bankAccountId");
@@ -198,7 +213,7 @@ export default function ReconciliationPage() {
 
   const q = search.trim().toLowerCase();
   const filteredMatches = (data?.matches ?? []).filter((m) => {
-    if (bankAccountId && m.bankTransaction.bankAccount.id !== bankAccountId) return false;
+    if (bankAccountId && !statementAccountIds(m.bankTransaction.bankAccount.id, m.bankTransaction.statement?.meta).includes(bankAccountId)) return false;
     if (matchStatus && m.status !== matchStatus) return false;
     if (!q) return true;
     return (
@@ -208,7 +223,7 @@ export default function ReconciliationPage() {
     );
   });
   const filteredUnmatched = (data?.unmatched ?? []).filter((t) => {
-    if (bankAccountId && t.bankAccount.id !== bankAccountId) return false;
+    if (bankAccountId && !statementAccountIds(t.bankAccount.id, t.statement?.meta).includes(bankAccountId)) return false;
     if (!q) return true;
     return (
       t.description.toLowerCase().includes(q) ||
@@ -219,9 +234,9 @@ export default function ReconciliationPage() {
   });
   const filteredExceptions = (data?.exceptions ?? []).filter((e) => {
     if (bankAccountId) {
+      const txAccId = e.bankTransaction?.bankAccountId ?? e.bankTransaction?.bankAccount?.id;
       const matchesAccount =
-        e.bankTransaction?.bankAccountId === bankAccountId ||
-        e.bankTransaction?.bankAccount?.id === bankAccountId ||
+        (txAccId ? statementAccountIds(txAccId, e.bankTransaction?.statement?.meta).includes(bankAccountId) : false) ||
         e.payment?.bankAccountId === bankAccountId;
       if (!matchesAccount) return false;
     }
@@ -245,6 +260,10 @@ export default function ReconciliationPage() {
   const suggested = filteredMatches.filter((m) => m.status === "SUGGESTED");
   const confirmed = filteredMatches.filter((m) => m.status === "CONFIRMED");
   const unmatchedValue = filteredUnmatched.reduce((s, t) => s + (t.debitCents - t.reconciledCents), 0);
+  const PAGE_SIZE = 50;
+  const pagedMatches = filteredMatches.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const pagedUnmatched = filteredUnmatched.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const pagedExceptions = filteredExceptions.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
     <div>
@@ -358,13 +377,21 @@ export default function ReconciliationPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredMatches.map((m) => (
+                {pagedMatches.map((m) => (
                   <tr key={m.id} className="hover:bg-muted/40">
                     <Td className="whitespace-nowrap text-xs">
                       {m.payment ? <span className="font-medium text-foreground">{m.payment.reference}</span> : <StatusBadge status="PENDING" label="No payment" />}
                     </Td>
                     <Td className="whitespace-nowrap text-xs text-muted-foreground">
-                      {m.matchType === "AUTO" ? "Automatic" : "Manual"}
+                      {m.scoreReasons?.some((r) => r.startsWith("Manually matched"))
+                        ? "Manual"
+                        : m.matchType === "CROSS_MONTH"
+                          ? "Cross-month"
+                          : m.matchType === "PARTIAL"
+                            ? "Partial"
+                            : m.matchType === "MISSING_PAYMENT"
+                              ? "Missing payment"
+                              : "Exact match"}
                     </Td>
                     <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
                       {formatDate(m.bankTransaction.transactionDate)}
@@ -413,6 +440,12 @@ export default function ReconciliationPage() {
               </tbody>
             </Table>
           )}
+          <Pagination
+            page={page}
+            pageCount={Math.ceil(filteredMatches.length / PAGE_SIZE)}
+            total={filteredMatches.length}
+            onPage={setPage}
+          />
         </Card>
       ) : tab === "unmatched" ? (
         <Card className="overflow-hidden">
@@ -442,7 +475,7 @@ export default function ReconciliationPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredUnmatched.map((t) => (
+                {pagedUnmatched.map((t) => (
                   <tr key={t.id} className="hover:bg-muted/40">
                     <Td className="whitespace-nowrap text-xs">{formatDate(t.transactionDate)}</Td>
                     <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
@@ -471,6 +504,12 @@ export default function ReconciliationPage() {
               </tbody>
             </Table>
           )}
+          <Pagination
+            page={page}
+            pageCount={Math.ceil(filteredUnmatched.length / PAGE_SIZE)}
+            total={filteredUnmatched.length}
+            onPage={setPage}
+          />
         </Card>
       ) : (
         <Card className="overflow-hidden">
@@ -500,7 +539,7 @@ export default function ReconciliationPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredExceptions.map((e) => {
+                {pagedExceptions.map((e) => {
                   const openTx = e.bankTransaction && e.bankTransaction.reconciledCents < e.bankTransaction.debitCents
                     ? e.bankTransaction
                     : null;
@@ -544,6 +583,12 @@ export default function ReconciliationPage() {
               </tbody>
             </Table>
           )}
+          <Pagination
+            page={page}
+            pageCount={Math.ceil(filteredExceptions.length / PAGE_SIZE)}
+            total={filteredExceptions.length}
+            onPage={setPage}
+          />
         </Card>
       )}
 
@@ -730,7 +775,11 @@ function ReconActionModal({
               <Select value={paymentId} onChange={(e) => setPaymentId(e.target.value)}>
                 <option value="">Select a payment…</option>
                 {payments
-                  .filter((p) => !p.bankAccountId || p.bankAccountId === tx?.bankAccount.id)
+                  .filter(
+                    (p) =>
+                      !p.bankAccountId ||
+                      (tx ? statementAccountIds(tx.bankAccount.id, tx.statement?.meta).includes(p.bankAccountId) : false),
+                  )
                   .map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.reference} · {formatDate(p.paymentDate)} · {PAYMENT_METHOD_LABELS[p.method] ?? p.method}

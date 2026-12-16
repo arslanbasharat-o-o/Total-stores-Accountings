@@ -4,6 +4,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Support combined multi-account bank statements, shared account alias matching, statement reprocessing, and paginated statement and reconciliation views.
+
 - Remove bank account selection from statement uploads; identify accounts automatically and safely retain unidentified originals.
 
 - Simplify statement uploads to files, dates, and optional notes; support multiple files and start matching only when requested.
@@ -108,6 +110,12 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
 - Enhance uploaded salary and entity spreadsheets with OpenAI resolution, address matching, automatic period alignment, hourly rate detection in regular pay, and automatic creation of missing stores and employees during confirmed imports.
 - Handle blank merged cells, formula cells, trailing blank columns, and invalid workbook errors cleanly in Excel spreadsheet previews.
+
+## [1.5.4] - 2026-12-17
+
+### Changed
+
+- Parse combined multi-account bank statements across pages and wrapped rows, match shared store account aliases, reprocess pending inbox uploads, remove reconciliation query truncation, and paginate large statement and match tables.
 
 ## [1.5.3] - 2026-12-17
 

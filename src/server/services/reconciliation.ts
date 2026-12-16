@@ -17,6 +17,8 @@ import {
 import { assertBankAccountAccess, assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { openAIIsConfigured } from "@/server/ai/openai";
 import { reviewAmbiguousReconciliationCandidates, type ReconciliationReviewGroup } from "@/server/ai/reconciliation-review";
+import { statementAccountIds } from "@/lib/statement-account-scope";
+import { decryptPrivateField, privateFieldEncryptionAvailable } from "@/server/security/private-fields";
 
 // Pure scoring
 
@@ -41,6 +43,7 @@ export interface ScoringPayment {
 export interface ScoringTransaction {
   id: string;
   bankAccountId: string;
+  sourceAccountIds?: string[];
   accountStoreId?: string | null;
   transactionDate: Date;
   postingDate: Date | null;
@@ -71,9 +74,9 @@ function containsToken(description: string, token: string, minLength = 4): boole
 }
 
 const CATEGORY_KEYWORDS: Record<string, RegExp> = {
-  rent: /rent|lease|property/i,
-  electricity: /electric|power|utility|energy/i,
-  internet: /internet|fiber|broadband|telecom/i,
+  rent: /rent|lease|property|plaza/i,
+  electricity: /electric|power|utility|energy|entergy|edison/i,
+  internet: /internet|fiber|broadband|telecom|cox|comcast|xfinity|spectrum|cable/i,
   "alarm & security": /alarm|security/i,
   salaries: /salary|payroll|direct deposit|wages/i,
   water: /water/i,
@@ -164,6 +167,16 @@ export function scoreCandidate(
     score += 15;
     strongEvidence = true;
     reasons.push("Employee name found in description");
+  } else if (
+    payment.employeeName &&
+    payment.employeeName
+      .split(/\s+/)
+      .filter((part) => norm(part).length >= 5)
+      .some((part) => containsToken(tx.description, part, 5))
+  ) {
+    score += 10;
+    strongEvidence = true;
+    reasons.push("Employee name part found in description");
   }
 
   if (payment.accountNumbers.some((acc) => containsToken(tx.description, acc, 5))) {
@@ -182,7 +195,7 @@ export function scoreCandidate(
   }
 
   if (payment.method === "CHECK" && /check|cheque/i.test(tx.description)) score += 3;
-  if (payment.method === "ACH" && /ach|electronic|direct/i.test(tx.description)) score += 3;
+  if ((payment.method === "ACH" || payment.method === "ONLINE") && /ach|electronic|direct|instpmnt|online|zel/i.test(tx.description)) score += 3;
   if (payment.method === "WIRE" && /wire/i.test(tx.description)) score += 3;
 
   return {
@@ -243,7 +256,7 @@ async function loadPayments(user: AuthUser, companyId: string, year?: number, mo
         include: {
           payable: {
             include: {
-              store: true,
+              store: { include: { businessProfile: true } },
               category: true,
               vendor: { include: { aliases: true } },
             },
@@ -265,6 +278,9 @@ async function loadPayments(user: AuthUser, companyId: string, year?: number, mo
       })).map((account) => account.id))
     : null;
 
+  const storeClues = new Map<string, { vendors: string[]; accounts: string[] }>();
+  const canDecryptProfiles = privateFieldEncryptionAvailable();
+
   return payments
     .map((p) => {
       const payables = p.allocations.map((a) => a.payable);
@@ -274,11 +290,44 @@ async function loadPayments(user: AuthUser, companyId: string, year?: number, mo
         p.vendor.aliases.forEach((a) => vendorNames.add(a.alias));
       }
       const accountNumbers = new Set<string>();
+      const storeNames = new Set<string>();
       for (const payable of payables) {
+        storeNames.add(payable.store.name);
+        if (payable.store.city && payable.store.city.trim().length >= 5) {
+          storeNames.add(payable.store.city.trim());
+        }
         if (payable.vendor) {
           vendorNames.add(payable.vendor.name);
           payable.vendor.aliases.forEach((a) => vendorNames.add(a.alias));
           if (payable.vendor.accountNumber) accountNumbers.add(payable.vendor.accountNumber);
+        }
+        if (canDecryptProfiles && payable.store.businessProfile?.dataEncrypted) {
+          let clues = storeClues.get(payable.storeId);
+          if (!clues) {
+            clues = { vendors: [], accounts: [] };
+            try {
+              const raw = decryptPrivateField(
+                payable.store.businessProfile.dataEncrypted,
+                `store:${payable.storeId}:business-details`,
+              );
+              if (raw) {
+                const parsed = JSON.parse(raw) as Record<string, unknown>;
+                for (const key of ["landlordPayee", "electricityProvider", "internetProvider", "securityProvider", "paymentProvider"]) {
+                  const val = typeof parsed[key] === "string" ? parsed[key].trim() : "";
+                  if (val.length >= 4) clues.vendors.push(val);
+                }
+                for (const key of ["electricityAccount", "internetAccount", "spectrumAccount", "securityAccount", "gasAccount"]) {
+                  const val = typeof parsed[key] === "string" ? parsed[key].trim() : "";
+                  if (val.length >= 5) clues.accounts.push(val);
+                }
+              }
+            } catch {
+              // Ignore unreadable profile secrets so matching remains resilient.
+            }
+            storeClues.set(payable.storeId, clues);
+          }
+          clues.vendors.forEach((v) => vendorNames.add(v));
+          clues.accounts.forEach((a) => accountNumbers.add(a));
         }
       }
       return {
@@ -295,7 +344,7 @@ async function loadPayments(user: AuthUser, companyId: string, year?: number, mo
         employeeName: p.employee?.name ?? null,
         accountNumbers: [...accountNumbers],
         storeCodes: [...new Set(payables.map((x) => x.store.code))],
-        storeNames: [...new Set(payables.map((x) => x.store.name))],
+        storeNames: [...storeNames],
         categories: [...new Set(payables.map((x) => x.category.name))],
         payables: payables.map((x) => ({
           id: x.id,
@@ -336,7 +385,14 @@ async function loadTransactions(
           ? { storeId: { in: user.storeIds.length ? user.storeIds : ["__none__"] } }
           : {}),
       },
-      ...(bankAccountId ? { bankAccountId } : {}),
+      ...(bankAccountId
+        ? {
+            OR: [
+              { bankAccountId },
+              { statement: { meta: { path: ["sourceAccountIds"], array_contains: [bankAccountId] } } },
+            ],
+          }
+        : {}),
       debitCents: { gt: 0 },
       isInternalTransfer: false,
       status: { not: "EXCLUDED" },
@@ -350,6 +406,7 @@ async function loadTransactions(
     .map((t) => ({
       id: t.id,
       bankAccountId: t.bankAccountId,
+      sourceAccountIds: statementAccountIds(t.bankAccountId, t.statement.meta),
       accountStoreId: t.bankAccount.storeId,
       transactionDate: t.transactionDate,
       postingDate: t.postingDate,
@@ -375,7 +432,7 @@ export async function confirmMatch(
     where: { id: matchId },
     include: {
       payment: { include: { allocations: { include: { payable: true } } } },
-      bankTransaction: { include: { bankAccount: true } },
+      bankTransaction: { include: { bankAccount: true, statement: { select: { meta: true } } } },
     },
   });
   if (!match) throw new ApiError(404, "Match not found", "not_found");
@@ -395,7 +452,11 @@ export async function confirmMatch(
     if (accountStore && match.payment.allocations.some(({ payable }) => payable.storeId !== accountStore)) {
       throw new ApiError(409, "The bank account and payment belong to different stores", "wrong_store_account");
     }
-    if (match.payment.bankAccountId && match.payment.bankAccountId !== match.bankTransaction.bankAccountId) {
+    const allowedAccounts = statementAccountIds(
+      match.bankTransaction.bankAccountId,
+      match.bankTransaction.statement.meta,
+    );
+    if (match.payment.bankAccountId && !allowedAccounts.includes(match.payment.bankAccountId)) {
       throw new ApiError(409, "Payment and bank transaction belong to different accounts", "wrong_account");
     }
   }
@@ -761,7 +822,10 @@ export async function manualMatch(
       where: { id: input.paymentId },
       include: { allocations: { include: { payable: { select: { id: true, storeId: true, companyId: true } } } } },
     }),
-    prisma.bankTransaction.findUnique({ where: { id: input.bankTransactionId }, include: { bankAccount: true } }),
+    prisma.bankTransaction.findUnique({
+      where: { id: input.bankTransactionId },
+      include: { bankAccount: true, statement: { select: { meta: true } } },
+    }),
   ]);
   if (!payment) throw new ApiError(404, "Payment not found", "not_found");
   if (!tx) throw new ApiError(404, "Bank transaction not found", "not_found");
@@ -777,7 +841,8 @@ export async function manualMatch(
   if (tx.bankAccount.storeId && payment.allocations.some(({ payable }) => payable.storeId !== tx.bankAccount.storeId)) {
     throw new ApiError(409, "The bank account and payment belong to different stores", "wrong_store_account");
   }
-  if (payment.bankAccountId && payment.bankAccountId !== tx.bankAccountId) {
+  const allowedAccounts = statementAccountIds(tx.bankAccountId, tx.statement.meta);
+  if (payment.bankAccountId && !allowedAccounts.includes(payment.bankAccountId)) {
     throw new ApiError(400, "Payment and bank transaction belong to different accounts", "wrong_account");
   }
   const amount = input.amountCents ?? Math.min(payment.amountCents - payment.verifiedCents, tx.debitCents - tx.reconciledCents);
@@ -1051,7 +1116,7 @@ async function processReversals(
               { amountCents: tx.debitCents, paymentDate: { gte: new Date(tx.transactionDate.getTime() - 45 * 86400000) } },
             ].filter(Boolean) as never,
           },
-          { OR: [{ bankAccountId: null }, { bankAccountId: tx.bankAccountId }] },
+          { OR: [{ bankAccountId: null }, { bankAccountId: { in: tx.sourceAccountIds ?? [tx.bankAccountId] } }] },
         ],
         reconciliations: { some: { status: "CONFIRMED" } },
       },
@@ -1131,8 +1196,11 @@ export async function runReconciliation(
   const payments = await loadPayments(user, options.companyId, options.year, options.month);
   const transactions = await loadTransactions(user, options.companyId, options.bankAccountId, options.year, options.month);
 
-  const filteredPayments = options.bankAccountId
-    ? payments.filter((p) => p.bankAccountId === options.bankAccountId || p.bankAccountId === null)
+  const scopedAccountIds = options.bankAccountId
+    ? new Set([options.bankAccountId, ...transactions.flatMap((t) => t.sourceAccountIds ?? [t.bankAccountId])])
+    : null;
+  const filteredPayments = scopedAccountIds
+    ? payments.filter((p) => p.bankAccountId === null || scopedAccountIds.has(p.bankAccountId))
     : payments;
 
   // Build all plausible pairs.
@@ -1147,7 +1215,8 @@ export async function runReconciliation(
   for (const payment of filteredPayments) {
     const unverified = payment.amountCents - payment.verifiedCents;
     for (const tx of transactions) {
-      if (payment.bankAccountId && tx.bankAccountId !== payment.bankAccountId) continue;
+      const txAccounts = tx.sourceAccountIds ?? [tx.bankAccountId];
+      if (payment.bankAccountId && !txAccounts.includes(payment.bankAccountId)) continue;
       if (tx.accountStoreId && payment.payables.some((payable) => payable.storeId !== tx.accountStoreId)) continue;
       const txRemaining = tx.debitCents - tx.reconciledCents;
       if (txRemaining <= 0) continue;
@@ -1328,7 +1397,10 @@ export async function runReconciliation(
   // Cap noisy suggestions: one transaction can have many identical-amount candidates.
   const suggestionGroups = await prisma.reconciliationMatch.groupBy({
     by: ["bankTransactionId"],
-    where: { status: "SUGGESTED" },
+    where: {
+      status: "SUGGESTED",
+      bankTransaction: { bankAccount: { companyId: options.companyId } },
+    },
     _count: { _all: true },
   });
   for (const group of suggestionGroups) {
@@ -1343,7 +1415,7 @@ export async function runReconciliation(
         where: { id: { in: extras.map((e) => e.id) } },
         data: { status: "REJECTED" },
       });
-      suggested -= extras.length;
+      suggested = Math.max(0, suggested - extras.length);
     }
   }
 
@@ -1437,7 +1509,10 @@ export async function recordMissingBankPayment(
   if (!input.notes.trim()) throw new ApiError(400, "Review notes are required", "invalid");
   const [payable, tx] = await Promise.all([
     prisma.payable.findUnique({ where: { id: input.payableId }, include: { store: true } }),
-    prisma.bankTransaction.findUnique({ where: { id: input.bankTransactionId }, include: { bankAccount: true } }),
+    prisma.bankTransaction.findUnique({
+      where: { id: input.bankTransactionId },
+      include: { bankAccount: true, statement: { select: { meta: true } } },
+    }),
   ]);
   if (!payable) throw new ApiError(404, "Payable not found", "not_found");
   if (!tx) throw new ApiError(404, "Bank transaction not found", "not_found");

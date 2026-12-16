@@ -164,7 +164,7 @@ export async function previewStatement(
   }
 
   const others = await prisma.bankAccount.findMany({
-    where: { companyId: account.companyId, id: { not: account.id } },
+    where: { companyId: account.companyId, active: true, id: { not: account.id }, last4: { not: account.last4 } },
     select: { last4: true },
   });
   const otherLast4s = others.map((a) => a.last4);
@@ -318,6 +318,9 @@ export async function importStatement(
     fileHash: string;
     preview: StatementPreview;
     notes?: string | null;
+    sourceAccountIds?: string[];
+    accountIdentityNeedsReview?: boolean;
+    combinedSource?: boolean;
   },
 ) {
   if (!hasPermission(user, PERMISSIONS.STATEMENT_UPLOAD)) throw new ApiError(403, "You do not have permission to upload statements", "forbidden");
@@ -380,6 +383,9 @@ export async function importStatement(
           balanceMismatchCents: input.preview.balanceMismatchCents,
           duplicatesInFile: input.preview.duplicateCount,
           aiAssisted: input.preview.aiAssisted === true,
+          sourceAccountIds: input.sourceAccountIds ?? [],
+          accountIdentityNeedsReview: input.accountIdentityNeedsReview === true,
+          combinedSource: input.combinedSource === true,
         } as never,
       },
     });
@@ -412,7 +418,7 @@ export async function importStatement(
     }
     const skippedDuplicates = validRows.length - imported;
 
-    const needsReview =
+    const needsReview = input.accountIdentityNeedsReview === true ||
       input.preview.balanceMismatchCents !== null && input.preview.balanceMismatchCents !== 0
         ? true
         : input.preview.warnings.some((w) => /could not be reliably|scanned/i.test(w));
@@ -564,7 +570,10 @@ export async function createManualStatement(
 export async function statementCoversDate(bankAccountId: string, date: Date): Promise<boolean> {
   const statement = await prisma.bankStatement.findFirst({
     where: {
-      bankAccountId,
+      OR: [
+        { bankAccountId },
+        { meta: { path: ["sourceAccountIds"], array_contains: [bankAccountId] } },
+      ],
       periodStart: { lte: date },
       periodEnd: { gte: date },
       status: { in: ["IMPORTED", "NEEDS_REVIEW"] },
