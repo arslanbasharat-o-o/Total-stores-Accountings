@@ -85,7 +85,8 @@ export async function createEmployeeProfileLink(user: AuthUser, employeeId: stri
   const token = randomBytes(32).toString("base64url");
   const expiresAt = nextMonth();
   await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT "id" FROM "Employee" WHERE "id" = ${employeeId} FOR UPDATE`;
+    // Serialize replacements without locking the employee row used by profile submissions.
+    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${employeeId}))`;
     await tx.employeeProfileLink.updateMany({ where: { employeeId, usedAt: null }, data: { usedAt: new Date() } });
     const created = await tx.employeeProfileLink.create({ data: { employeeId, persistent: true, tokenHash: hashToken(token), expiresAt, createdById: user.id } });
     await writeAudit({ userId: user.id, userEmail: user.email, action: "EMPLOYEE_PROFILE_LINK_CREATED", entityType: "EmployeeProfileLink", entityId: created.id, after: { employeeId, expiresAt } }, tx);
