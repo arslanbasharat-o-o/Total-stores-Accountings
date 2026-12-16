@@ -26,8 +26,14 @@ describe("cash reports", () => {
     const e = await prisma.employee.create({ data: { employeeNumber: "CASH-001", firstName: "Cash", lastName: "Tester", name: "Cash Tester", companyId: f.companyId, storeId: f.storeA.id, salaryType: "FIXED", employmentStartDate: new Date("2026-01-01") } });
     const link = await createEmployeeProfileLink(f.users.admin.auth, e.id);
     const actor = { token: link.token };
+    const assignment = await prisma.employeeStoreAssignment.create({ data: { employeeId: e.id, storeId: f.storeB.id, effectiveFrom: new Date("2020-01-01"), effectiveTo: new Date("2020-02-01") } });
     expect((await getCash(actor)).stores.map(s => s.id)).toEqual([f.storeA.id]);
     await expect(saveCash(actor, { ...body(), storeId: f.storeB.id })).rejects.toMatchObject({ code: "forbidden" });
+    await prisma.employeeStoreAssignment.update({ where: { id: assignment.id }, data: { effectiveFrom: new Date(Date.now() + 86_400_000), effectiveTo: null } });
+    expect((await getCash(actor)).stores.map(s => s.id)).toEqual([f.storeA.id]);
+    await expect(saveCash(actor, { ...body(), storeId: f.storeB.id })).rejects.toMatchObject({ code: "forbidden" });
+    await prisma.employeeStoreAssignment.update({ where: { id: assignment.id }, data: { effectiveFrom: new Date("2020-01-01") } });
+    expect((await getCash(actor)).stores.map(s => s.id).sort()).toEqual([f.storeA.id, f.storeB.id].sort());
     await saveCash(actor, body());
     await expect(saveCash(actor, { ...body(), action: "pickup", version: 1 })).rejects.toMatchObject({ code: "forbidden" });
     await expect(saveCash(actor, { ...body(), date: "2020-01-01" })).rejects.toMatchObject({ code: "invalid_date" });

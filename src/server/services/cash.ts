@@ -17,7 +17,7 @@ async function scope(actor: Actor, companyId?: string, permission: string = PERM
     return { stores: await prisma.store.findMany({ where: { companyId, ...accessibleStoreFilter(actor.user) }, select: { id: true, name: true, status: true } }), email: actor.user.email, userId: actor.user.id, employee: false };
   }
   const link = await findValidLink(prisma, actor.token);
-  const assignments = await prisma.employeeStoreAssignment.findMany({ where: { employeeId: link.employeeId }, select: { storeId: true } });
+  const assignments = await prisma.employeeStoreAssignment.findMany({ where: { employeeId: link.employeeId, effectiveFrom: { lte: new Date() }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] }, select: { storeId: true } });
   const ids = [link.employee.storeId, ...assignments.map(a => a.storeId)].filter((id): id is string => !!id);
   return { stores: await prisma.store.findMany({ where: { id: { in: ids }, companyId: link.employee.companyId ?? link.employee.store?.companyId ?? "__none__" }, select: { id: true, name: true, status: true } }), email: `employee:${link.employee.employeeNumber}`, userId: null, employee: true };
 }
