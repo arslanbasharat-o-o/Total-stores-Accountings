@@ -1,6 +1,6 @@
 "use client";
 
-import { SavedImportFiles } from "@/components/imports/saved-import-files";
+import { useRouter } from "next/navigation";
 
 import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import * as React from "react";
@@ -11,8 +11,7 @@ import { STATUS_STYLES } from "@/lib/status";
 import { ManualStatementModal } from "@/components/manual-statement-modal";
 import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
-import { centsToMajorString, parseAmountToCents } from "@/lib/money";
-import { formatDate, toDateInput } from "@/lib/dates";
+import { formatDate } from "@/lib/dates";
 import {
   Alert,
   Button,
@@ -32,7 +31,6 @@ import {
   PageHeader,
   RowActions,
   Select,
-  StepProgress,
   StatCard,
   StatusBadge,
   Table,
@@ -91,48 +89,11 @@ interface StatementsResponse {
   summary: StatementsSummary;
 }
 
-interface PreviewRow {
-  index: number;
-  transactionDate: string | null;
-  description: string;
-  debitCents: number;
-  creditCents: number;
-  balanceCents?: number | null;
-  errors: string[];
-}
-
-interface StatementPreview {
-  rows: PreviewRow[];
-  validCount: number;
-  errorCount: number;
-  duplicateCount: number;
-  totalDebitsCents: number;
-  totalCreditsCents: number;
-  balanceMismatchCents: number | null;
-  warnings: string[];
-}
-
-interface PreviewResponse {
-  fileName: string;
-  headers: string[];
-  sampleRows: unknown[][];
-  mapping: Record<string, number>;
-  mappingError?: string | null;
-  aiAssisted?: boolean;
-  aiPreviewToken?: string;
-  aiNotice?: string;
-  openingBalanceCents?: number | null;
-  closingBalanceCents?: number | null;
-  preview: StatementPreview;
-}
-
 interface ImportResponse {
   imported: number;
   skippedDuplicates: number;
   duplicateFile: boolean;
   status: string;
-  matching?: { autoConfirmed: number; suggested: number } | null;
-  matchingError?: string | null;
   savedForReview?: number;
 }
 
@@ -147,6 +108,7 @@ interface TransactionRow {
 }
 
 interface StatementDetail {
+  notes: string | null;
   fileName: string;
   status: string;
   periodStart: string;
@@ -155,25 +117,6 @@ interface StatementDetail {
   closingBalanceCents: number | null;
   bankAccount: { nickname: string; };
   transactions: TransactionRow[];
-}
-
-const STATEMENT_MAPPING_FIELDS = [
-  { key: "date", label: "Transaction date", required: true },
-  { key: "postingDate", label: "Posting date" },
-  { key: "description", label: "Description", required: true },
-  { key: "debit", label: "Debit / money out" },
-  { key: "credit", label: "Credit / money in" },
-  { key: "amount", label: "Signed amount" },
-  { key: "direction", label: "Debit or credit direction" },
-  { key: "type", label: "Debit / credit type" },
-  { key: "balance", label: "Running balance" },
-  { key: "checkNumber", label: "Check number" },
-  { key: "reference", label: "Transaction reference" },
-] as const;
-
-function mappingsMatch(a: Record<string, number>, b: Record<string, number>) {
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].every((key) => a[key] === b[key]);
 }
 
 function matchedReference(tx: TransactionRow): string {
@@ -187,20 +130,9 @@ function amountCell(cents: number) {
   return cents > 0 ? <Money cents={cents} /> : <span className="text-muted-foreground">—</span>;
 }
 
-function statementCell(value: unknown) {
-  if (value === null || value === undefined || value === "") return "—";
-  if (value instanceof Date) return formatDate(value);
-  if (typeof value === "object") {
-    const object = value as { text?: unknown; result?: unknown; richText?: { text?: string }[] };
-    if (Array.isArray(object.richText)) return object.richText.map((part) => part.text ?? "").join("");
-    if (object.text !== undefined) return String(object.text ?? "");
-    if (object.result !== undefined) return String(object.result ?? "");
-  }
-  return String(value);
-}
-
 export default function BankStatementsPage() {
   const { companyId, user, refreshKey } = useApp();
+  const router = useRouter();
   const canUpload = hasPermission(user, PERMISSIONS.STATEMENT_UPLOAD);
   const canAddSource = hasPermission(user, PERMISSIONS.BANKACCOUNT_MANAGE);
   const now = React.useMemo(() => new Date(), []);
@@ -225,7 +157,6 @@ export default function BankStatementsPage() {
   // Upload flow state.
   const [uploadOpen, setUploadOpen] = React.useState(false);
   const [manualOpen, setManualOpen] = React.useState(false);
-  const [step, setStep] = React.useState<"form" | "preview">("form");
   const [bankAccountId, setBankAccountId] = React.useState("");
   const [addSource, setAddSource] = React.useState(false);
   const [sourceInstitution, setSourceInstitution] = React.useState("");
@@ -234,16 +165,13 @@ export default function BankStatementsPage() {
   const [sourceBusy, setSourceBusy] = React.useState(false);
   const [periodStart, setPeriodStart] = React.useState("");
   const [periodEnd, setPeriodEnd] = React.useState("");
-  const [opening, setOpening] = React.useState("");
-  const [closing, setClosing] = React.useState("");
   const [notes, setNotes] = React.useState("");
-  const [file, setFile] = React.useState<File | null>(null);
-  const [previewData, setPreviewData] = React.useState<PreviewResponse | null>(null);
-  const [mapping, setMapping] = React.useState<Record<string, number>>({});
-  const [previewBusy, setPreviewBusy] = React.useState(false);
+  const [files, setFiles] = React.useState<File[]>([]);
+  const [fileInputKey, setFileInputKey] = React.useState(0);
   const [importBusy, setImportBusy] = React.useState(false);
   const [uploadError, setUploadError] = React.useState<string | null>(null);
-  const [importResult, setImportResult] = React.useState<ImportResponse | null>(null);
+  const [uploadResults, setUploadResults] = React.useState<{ fileName: string; result?: ImportResponse; error?: string }[]>([]);
+  const [uploadProgress, setUploadProgress] = React.useState("");
 
   // Detail modal state.
   const [detailId, setDetailId] = React.useState<string | null>(null);
@@ -262,25 +190,6 @@ export default function BankStatementsPage() {
   });
   const [accountSaving, setAccountSaving] = React.useState(false);
   const [accountError, setAccountError] = React.useState<string | null>(null);
-
-  const applyDetectedStatementDetails = (statementPreview: StatementPreview) => {
-    const validRows = statementPreview.rows.filter((row) => row.transactionDate && row.errors.length === 0);
-    const datedRows = validRows
-      .map((row) => ({ row, time: new Date(row.transactionDate!).getTime() }))
-      .filter(({ time }) => Number.isFinite(time))
-      .sort((a, b) => a.time - b.time);
-    if (datedRows.length) {
-      setPeriodStart(toDateInput(new Date(datedRows[0].time)));
-      setPeriodEnd(toDateInput(new Date(datedRows[datedRows.length - 1].time)));
-    }
-    const balancedRows = datedRows.filter(({ row }) => row.balanceCents !== null && row.balanceCents !== undefined);
-    if (balancedRows.length) {
-      const first = balancedRows[0].row;
-      const last = balancedRows[balancedRows.length - 1].row;
-      setOpening((current) => current.trim() || centsToMajorString((first.balanceCents ?? 0) - first.creditCents + first.debitCents));
-      setClosing((current) => current.trim() || centsToMajorString(last.balanceCents ?? 0));
-    }
-  };
 
   React.useEffect(() => {
     if (!companyId) return;
@@ -319,21 +228,18 @@ export default function BankStatementsPage() {
   const openUpload = () => {
     const fallbackYear = typeof period.year === "number" ? period.year : now.getFullYear();
     const fallbackMonth = typeof period.month === "number" ? period.month : now.getMonth() + 1;
-    setStep("form");
-    setBankAccountId(bankAccounts[0]?.id ?? "");
+    setBankAccountId(bankAccounts.find(account => account.id === filterBankAccountId && account.active !== false)?.id ?? bankAccounts.find(account => account.active !== false)?.id ?? "");
     setAddSource(false);
     setSourceInstitution("");
     setSourceNickname("");
     setSourceLast4("");
-    setPeriodStart(toDateInput(new Date(fallbackYear, fallbackMonth - 1, 1)));
-    setPeriodEnd(toDateInput(new Date(fallbackYear, fallbackMonth, 0)));
-    setOpening("");
-    setClosing("");
+    const monthPrefix = `${fallbackYear}-${String(fallbackMonth).padStart(2, "0")}`;
+    setPeriodStart(`${monthPrefix}-01`);
+    setPeriodEnd(`${monthPrefix}-${new Date(fallbackYear, fallbackMonth, 0).getDate()}`);
     setNotes("");
-    setFile(null);
-    setPreviewData(null);
-    setMapping({});
-    setImportResult(null);
+    setFiles([]);
+    setUploadResults([]);
+    setFileInputKey(key => key + 1);
     setUploadError(null);
     setUploadOpen(true);
   };
@@ -362,13 +268,11 @@ export default function BankStatementsPage() {
   };
 
   const closeUpload = () => {
-    if (previewBusy || importBusy) return;
+    if (importBusy) return;
     setUploadOpen(false);
-    setPreviewData(null);
-    setMapping({});
-    setImportResult(null);
+    setUploadResults([]);
     setUploadError(null);
-    setFile(null);
+    setFiles([]);
   };
 
   const openEditAccount = (account: CoverageAccount) => {
@@ -409,106 +313,45 @@ export default function BankStatementsPage() {
     }
   };
 
-  const buildBaseForm = (): FormData => {
-    const fd = new FormData();
-    fd.append("bankAccountId", bankAccountId);
-    if (opening.trim()) fd.append("openingBalanceCents", String(parseAmountToCents(opening)));
-    if (closing.trim()) fd.append("closingBalanceCents", String(parseAmountToCents(closing)));
-    if (Object.keys(mapping).length) fd.append("mapping", JSON.stringify(mapping));
-    if (previewData?.aiPreviewToken) fd.append("aiPreviewToken", previewData.aiPreviewToken);
-    return fd;
-  };
-
-  const runPreview = async (event: React.FormEvent) => {
+  const runImport = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (importBusy) return;
     setUploadError(null);
-    if (!bankAccountId) {
-      setUploadError("Choose a bank account.");
-      return;
-    }
-    if (!file) {
-      setUploadError("Choose a statement file to upload.");
-      return;
-    }
-
-    setPreviewBusy(true);
-    try {
-      const fd = buildBaseForm();
-      fd.append("file", file);
-      const result = await api.upload<PreviewResponse>("/api/statements/preview", fd);
-      setPreviewData(result);
-      setMapping(result.mapping);
-      if (!opening.trim() && result.openingBalanceCents !== null && result.openingBalanceCents !== undefined) setOpening(centsToMajorString(result.openingBalanceCents));
-      if (!closing.trim() && result.closingBalanceCents !== null && result.closingBalanceCents !== undefined) setClosing(centsToMajorString(result.closingBalanceCents));
-      applyDetectedStatementDetails(result.preview);
-      setStep("preview");
-    } catch (err) {
-      setUploadError(formatApiError(err));
-    } finally {
-      setPreviewBusy(false);
-    }
-  };
-
-  const updateMappingPreview = async () => {
-    if (!file || !bankAccountId) return;
-    setUploadError(null);
-    setPreviewBusy(true);
-    try {
-      const fd = buildBaseForm();
-      fd.append("file", file);
-      fd.append("mapping", JSON.stringify(mapping));
-      const result = await api.upload<PreviewResponse>("/api/statements/preview", fd);
-      setPreviewData(result);
-      setMapping(result.mapping);
-      if (!opening.trim() && result.openingBalanceCents !== null && result.openingBalanceCents !== undefined) setOpening(centsToMajorString(result.openingBalanceCents));
-      if (!closing.trim() && result.closingBalanceCents !== null && result.closingBalanceCents !== undefined) setClosing(centsToMajorString(result.closingBalanceCents));
-      applyDetectedStatementDetails(result.preview);
-      if (result.mappingError) setUploadError(result.mappingError);
-    } catch (err) {
-      setUploadError(formatApiError(err));
-    } finally {
-      setPreviewBusy(false);
-    }
-  };
-
-  const runImport = async () => {
-    setUploadError(null);
-    if (!file) {
-      setUploadError("Choose a statement file to upload.");
-      return;
-    }
-    if (!periodStart || !periodEnd) {
-      setUploadError("Statement period start and end are required.");
+    if (!bankAccountId || !files.length || !periodStart || !periodEnd) {
+      setUploadError("Choose a bank account, statement files, and the start and end dates.");
       return;
     }
     if (periodEnd < periodStart) {
       setUploadError("Period end cannot be before period start.");
       return;
     }
-
     setImportBusy(true);
+    setUploadResults([]);
+    const failed: File[] = [];
     try {
-      const fd = buildBaseForm();
-      fd.append("periodStart", periodStart);
-      fd.append("periodEnd", periodEnd);
-      fd.append("file", file);
-      fd.append("mapping", JSON.stringify(mapping));
-      if (notes.trim()) fd.append("notes", notes.trim());
-      const result = await api.upload<ImportResponse>("/api/statements/import", fd);
-      setImportResult(result);
-      if (result.savedForReview) toast.warning(`${result.savedForReview} rows saved for review`);
-      else toast.success(
-        result.duplicateFile
-          ? "Statement file already imported"
-          : `Imported ${result.imported} ${result.imported === 1 ? "transaction" : "transactions"}${result.matching ? ` · ${result.matching.autoConfirmed} matched, ${result.matching.suggested} to review` : ""}`,
-      );
-      void load();
-    } catch (err) {
-      const msg = formatApiError(err);
-      setUploadError(msg);
-      toast.error(msg);
+      for (const [index, file] of files.entries()) {
+        setUploadProgress(`Uploading ${index + 1} of ${files.length}`);
+        try {
+          const fd = new FormData();
+          fd.append("bankAccountId", bankAccountId);
+          fd.append("periodStart", periodStart);
+          fd.append("periodEnd", periodEnd);
+          fd.append("file", file);
+          if (notes.trim()) fd.append("notes", notes.trim());
+          const result = await api.upload<ImportResponse>("/api/statements/import", fd);
+          setUploadResults(current => [...current, { fileName: file.name, result }]);
+        } catch (err) {
+          failed.push(file);
+          setUploadResults(current => [...current, { fileName: file.name, error: formatApiError(err) }]);
+        }
+      }
+      setFiles(failed);
+      setFileInputKey(key => key + 1);
+      await load();
+      if (!failed.length) toast.success("Statements uploaded");
     } finally {
       setImportBusy(false);
+      setUploadProgress("");
     }
   };
 
@@ -535,10 +378,6 @@ export default function BankStatementsPage() {
   if (!companyId) return <Alert tone="warning">This account is not linked to a company.</Alert>;
 
   const summary = data?.summary;
-  const preview = previewData?.preview;
-  const mappingDirty = Boolean(previewData && !mappingsMatch(mapping, previewData.mapping));
-  const missingMapping = mapping.date === undefined || mapping.description === undefined || (mapping.debit === undefined && mapping.credit === undefined && mapping.amount === undefined);
-
   const selectedFilterAccount = bankAccounts.find((a) => a.id === filterBankAccountId);
   const statusOptions = Array.from(new Set((data?.statements ?? []).map((s) => s.status)));
   const q = search.trim().toLowerCase();
@@ -591,6 +430,7 @@ export default function BankStatementsPage() {
               <Button onClick={() => setManualOpen(true)}>
                 Add statement
               </Button>
+              {hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) && <Button variant="secondary" onClick={() => router.push(`/reconciliation${filterBankAccountId ? `?bankAccountId=${encodeURIComponent(filterBankAccountId)}` : ""}`)}>Find matches</Button>}
             </div>
           ) : undefined
         }
@@ -824,211 +664,34 @@ export default function BankStatementsPage() {
       <Modal
         open={uploadOpen}
         onClose={closeUpload}
-        title="Upload a statement"
-        width="xl"
-        footer={
-          importResult ? (
-            <Button onClick={closeUpload}>Done</Button>
-          ) : step === "preview" ? (
-            <>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setStep("form");
-                  setUploadError(null);
-                }}
-                disabled={importBusy}
-              >
-                Change details
-              </Button>
-              {(mappingDirty || previewData?.mappingError) && (
-                <Button variant="secondary" onClick={updateMappingPreview} loading={previewBusy} disabled={previewBusy || missingMapping}>
-                  Update preview
-                </Button>
-              )}
-              <Button onClick={runImport} loading={importBusy} disabled={importBusy || previewBusy || mappingDirty || missingMapping}>
-                {preview?.validCount === 0 ? "Save for review" : `Import ${preview ? `${preview.validCount} ${preview.validCount === 1 ? "transaction" : "transactions"}` : "transactions"}`}
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button variant="secondary" onClick={closeUpload} disabled={previewBusy}>
-                Cancel
-              </Button>
-              <Button type="submit" form="statement-upload-form" loading={previewBusy} disabled={previewBusy}>
-                Preview
-              </Button>
-            </>
-          )
-        }
+        title="Upload statements"
+        width="lg"
+        footer={<div className="flex w-full flex-wrap items-center justify-end gap-2">
+          <Button variant="secondary" onClick={closeUpload} disabled={importBusy}>Done</Button>
+          {uploadResults.some(entry => entry.result) && hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) && <Button variant="secondary" disabled={importBusy} onClick={() => router.push(`/reconciliation?bankAccountId=${encodeURIComponent(bankAccountId)}`)}>Find matches</Button>}
+          <Button type="submit" form="statement-upload-form" loading={importBusy} loadingLabel={uploadProgress || "Uploading…"} disabled={importBusy || !files.length}>Upload statements</Button>
+        </div>}
       >
-        <StepProgress step={importResult ? 3 : step === "preview" ? 2 : 1} total={3} label={importResult ? "Import complete" : step === "preview" ? "Review transactions" : "Add statement details"} />
-        {uploadOpen && <SavedImportFiles companyId={companyId} kind="statements" file={importResult ? null : file} refreshKey={importResult ? 1 : 0} />}
-        {importResult ? (
-          <div className="space-y-4">
-            <Alert tone={importResult.duplicateFile || importResult.savedForReview ? "warning" : "success"} title={importResult.duplicateFile ? "File already imported" : importResult.imported === 0 && importResult.savedForReview ? "Saved for review" : "Statement imported"}>
-              {importResult.duplicateFile
-                ? "This exact file was already imported for the selected source. No duplicate transactions were created."
-                : `${importResult.imported} ${importResult.imported === 1 ? "transaction" : "transactions"} imported, ${importResult.skippedDuplicates} ${importResult.skippedDuplicates === 1 ? "duplicate" : "duplicates"} skipped.`}
-            </Alert>
-            {Boolean(importResult.savedForReview) && <Alert tone="warning">{importResult.savedForReview} rows were saved for review. Complete the missing details before importing them.</Alert>}
-            {importResult.matchingError && <Alert tone="warning" title="Matching did not finish">{importResult.matchingError}</Alert>}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Imported</p>
-                <p className="mt-1 text-lg font-medium tabular-nums text-foreground">{importResult.imported}</p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Skipped duplicates</p>
-                <p className="mt-1 text-lg font-medium tabular-nums text-foreground">{importResult.skippedDuplicates}</p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Status</p>
-                <p className="mt-1 text-sm font-medium text-foreground"><StatusBadge status={importResult.status} /></p>
-              </div>
-            </div>
-          </div>
-        ) : step === "preview" && previewData && preview ? (
-          <div className="space-y-4">
-            {uploadError && <Alert tone="error">{uploadError}</Alert>}
-            {previewData.mappingError && <Alert tone="warning">{previewData.mappingError}</Alert>}
-            {previewData.aiAssisted && <Alert tone="warning">Review the extracted dates, amounts, and debit or credit direction before importing.</Alert>}
-            {previewData.aiNotice && !previewData.aiAssisted && <Alert tone="info">{previewData.aiNotice}</Alert>}
-            <section className="space-y-3 border-b border-border/60 pb-4">
-              <h3 className="text-sm font-medium text-foreground">Match the statement columns</h3>
-              <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-                {STATEMENT_MAPPING_FIELDS.map((field) => (
-                  <Field key={field.key} label={field.label} hint={"required" in field && field.required ? "Required" : undefined}>
-                    <Select
-                      value={mapping[field.key] === undefined ? "" : String(mapping[field.key])}
-                      onChange={(event) => setMapping((current) => {
-                        const next = { ...current };
-                        if (event.target.value === "") delete next[field.key];
-                        else next[field.key] = Number(event.target.value);
-                        return next;
-                      })}
-                    >
-                      <option value="">Not in this sheet</option>
-                      {previewData.headers.map((header, index) => <option key={`${index}-${header}`} value={index}>{header || `Column ${index + 1}`}</option>)}
-                    </Select>
-                  </Field>
-                ))}
-              </div>
-              {mappingDirty && <Alert tone="info">The preview uses the previous column matches. Update the preview before importing.</Alert>}
-            </section>
-            {previewData.sampleRows.length > 0 && (
-              <section className="space-y-2">
-                <p className="text-xs font-medium text-muted-foreground">Sample from the uploaded file</p>
-                <div className="max-h-48 overflow-auto rounded-lg border border-border">
-                  <Table>
-                    <thead><tr>{previewData.headers.map((header, index) => <Th key={`${index}-${header}`}>{header || `Column ${index + 1}`}</Th>)}</tr></thead>
-                    <tbody>{previewData.sampleRows.map((row, rowIndex) => (
-                      <tr key={rowIndex}>{previewData.headers.map((_, columnIndex) => {
-                        const cell = statementCell(row[columnIndex]);
-                        return <Td key={columnIndex} className="max-w-48 truncate text-xs"><span title={String(cell ?? "")}>{cell}</span></Td>;
-                      })}</tr>
-                    ))}</tbody>
-                  </Table>
-                </div>
-              </section>
-            )}
-            {preview.warnings.length > 0 && (
-              <Alert tone="warning" title="Warnings">
-                <ul className="list-disc space-y-1 pl-4">
-                  {preview.warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              </Alert>
-            )}
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Valid</p>
-                <p className="mt-1 text-lg font-medium tabular-nums text-success">{preview.validCount}</p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Errors</p>
-                <p className="mt-1 text-lg font-medium tabular-nums text-danger">{preview.errorCount}</p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Duplicates</p>
-                <p className="mt-1 text-lg font-medium tabular-nums text-warning">{preview.duplicateCount}</p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Debits</p>
-                <p className="mt-1 text-sm font-medium">
-                  <Money cents={preview.totalDebitsCents} />
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Credits</p>
-                <p className="mt-1 text-sm font-medium">
-                  <Money cents={preview.totalCreditsCents} />
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Balance diff</p>
-                <p className="mt-1 text-sm font-medium">
-                  {preview.balanceMismatchCents === null ? (
-                    <span className="text-muted-foreground">—</span>
-                  ) : (
-                    <Money cents={preview.balanceMismatchCents} />
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <div className="max-h-80 overflow-y-auto rounded-lg border border-border">
-              <Table>
-                <thead>
-                  <tr>
-                    <Th>Date</Th>
-                    <Th>Description</Th>
-                    <Th align="right">Debit</Th>
-                    <Th align="right">Credit</Th>
-                    <Th>Errors</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.rows.map((row) => (
-                    <tr key={row.index} className={row.errors.length > 0 ? "bg-destructive/5" : "hover:bg-muted/40"}>
-                      <Td>
-                        <span className="whitespace-nowrap text-xs">{formatDate(row.transactionDate)}</span>
-                      </Td>
-                      <Td>
-                        <span className="line-clamp-2 max-w-[320px] break-words hyphens-auto text-pretty text-foreground">{row.description}</span>
-                      </Td>
-                      <Td align="right">{amountCell(row.debitCents)}</Td>
-                      <Td align="right">{amountCell(row.creditCents)}</Td>
-                      <Td>
-                        {row.errors.length === 0 ? (
-                          <span className="text-xs text-success">OK</span>
-                        ) : (
-                          <span className="text-xs text-danger">{row.errors.join("; ")}</span>
-                        )}
-                      </Td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </div>
-          </div>
-        ) : (
-          <form id="statement-upload-form" onSubmit={runPreview} className="space-y-4">
+        {uploadResults.length > 0 && <ul className="mb-4 space-y-2" aria-live="polite">
+          {uploadResults.map((entry, index) => <li key={index}><Alert className="break-words" tone={entry.error ? "error" : entry.result?.savedForReview ? "warning" : "success"} title={entry.fileName}>
+            {entry.error ?? (entry.result?.duplicateFile ? "Already uploaded. No duplicate transactions added." : `${entry.result?.imported ?? 0} transactions imported.${entry.result?.savedForReview ? ` ${entry.result.savedForReview} rows saved for review.` : ""}`)}
+          </Alert></li>)}
+        </ul>}
+          <form id="statement-upload-form" onSubmit={runImport} className="min-w-0 space-y-4">
             {uploadError && <Alert tone="error">{uploadError}</Alert>}
 
-            <div className="grid items-start gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
               <div className="flex items-end gap-2">
                 <div className="min-w-0 flex-1">
                   <Field label="Bank account">
                     <Select
+                      disabled={importBusy}
                       value={bankAccountId}
                       onChange={(event) => setBankAccountId(event.target.value)}
                       required
                     >
                       <option value="">Choose an account</option>
-                      {bankAccounts.map((account) => (
+                      {bankAccounts.filter(account => account.active !== false).map((account) => (
                         <option key={account.id} value={account.id}>
                           {account.nickname} · {account.institution} ••••{account.last4}
                         </option>
@@ -1037,25 +700,25 @@ export default function BankStatementsPage() {
                   </Field>
                 </div>
                 {canAddSource && !addSource && (
-                  <Button type="button" variant="secondary" className="h-11 shrink-0" onClick={() => setAddSource(true)}>
+                  <Button type="button" variant="secondary" className="h-11 shrink-0" onClick={() => setAddSource(true)} disabled={importBusy}>
                     Add account
                   </Button>
                 )}
               </div>
-              <Field label="Statement" hint="CSV, XLSX, or PDF">
+              <Field label="Statement files" hint="CSV, XLSX, or PDF">
                 <Input
+                  key={fileInputKey}
                   type="file"
+                  multiple
+                  disabled={importBusy}
                   accept=".csv,.xlsx,.pdf"
                   className="py-1.5 file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1 file:text-xs file:font-medium file:text-foreground"
-                  onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-                  required
+                  onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
+                  required={!files.length}
                 />
+                {files.length > 0 && <p className="mt-2 break-words text-xs text-muted-foreground">{files.map(file => file.name).join(", ")}</p>}
               </Field>
             </div>
-
-            <p className="text-xs leading-5 text-muted-foreground">
-              Check every date, amount, and debit or credit direction against the original file before importing.
-            </p>
 
             {addSource && canAddSource && (
               <div className="rounded-lg border border-border bg-muted/20 p-4 shadow-neu-inset">
@@ -1072,39 +735,19 @@ export default function BankStatementsPage() {
               </div>
             )}
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Period start">
-                <DatePicker value={periodStart} onChange={setPeriodStart} required />
+                <DatePicker disabled={importBusy} value={periodStart} onChange={setPeriodStart} required />
               </Field>
               <Field label="Period end">
-                <DatePicker value={periodEnd} onChange={setPeriodEnd} required />
-              </Field>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Opening balance" hint="Optional">
-                <Input
-                  value={opening}
-                  onChange={(event) => setOpening(event.target.value)}
-                  inputMode="decimal"
-                  placeholder="0.00"
-                />
-              </Field>
-              <Field label="Closing balance" hint="Optional">
-                <Input
-                  value={closing}
-                  onChange={(event) => setClosing(event.target.value)}
-                  inputMode="decimal"
-                  placeholder="0.00"
-                />
+                <DatePicker disabled={importBusy} value={periodEnd} onChange={setPeriodEnd} required />
               </Field>
             </div>
 
             <Field label="Notes" hint="Optional">
-              <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} />
+              <Textarea maxLength={2000} disabled={importBusy} value={notes} onChange={(event) => setNotes(event.target.value)} />
             </Field>
           </form>
-        )}
       </Modal>
 
       {/* Statement detail modal */}
@@ -1161,6 +804,8 @@ export default function BankStatementsPage() {
                 </p>
               </div>
             </div>
+
+            {detail.notes && <div><p className="text-xs font-medium text-muted-foreground">Notes</p><p className="mt-1 whitespace-pre-wrap text-sm">{detail.notes}</p></div>}
 
             {detail.transactions.length === 0 ? (
               <EmptyState title="No transactions" />
@@ -1221,7 +866,7 @@ export default function BankStatementsPage() {
       >
         <div className="space-y-3">
           {accountError && <Alert tone="error">{accountError}</Alert>}
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Nickname">
               <Input
                 value={accountForm.nickname}

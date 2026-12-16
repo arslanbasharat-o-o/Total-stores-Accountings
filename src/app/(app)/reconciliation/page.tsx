@@ -112,6 +112,11 @@ export default function ReconciliationPage() {
   const [runResult, setRunResult] = React.useState<string | null>(null);
   const [action, setAction] = React.useState<{ type: "reverse"; match: MatchRow; } | { type: "missing" | "manual"; tx: UnmatchedTx; } | null>(null);
 
+  React.useEffect(() => {
+    const accountId = new URLSearchParams(window.location.search).get("bankAccountId");
+    if (accountId) setBankAccountId(accountId);
+  }, []);
+
   const canRun = hasPermission(user, PERMISSIONS.RECONCILIATION_RUN);
 
   const load = React.useCallback(async () => {

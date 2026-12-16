@@ -1,0 +1,62 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import type { AuthUser } from "@/lib/auth/access";
+import { prisma } from "@/lib/db";
+import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
+import { POST } from "@/app/api/statements/import/route";
+import { runReconciliation } from "@/server/services/reconciliation";
+import { createPayable } from "@/server/services/payables";
+import { recordPayment } from "@/server/services/payments";
+import { extractStatementWithOpenAI } from "@/server/ai/statement-extraction";
+
+const auth = vi.hoisted(() => ({ user: null as AuthUser | null }));
+vi.mock("@/lib/auth/session", () => ({ getCurrentUser: async () => auth.user }));
+vi.mock("@/server/ai/statement-extraction", () => ({ extractStatementWithOpenAI: vi.fn() }));
+let f: BaseFixture;
+beforeEach(async () => { vi.stubEnv("OPENAI_API_KEY", ""); await resetDb(); f = await seedBase(); auth.user = f.users.admin.auth; vi.mocked(extractStatementWithOpenAI).mockReset(); });
+afterEach(() => vi.unstubAllEnvs());
+async function upload(name: string, csv: string, fields: Record<string, string> = {}) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries({ bankAccountId: f.bankAccountId, periodStart: "2026-12-01", periodEnd: "2026-12-31", notes: "December uploads", ...fields })) form.set(key, value);
+  form.set("file", new File([csv], name));
+  return POST(new NextRequest("http://localhost/api/statements/import", { method: "POST", body: form }), undefined);
+}
+describe("direct statement uploads", () => {
+  it("imports multiple files for one period without preview or mapping and matches only on request", async () => {
+    const payable = await createPayable(f.users.admin.auth, { companyId: f.companyId, storeId: f.storeA.id, categoryId: f.categories.RENT, vendorId: f.vendorId, billingYear: 2026, billingMonth: 12, dueDate: new Date("2026-12-02"), description: "December rent", amountCents: 10000 });
+    await recordPayment(f.users.admin.auth, { payableIds: [payable.id], paymentDate: new Date("2026-12-02T12:00:00Z"), method: "ACH", bankAccountId: f.bankAccountId });
+    const csv = "Date,Description,Debit,Credit\n2026-12-02,December rent,100.00,\n";
+    for (let i = 0; i < 3; i++) {
+      const response = await upload(`statement-${i}.csv`, i === 0 ? csv : csv.replace("December rent", `Other expense ${i}`).replace("100.00", `${i + 1}.00`));
+      expect(response.status).toBe(200);
+      expect((await response.json()).data).toMatchObject({ imported: 1, duplicateFile: false });
+    }
+    expect(await prisma.bankStatement.count()).toBe(3);
+    const stored = await prisma.bankStatement.findFirstOrThrow({ where: { fileName: "statement-0.csv" } });
+    expect(stored.notes).toBe("December uploads");
+    expect([stored.periodStart.getFullYear(), stored.periodStart.getMonth() + 1, stored.periodStart.getDate()]).toEqual([2026, 12, 1]);
+    expect([stored.periodEnd.getFullYear(), stored.periodEnd.getMonth() + 1, stored.periodEnd.getDate()]).toEqual([2026, 12, 31]);
+    expect(await prisma.reconciliationMatch.count()).toBe(0);
+    expect((await (await upload("copy.csv", csv)).json()).data.duplicateFile).toBe(true);
+    expect(await prisma.bankTransaction.count()).toBe(3);
+    const matched = await runReconciliation(f.users.admin.auth, { companyId: f.companyId, bankAccountId: f.bankAccountId });
+    expect(matched.suggested + matched.autoConfirmed).toBeGreaterThan(0);
+  });
+  it("uses automatic document extraction directly without a preview token", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-only");
+    vi.mocked(extractStatementWithOpenAI).mockResolvedValue({ headers: ["Date", "Description", "Debit", "Credit"], rows: [["2026-12-02", "Store expense", "20.00", ""]], openingBalanceCents: 10000, closingBalanceCents: 8000 });
+    const response = await upload("scan.pdf", "%PDF-1.4\nNot a text table");
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ imported: 1, aiAssisted: true });
+    expect(extractStatementWithOpenAI).toHaveBeenCalledOnce();
+    expect((await prisma.bankStatement.findFirstOrThrow()).closingBalanceCents).toBe(8000);
+  });
+  it("rejects invalid periods and unauthorized accounts before processing files", async () => {
+    const csv = "Date,Description,Debit\n2026-12-02,Expense,20.00\n";
+    expect((await upload("valid.csv", csv, { periodEnd: "2026-11-01" })).status).toBe(400);
+    auth.user = { ...f.users.finance.auth, storeIds: [f.storeB.id] };
+    expect((await upload("valid.csv", csv)).status).toBe(403);
+    expect(extractStatementWithOpenAI).not.toHaveBeenCalled();
+    expect(await prisma.bankStatement.count()).toBe(0);
+  });
+});

@@ -4,6 +4,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Simplify statement uploads to files, dates, and optional notes; support multiple files and start matching only when requested.
+
 - Group daily cash and supply work under Store operations, keep Stores before Employees, and distinguish cash and salary icons.
 
 ### Added
@@ -104,6 +106,12 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
 - Enhance uploaded salary and entity spreadsheets with OpenAI resolution, address matching, automatic period alignment, hourly rate detection in regular pay, and automatic creation of missing stores and employees during confirmed imports.
 - Handle blank merged cells, formula cells, trailing blank columns, and invalid workbook errors cleanly in Excel spreadsheet previews.
+
+## [1.5.2] - 2026-12-17
+
+### Changed
+
+- Upload multiple statements directly without preview or column-mapping steps, preserve selected periods and notes, and run matching separately.
 
 ## [1.5.1] - 2026-12-17
 
