@@ -11,27 +11,43 @@ import { deleteUpload, saveUpload } from "@/server/storage";
 import { assertStatementUploadAccount, importStatement, previewStatement, suggestStatementMapping } from "@/server/services/statements";
 import { uploadSha256 } from "@/server/ai/statement-preview-token";
 
+import { identifyStatementAccount, saveUnidentifiedStatement, assertStatementCompany } from "@/server/services/statement-account";
+
 export const runtime = "nodejs";
 
 export const POST = withApi(async (req) => {
   const user = await requireApiUser(PERMISSIONS.STATEMENT_UPLOAD);
   const maxMb = await getNumberSetting("statements.maxUploadMb");
   const form = await readForm(req, maxMb);
-  const bankAccountId = formString(form, "bankAccountId");
+  let bankAccountId = formString(form, "bankAccountId");
   const periodStartRaw = formString(form, "periodStart");
   const periodEndRaw = formString(form, "periodEnd");
-  if (!bankAccountId || !periodStartRaw || !periodEndRaw) {
-    throw new ApiError(400, "bankAccountId, periodStart and periodEnd are required", "invalid");
+  if (!periodStartRaw || !periodEndRaw) {
+    throw new ApiError(400, "Period start and end are required", "invalid");
   }
   const notes = formString(form, "notes")?.trim() || null;
   if (notes && notes.length > 2000) throw new ApiError(400, "Notes must be at most 2,000 characters", "invalid");
-  const bankAccount = await assertStatementUploadAccount(user, bankAccountId);
   const { from: periodStart, to: periodEnd } = resolveDateBounds(periodStartRaw, periodEndRaw);
   if (!periodStart || !periodEnd || periodEnd < periodStart) {
     throw new ApiError(400, "Invalid statement period", "invalid_period");
   }
   const { fileName, buffer } = await fileFromForm(form, "file", maxMb);
   const fileHash = uploadSha256(buffer);
+  if (!bankAccountId) {
+    const companyId = assertStatementCompany(formString(form, "companyId"));
+    const identified = await identifyStatementAccount(user, companyId, buffer, fileName);
+    if (!identified) {
+      const stored = await saveUpload(buffer, fileName, "statements");
+      try {
+        const result = await saveUnidentifiedStatement(user, { companyId, periodStart, periodEnd, fileName, storedPath: stored.storedPath, fileHash, notes });
+        if (result.duplicateFile) await deleteUpload(stored.storedPath).catch(() => undefined);
+        return NextResponse.json({ data: result });
+      } catch (error) { await deleteUpload(stored.storedPath).catch(() => undefined); throw error; }
+    }
+    bankAccountId = identified.id;
+  }
+  const bankAccount = await assertStatementUploadAccount(user, bankAccountId);
+
   const table = await readStatementUpload({
     user, bankAccountId, buffer, fileName,
     suppliedMapping: formJson<Record<string, number>>(form, "mapping"),

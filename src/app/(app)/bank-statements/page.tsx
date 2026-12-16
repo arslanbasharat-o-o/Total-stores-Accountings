@@ -5,7 +5,7 @@ import { SavedImportFiles } from "@/components/imports/saved-import-files";
 
 import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import * as React from "react";
-import { api, formatApiError } from "@/lib/client";
+import { api, downloadFile, formatApiError } from "@/lib/client";
 import { useApp } from "@/components/providers";
 import { OptionalPeriodPicker, type OptionalPeriodValue } from "@/components/period-picker";
 import { STATUS_STYLES } from "@/lib/status";
@@ -91,6 +91,7 @@ interface StatementsResponse {
 }
 
 interface ImportResponse {
+  accountPending?: boolean;
   imported: number;
   skippedDuplicates: number;
   duplicateFile: boolean;
@@ -158,12 +159,6 @@ export default function BankStatementsPage() {
   // Upload flow state.
   const [uploadOpen, setUploadOpen] = React.useState(false);
   const [manualOpen, setManualOpen] = React.useState(false);
-  const [bankAccountId, setBankAccountId] = React.useState("");
-  const [addSource, setAddSource] = React.useState(false);
-  const [sourceInstitution, setSourceInstitution] = React.useState("");
-  const [sourceNickname, setSourceNickname] = React.useState("");
-  const [sourceLast4, setSourceLast4] = React.useState("");
-  const [sourceBusy, setSourceBusy] = React.useState(false);
   const [periodStart, setPeriodStart] = React.useState("");
   const [periodEnd, setPeriodEnd] = React.useState("");
   const [notes, setNotes] = React.useState("");
@@ -229,11 +224,6 @@ export default function BankStatementsPage() {
   const openUpload = () => {
     const fallbackYear = typeof period.year === "number" ? period.year : now.getFullYear();
     const fallbackMonth = typeof period.month === "number" ? period.month : now.getMonth() + 1;
-    setBankAccountId(bankAccounts.find(account => account.id === filterBankAccountId && account.active !== false)?.id ?? bankAccounts.find(account => account.active !== false)?.id ?? "");
-    setAddSource(false);
-    setSourceInstitution("");
-    setSourceNickname("");
-    setSourceLast4("");
     const monthPrefix = `${fallbackYear}-${String(fallbackMonth).padStart(2, "0")}`;
     setPeriodStart(`${monthPrefix}-01`);
     setPeriodEnd(`${monthPrefix}-${new Date(fallbackYear, fallbackMonth, 0).getDate()}`);
@@ -243,29 +233,6 @@ export default function BankStatementsPage() {
     setFileInputKey(key => key + 1);
     setUploadError(null);
     setUploadOpen(true);
-  };
-
-  const createSource = async () => {
-    if (!companyId) return;
-    setUploadError(null);
-    setSourceBusy(true);
-    try {
-      const source = await api.post<BankAccountOption>("/api/bank-accounts", {
-        companyId,
-        institution: sourceInstitution.trim(),
-        nickname: sourceNickname.trim(),
-        last4: sourceLast4,
-        type: "CHECKING",
-      });
-      setBankAccounts((current) => [...current, source]);
-      setBankAccountId(source.id);
-      setAddSource(false);
-      toast.success("Bank account added");
-    } catch (err) {
-      setUploadError(formatApiError(err));
-    } finally {
-      setSourceBusy(false);
-    }
   };
 
   const closeUpload = () => {
@@ -318,8 +285,8 @@ export default function BankStatementsPage() {
     event.preventDefault();
     if (importBusy) return;
     setUploadError(null);
-    if (!bankAccountId || !files.length || !periodStart || !periodEnd) {
-      setUploadError("Choose a bank account, statement files, and the start and end dates.");
+    if (!companyId || !files.length || !periodStart || !periodEnd) {
+      setUploadError("Choose statement files and the start and end dates.");
       return;
     }
     if (periodEnd < periodStart) {
@@ -334,7 +301,7 @@ export default function BankStatementsPage() {
         setUploadProgress(`Uploading ${index + 1} of ${files.length}`);
         try {
           const fd = new FormData();
-          fd.append("bankAccountId", bankAccountId);
+          fd.append("companyId", companyId);
           fd.append("periodStart", periodStart);
           fd.append("periodEnd", periodEnd);
           fd.append("file", file);
@@ -617,10 +584,7 @@ export default function BankStatementsPage() {
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => {
-                  openUpload();
-                  setAddSource(true);
-                }}
+                onClick={() => router.push("/bank-accounts")}
               >
                 Add bank account
               </Button>
@@ -669,43 +633,18 @@ export default function BankStatementsPage() {
         width="lg"
         footer={<div className="flex w-full flex-wrap items-center justify-end gap-2">
           <Button variant="secondary" onClick={closeUpload} disabled={importBusy}>Done</Button>
-          {uploadResults.some(entry => entry.result) && hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) && <Button variant="secondary" disabled={importBusy} onClick={() => router.push(`/reconciliation?bankAccountId=${encodeURIComponent(bankAccountId)}`)}>Find matches</Button>}
+          {uploadResults.some(entry => entry.result) && hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) && <Button variant="secondary" disabled={importBusy} onClick={() => router.push("/reconciliation")}>Find matches</Button>}
           <Button type="submit" form="statement-upload-form" loading={importBusy} loadingLabel={uploadProgress || "Uploading…"} disabled={importBusy || !files.length}>Upload statements</Button>
         </div>}
       >
         {uploadResults.length > 0 && <ul className="mb-4 space-y-2" aria-live="polite">
-          {uploadResults.map((entry, index) => <li key={index}><Alert className="break-words" tone={entry.error ? "error" : entry.result?.savedForReview ? "warning" : "success"} title={entry.fileName}>
-            {entry.error ?? (entry.result?.duplicateFile ? "Already uploaded. No duplicate transactions added." : `${entry.result?.imported ?? 0} transactions imported.${entry.result?.savedForReview ? ` ${entry.result.savedForReview} rows saved for review.` : ""}`)}
+          {uploadResults.map((entry, index) => <li key={index}><Alert className="break-words" tone={entry.error ? "error" : entry.result?.savedForReview || entry.result?.accountPending ? "warning" : "success"} title={entry.fileName}>
+            {entry.error ?? (entry.result?.duplicateFile ? "Already uploaded. No duplicate transactions added." : entry.result?.accountPending ? "File uploaded. Account could not be uniquely identified; the original is saved for review." : `${entry.result?.imported ?? 0} transactions imported.${entry.result?.savedForReview ? ` ${entry.result.savedForReview} rows saved for review.` : ""}`)}
           </Alert></li>)}
         </ul>}
           <form id="statement-upload-form" onSubmit={runImport} className="min-w-0 space-y-4">
             {uploadError && <Alert tone="error">{uploadError}</Alert>}
 
-            <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
-              <div className="flex items-end gap-2">
-                <div className="min-w-0 flex-1">
-                  <Field label="Bank account">
-                    <Select
-                      disabled={importBusy}
-                      value={bankAccountId}
-                      onChange={(event) => setBankAccountId(event.target.value)}
-                      required
-                    >
-                      <option value="">Choose an account</option>
-                      {bankAccounts.filter(account => account.active !== false).map((account) => (
-                        <option key={account.id} value={account.id}>
-                          {account.nickname} · {account.institution} ••••{account.last4}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                </div>
-                {canAddSource && !addSource && (
-                  <Button type="button" variant="secondary" className="h-11 shrink-0" onClick={() => setAddSource(true)} disabled={importBusy}>
-                    Add account
-                  </Button>
-                )}
-              </div>
               <Field label="Statement files" hint="CSV, XLSX, or PDF">
                 <Input
                   key={fileInputKey}
@@ -719,22 +658,6 @@ export default function BankStatementsPage() {
                 />
                 {files.length > 0 && <p className="mt-2 break-words text-xs text-muted-foreground">{files.map(file => file.name).join(", ")}</p>}
               </Field>
-            </div>
-
-            {addSource && canAddSource && (
-              <div className="rounded-lg border border-border bg-muted/20 p-4 shadow-neu-inset">
-                <p className="mb-3 text-sm font-medium">New bank account</p>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <Field label="Bank or card"><Input value={sourceInstitution} onChange={(event) => setSourceInstitution(event.target.value)} required /></Field>
-                  <Field label="Account name"><Input value={sourceNickname} onChange={(event) => setSourceNickname(event.target.value)} placeholder="Main checking" required /></Field>
-                  <Field label="Last 4 digits"><Input value={sourceLast4} onChange={(event) => setSourceLast4(event.target.value.replace(/\D/g, "").slice(0, 4))} inputMode="numeric" maxLength={4} required /></Field>
-                </div>
-                <div className="mt-3 flex justify-end gap-2">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setAddSource(false)} disabled={sourceBusy}>Cancel</Button>
-                  <Button type="button" size="sm" onClick={() => void createSource()} loading={sourceBusy} disabled={sourceBusy || !sourceInstitution.trim() || !sourceNickname.trim() || sourceLast4.length !== 4}>Save account</Button>
-                </div>
-              </div>
-            )}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Period start">
@@ -758,7 +681,7 @@ export default function BankStatementsPage() {
         onClose={closeDetail}
         title={detail ? <FileName name={detail.fileName} className="text-foreground" /> : "Statement detail"}
         width="xl"
-        footer={<Button variant="secondary" onClick={closeDetail}>Close</Button>}
+        footer={<><Button variant="secondary" disabled={!detail} onClick={() => void downloadFile(`/api/statements/${detailId}/file`)}>Download original</Button><Button variant="secondary" onClick={closeDetail}>Close</Button></>}
       >
         {detailLoading ? (
           <LoadingBlock label="Loading transactions…" />
