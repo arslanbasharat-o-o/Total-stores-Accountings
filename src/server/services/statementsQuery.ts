@@ -4,6 +4,7 @@ import { ApiError } from "@/lib/errors";
 import { periodEnd, periodStart } from "@/lib/dates";
 import { type AuthUser } from "@/lib/auth/access";
 import { assertBankAccountAccess, assertCompanyAccess } from "@/server/access";
+import { statementAccountIds } from "@/lib/statement-account-scope";
 
 function bankAccountScope(user: AuthUser) {
   if (user.roleKey === "STORE_MANAGER" || user.storeIds.length > 0) {
@@ -83,31 +84,54 @@ export async function statementCoverage(
   assertCompanyAccess(user, companyId);
   const start = from ?? periodStart(year, month);
   const end = to ?? periodEnd(year, month);
-  const accounts = await prisma.bankAccount.findMany({
-    where: {
-      companyId,
-      ...bankAccountScope(user),
-      active: true,
-      OR: [
-        { statements: { some: { periodStart: { lte: end }, periodEnd: { gte: start } } } },
-        { transactions: { some: { transactionDate: { gte: start, lte: end } } } },
-        { payments: { some: { paymentDate: { gte: start, lte: end } } } },
-      ],
-    },
-    include: {
-      statements: {
-        where: { periodStart: { lte: end }, periodEnd: { gte: start } },
-        select: { id: true, periodStart: true, periodEnd: true, status: true },
+  const [accounts, aliasStatements] = await Promise.all([
+    prisma.bankAccount.findMany({
+      where: {
+        companyId,
+        ...bankAccountScope(user),
+        active: true,
+        OR: [
+          { statements: { some: { periodStart: { lte: end }, periodEnd: { gte: start } } } },
+          { transactions: { some: { transactionDate: { gte: start, lte: end } } } },
+          { payments: { some: { paymentDate: { gte: start, lte: end } } } },
+        ],
       },
-      _count: {
-        select: {
-          transactions: { where: { transactionDate: { gte: start, lte: end } } },
+      include: {
+        statements: {
+          where: { periodStart: { lte: end }, periodEnd: { gte: start } },
+          select: { id: true, periodStart: true, periodEnd: true, status: true },
+        },
+        _count: {
+          select: {
+            transactions: { where: { transactionDate: { gte: start, lte: end } } },
+          },
         },
       },
-    },
-    orderBy: { nickname: "asc" },
+      orderBy: { nickname: "asc" },
+    }),
+    prisma.bankStatement.findMany({
+      where: {
+        bankAccount: { companyId, active: true },
+        periodStart: { lte: end },
+        periodEnd: { gte: start },
+        status: { in: ["IMPORTED", "NEEDS_REVIEW"] },
+        meta: { path: ["combinedSource"], equals: true },
+      },
+      select: { id: true, bankAccountId: true, periodStart: true, periodEnd: true, status: true, meta: true },
+    }),
+  ]);
+  const aliasCovered = new Map<string, { id: string; periodStart: Date; periodEnd: Date; status: string }[]>();
+  for (const stmt of aliasStatements) {
+    for (const id of statementAccountIds(stmt.bankAccountId, stmt.meta)) {
+      if (id === stmt.bankAccountId) continue;
+      aliasCovered.set(id, [...(aliasCovered.get(id) ?? []), { id: stmt.id, periodStart: stmt.periodStart, periodEnd: stmt.periodEnd, status: stmt.status }]);
+    }
+  }
+  return accounts.map((a) => {
+    const combinedMatches = aliasCovered.get(a.id) ?? [];
+    const statements = a.statements.length ? a.statements : combinedMatches;
+    return { ...a, statements, covered: statements.length > 0 };
   });
-  return accounts.map((a) => ({ ...a, covered: a.statements.length > 0 }));
 }
 
 export async function statementSummary(user: AuthUser, companyId: string, from?: Date, to?: Date) {

@@ -13,6 +13,7 @@ import { ManualStatementModal } from "@/components/manual-statement-modal";
 import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { formatDate } from "@/lib/dates";
+import { statementAccountIds } from "@/lib/statement-account-scope";
 import {
   Alert,
   Button,
@@ -30,6 +31,7 @@ import {
   Modal,
   Money,
   PageHeader,
+  Pagination,
   RowActions,
   Select,
   StatCard,
@@ -50,16 +52,26 @@ interface BankAccountOption {
   active?: boolean;
 }
 
+interface StatementMeta {
+  reason?: string;
+  accountPending?: boolean;
+  accountIdentityNeedsReview?: boolean;
+  combinedSource?: boolean;
+  sourceAccountIds?: string[];
+}
+
 interface StatementRow {
   id: string;
   bankAccountId?: string;
   fileName: string;
+  storedPath?: string | null;
   periodStart: string;
   periodEnd: string;
   openingBalanceCents: number | null;
   closingBalanceCents: number | null;
   status: string;
   uploadedAt: string;
+  meta?: StatementMeta | null;
   _count: { transactions: number; };
   bankAccount: { nickname: string; institution: string; last4: string; };
   uploadedBy: { name: string; } | null;
@@ -93,6 +105,8 @@ interface StatementsResponse {
 interface ImportResponse {
   accountPending?: boolean;
   imported: number;
+  totalTransactions?: number;
+  accountCount?: number;
   skippedDuplicates: number;
   duplicateFile: boolean;
   status: string;
@@ -110,13 +124,16 @@ interface TransactionRow {
 }
 
 interface StatementDetail {
+  id: string;
   notes: string | null;
   fileName: string;
+  storedPath?: string | null;
   status: string;
   periodStart: string;
   periodEnd: string;
   openingBalanceCents: number | null;
   closingBalanceCents: number | null;
+  meta?: StatementMeta | null;
   bankAccount: { nickname: string; };
   transactions: TransactionRow[];
 }
@@ -174,6 +191,8 @@ export default function BankStatementsPage() {
   const [detail, setDetail] = React.useState<StatementDetail | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [detailError, setDetailError] = React.useState<string | null>(null);
+  const [detailPage, setDetailPage] = React.useState(1);
+  const [reprocessingId, setReprocessingId] = React.useState<string | null>(null);
 
   // Edit bank account state.
   const [editingAccount, setEditingAccount] = React.useState<CoverageAccount | null>(null);
@@ -327,6 +346,7 @@ export default function BankStatementsPage() {
     setDetailId(id);
     setDetail(null);
     setDetailError(null);
+    setDetailPage(1);
     setDetailLoading(true);
     try {
       setDetail(await api.get<StatementDetail>(`/api/statements/${id}`));
@@ -334,6 +354,22 @@ export default function BankStatementsPage() {
       setDetailError(formatApiError(err));
     } finally {
       setDetailLoading(false);
+    }
+  };
+
+  const reprocessStatement = async (id: string) => {
+    if (reprocessingId) return;
+    setReprocessingId(id);
+    try {
+      const result = await api.post<ImportResponse>(`/api/statements/${id}/reprocess`);
+      const accountSummary = result.accountCount && result.accountCount > 1 ? ` across ${result.accountCount} accounts` : "";
+      toast.success(`${result.imported} transactions imported${accountSummary}`);
+      if (detailId === id) closeDetail();
+      await load();
+    } catch (err) {
+      toast.error(formatApiError(err));
+    } finally {
+      setReprocessingId(null);
     }
   };
 
@@ -352,7 +388,7 @@ export default function BankStatementsPage() {
   const filteredStatements = (data?.statements ?? []).filter((statement) => {
     if (filterBankAccountId) {
       const matchesAccount =
-        statement.bankAccountId === filterBankAccountId ||
+        statementAccountIds(statement.bankAccountId ?? "", statement.meta).includes(filterBankAccountId) ||
         (selectedFilterAccount
           ? statement.bankAccount.nickname === selectedFilterAccount.nickname &&
             statement.bankAccount.last4 === selectedFilterAccount.last4
@@ -520,22 +556,20 @@ export default function BankStatementsPage() {
                     className="cursor-pointer hover:bg-muted/40"
                     onClick={() => void openDetail(statement.id)}
                   >
-                    <Td className="whitespace-nowrap font-medium text-foreground">
+                    <Td className="max-w-[200px] font-medium text-foreground">
                       {statement.bankAccount.nickname}
                     </Td>
-                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                    <Td className="text-xs text-muted-foreground">
                       {statement.bankAccount.institution}
                     </Td>
                     <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                       ••••{statement.bankAccount.last4}
                     </Td>
-                    <Td className="max-w-[300px]">
+                    <Td className="max-w-[200px]">
                       <FileName name={statement.fileName} className="text-foreground" />
                     </Td>
-                    <Td>
-                      <span className="whitespace-nowrap text-xs text-muted-foreground">
-                        {formatDate(statement.periodStart)} – {formatDate(statement.periodEnd)}
-                      </span>
+                    <Td className="text-xs text-muted-foreground">
+                      {formatDate(statement.periodStart)} – {formatDate(statement.periodEnd)}
                     </Td>
                     <Td align="right">
                       {statement.openingBalanceCents === null ? (
@@ -552,13 +586,13 @@ export default function BankStatementsPage() {
                       )}
                     </Td>
                     <Td align="right">{statement._count.transactions}</Td>
-                    <Td>
+                    <Td className="whitespace-nowrap">
                       <StatusBadge status={statement.status} />
                     </Td>
-                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                    <Td className="text-xs text-muted-foreground">
                       {formatDate(statement.uploadedAt)}
                     </Td>
-                    <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                    <Td className="text-xs text-muted-foreground">
                       {statement.uploadedBy?.name ?? "—"}
                     </Td>
                     <Td align="right">
@@ -567,6 +601,19 @@ export default function BankStatementsPage() {
                           <DropdownMenuLabel>Statement actions</DropdownMenuLabel>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem onSelect={() => void openDetail(statement.id)}>View statement</DropdownMenuItem>
+                          {statement.storedPath && (
+                            <DropdownMenuItem onSelect={() => void downloadFile(`/api/statements/${statement.id}/file`)}>
+                              Download original
+                            </DropdownMenuItem>
+                          )}
+                          {canUpload && statement.meta?.accountPending && (
+                            <DropdownMenuItem
+                              disabled={reprocessingId === statement.id}
+                              onSelect={() => void reprocessStatement(statement.id)}
+                            >
+                              {reprocessingId === statement.id ? "Processing…" : "Process statement"}
+                            </DropdownMenuItem>
+                          )}
                         </RowActions>
                       </div>
                     </Td>
@@ -638,9 +685,33 @@ export default function BankStatementsPage() {
         </div>}
       >
         {uploadResults.length > 0 && <ul className="mb-4 space-y-2" aria-live="polite">
-          {uploadResults.map((entry, index) => <li key={index}><Alert className="break-words" tone={entry.error ? "error" : entry.result?.savedForReview || entry.result?.accountPending ? "warning" : "success"} title={entry.fileName}>
-            {entry.error ?? (entry.result?.duplicateFile ? "Already uploaded. No duplicate transactions added." : entry.result?.accountPending ? "File uploaded. Account could not be uniquely identified; the original is saved for review." : `${entry.result?.imported ?? 0} transactions imported.${entry.result?.savedForReview ? ` ${entry.result.savedForReview} rows saved for review.` : ""}`)}
-          </Alert></li>)}
+          {uploadResults.map((entry, index) => {
+            const res = entry.result;
+            const tone = entry.error
+              ? "error"
+              : res?.savedForReview || res?.accountPending || res?.status === "NEEDS_REVIEW"
+                ? "warning"
+                : "success";
+            let message = entry.error ?? "";
+            if (!entry.error && res) {
+              if (res.duplicateFile) {
+                message = "Already uploaded. No duplicate transactions added.";
+              } else if (res.accountPending) {
+                message = "File uploaded. Account could not be uniquely identified; the original is saved for review.";
+              } else if (res.accountCount && res.accountCount > 1) {
+                message = `${res.imported} transactions imported across ${res.accountCount} accounts.${res.skippedDuplicates ? ` ${res.skippedDuplicates} duplicates skipped.` : ""}${res.status === "NEEDS_REVIEW" ? " Some accounts need review." : ""}`;
+              } else {
+                message = `${res.imported} transactions imported.${res.skippedDuplicates ? ` ${res.skippedDuplicates} duplicates skipped.` : ""}${res.savedForReview ? ` ${res.savedForReview} rows saved for review.` : ""}`;
+              }
+            }
+            return (
+              <li key={index}>
+                <Alert className="break-words" tone={tone} title={entry.fileName}>
+                  {message}
+                </Alert>
+              </li>
+            );
+          })}
         </ul>}
           <form id="statement-upload-form" onSubmit={runImport} className="min-w-0 space-y-4">
             {uploadError && <Alert tone="error">{uploadError}</Alert>}
@@ -681,7 +752,26 @@ export default function BankStatementsPage() {
         onClose={closeDetail}
         title={detail ? <FileName name={detail.fileName} className="text-foreground" /> : "Statement detail"}
         width="xl"
-        footer={<><Button variant="secondary" disabled={!detail} onClick={() => void downloadFile(`/api/statements/${detailId}/file`)}>Download original</Button><Button variant="secondary" onClick={closeDetail}>Close</Button></>}
+        footer={
+          <>
+            {canUpload && detail?.meta?.accountPending && detailId && (
+              <Button
+                variant="primary"
+                loading={reprocessingId === detailId}
+                loadingLabel="Processing…"
+                onClick={() => void reprocessStatement(detailId)}
+              >
+                Process statement
+              </Button>
+            )}
+            {detail?.storedPath && detailId && (
+              <Button variant="secondary" onClick={() => void downloadFile(`/api/statements/${detailId}/file`)}>
+                Download original
+              </Button>
+            )}
+            <Button variant="secondary" onClick={closeDetail}>Close</Button>
+          </>
+        }
       >
         {detailLoading ? (
           <LoadingBlock label="Loading transactions…" />
@@ -730,13 +820,22 @@ export default function BankStatementsPage() {
               </div>
             </div>
 
+            {(detail.meta?.accountPending || detail.meta?.accountIdentityNeedsReview || detail.meta?.reason) && (
+              <Alert tone="warning">
+                {detail.meta?.reason ??
+                  (detail.meta?.accountIdentityNeedsReview
+                    ? "Multiple saved bank accounts share these last 4 digits with conflicting full account numbers. Review before confirming matches."
+                    : "Account identification is pending.")}
+              </Alert>
+            )}
+
             {detail.notes && <div><p className="text-xs font-medium text-muted-foreground">Notes</p><p className="mt-1 whitespace-pre-wrap text-sm">{detail.notes}</p></div>}
 
             {detail.transactions.length === 0 ? (
               <EmptyState title="No transactions" />
             ) : (
               <div className="overflow-hidden rounded-lg border border-border">
-                <Table>
+                <Table scrollClassName="max-h-[45vh] overflow-y-auto">
                   <thead>
                     <tr>
                       <Th>Date</Th>
@@ -748,7 +847,7 @@ export default function BankStatementsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {detail.transactions.map((tx) => (
+                    {detail.transactions.slice((detailPage - 1) * 50, detailPage * 50).map((tx) => (
                       <tr key={tx.id} className="hover:bg-muted/40">
                         <Td>
                           <span className="whitespace-nowrap text-xs">{formatDate(tx.transactionDate)}</span>
@@ -768,6 +867,12 @@ export default function BankStatementsPage() {
                     ))}
                   </tbody>
                 </Table>
+                <Pagination
+                  page={detailPage}
+                  pageCount={Math.ceil(detail.transactions.length / 50)}
+                  total={detail.transactions.length}
+                  onPage={setDetailPage}
+                />
               </div>
             )}
           </div>

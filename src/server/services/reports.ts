@@ -818,9 +818,11 @@ export async function getReconciliationOverview(user: AuthUser, companyId: strin
             }
           : {}),
       },
-      include: { payment: true, bankTransaction: { include: { bankAccount: true } } },
+      include: {
+        payment: true,
+        bankTransaction: { include: { bankAccount: true, statement: { select: { id: true, meta: true } } } },
+      },
       orderBy: { createdAt: "desc" },
-      take: 100,
     }),
     prisma.reconciliationException.findMany({
       where: {
@@ -832,10 +834,9 @@ export async function getReconciliationOverview(user: AuthUser, companyId: strin
         store: true,
         payable: true,
         payment: true,
-        bankTransaction: { include: { bankAccount: true } },
+        bankTransaction: { include: { bankAccount: true, statement: { select: { id: true, meta: true } } } },
       },
       orderBy: [{ severity: "desc" }, { identifiedAt: "desc" }],
-      take: 200,
     }),
     prisma.bankTransaction.findMany({
       where: {
@@ -844,15 +845,13 @@ export async function getReconciliationOverview(user: AuthUser, companyId: strin
         debitCents: { gt: 0 },
         isInternalTransfer: false,
       },
-      include: { bankAccount: true },
+      include: { bankAccount: true, statement: { select: { id: true, meta: true } } },
       orderBy: { transactionDate: "desc" },
-      take: 200,
     }),
     prisma.bankStatement.findMany({
       where: { bankAccount: { companyId, ...scopedBanks } },
       include: { bankAccount: true, _count: { select: { transactions: true } } },
       orderBy: { periodStart: "desc" },
-      take: 50,
     }),
   ]);
   return { matches, exceptions, unmatched, statements };

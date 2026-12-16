@@ -115,6 +115,17 @@ describe("scoreCandidate — strong evidence", () => {
     );
     expect(accountScore.strongEvidence).toBe(true);
   });
+
+  it("matches partial employee name tokens and InstPmntOUT descriptions", () => {
+    const score = scoreCandidate(
+      payment({ employeeName: "Rogelio Macias", method: "ACH" }),
+      transaction({ description: "InstPmntOUT ROGELIO 12/02 x2562" }),
+      options,
+    );
+    expect(score.strongEvidence).toBe(true);
+    expect(score.score).toBeGreaterThanOrEqual(55);
+    expect(score.reasons).toContain("Employee name part found in description");
+  });
 });
 
 describe("scoreCandidate — date handling", () => {
