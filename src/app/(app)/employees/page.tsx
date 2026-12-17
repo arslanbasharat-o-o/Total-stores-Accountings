@@ -14,7 +14,7 @@ import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { EMAIL_ERROR, OPTIONAL_EMAIL_HINT, isValidEmail } from "@/lib/validation";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
-import { InlineSelect } from "@/components/inline-edit";
+import { EmployeeStoreCell, type StoreAssignmentHistoryEntry } from "@/components/store-assignments-cell";
 import {
   Alert,
   Button,
@@ -72,6 +72,7 @@ interface EmployeeRow {
   notes: string | null;
   store: { id: string; name: string; state?: string | null } | null;
   assignedStores?: { id: string; name: string; state?: string | null }[];
+  storeHistory?: StoreAssignmentHistoryEntry[];
 }
 
 interface EmployeePrivateNote {
@@ -86,6 +87,7 @@ interface EmployeeFormState {
   lastName: string;
   state: string;
   storeId: string;
+  storeIds: string[];
   email: string;
   phone: string;
   address: string;
@@ -123,6 +125,7 @@ function emptyForm(): EmployeeFormState {
     lastName: "",
     state: "",
     storeId: "",
+    storeIds: [],
     email: "",
     phone: "",
     address: "",
@@ -146,11 +149,16 @@ function emptyForm(): EmployeeFormState {
 }
 
 function formFromRow(row: EmployeeRow): EmployeeFormState {
+  const activeStoreIds = [...new Set([
+    ...(row.store?.id ? [row.store.id] : []),
+    ...(row.assignedStores ?? []).map((s) => s.id),
+  ])];
   return {
     firstName: row.firstName || row.name.trim().split(/\s+/)[0] || "",
     lastName: row.lastName || row.name.trim().split(/\s+/).slice(1).join(" "),
     state: row.state ?? row.store?.state ?? "",
-    storeId: row.store?.id ?? "",
+    storeId: row.store?.id ?? activeStoreIds[0] ?? "",
+    storeIds: activeStoreIds,
     email: row.email ?? "",
     phone: row.phone ?? "",
     address: row.address ?? "",
@@ -270,8 +278,8 @@ export default function EmployeesPage() {
     event.preventDefault();
     setFormError(null);
     setEmailAttempted(true);
-    if (!form.firstName.trim() || (!editing && !form.lastName.trim()) || (!editing && !form.storeId)) {
-      setFormError(!form.firstName.trim() ? "Enter the employee’s first name." : !editing && !form.lastName.trim() ? "Enter the employee’s last name." : "Choose the employee’s store.");
+    if (!form.firstName.trim() || (!editing && !form.lastName.trim()) || (!editing && form.storeIds.length === 0 && !form.storeId)) {
+      setFormError(!form.firstName.trim() ? "Enter the employee’s first name." : !editing && !form.lastName.trim() ? "Enter the employee’s last name." : "Choose at least one store for the employee.");
       return;
     }
     if (form.email.trim() && !isValidEmail(form.email)) {
@@ -284,13 +292,15 @@ export default function EmployeesPage() {
     setFormError(null);
     setSuccess(null);
     try {
+      const storeIds = form.storeIds.length ? form.storeIds : form.storeId ? [form.storeId] : [];
       const payload = {
         firstName: form.firstName.trim(),
         lastName: form.lastName.trim(),
         name: `${form.firstName.trim()} ${form.lastName.trim()}`.trim(),
         companyId,
         state: form.state || null,
-        storeId: form.storeId || null,
+        storeId: storeIds[0] ?? null,
+        storeIds,
         email: form.email.trim(),
         phone: form.phone.trim(),
         address: form.address.trim(),
@@ -458,10 +468,13 @@ export default function EmployeesPage() {
     setStatusFilter("");
   };
 
-  const updateEmployeeStore = async (employeeId: string, nextStoreId: string) => {
+  const updateEmployeeStores = async (employeeId: string, nextStoreIds: string[]) => {
     try {
-      await api.patch(`/api/employees/${employeeId}`, { storeId: nextStoreId || null });
-      toast.success("Employee store updated");
+      await api.patch(`/api/employees/${employeeId}`, {
+        storeId: nextStoreIds[0] ?? null,
+        storeIds: nextStoreIds,
+      });
+      toast.success("Employee stores updated");
       await load();
     } catch (err) {
       const message = formatApiError(err);
@@ -498,18 +511,29 @@ export default function EmployeesPage() {
     },
     {
       id: "store",
-      accessorFn: (r) => r.store?.name ?? "",
+      accessorFn: (r) => {
+        const list = r.assignedStores?.length ? r.assignedStores : r.store ? [r.store] : [];
+        return list.map((s) => s.name).join(", ");
+      },
       header: "Store",
-      cell: ({ row }) => (
-        <InlineSelect
-          value={row.original.store?.id ?? ""}
-          displayValue={<span className="whitespace-nowrap">{row.original.store?.name ?? "Unassigned"}</span>}
-          ariaLabel={`Store for ${row.original.name}`}
-          options={[{ value: "", label: "Unassigned" }, ...stores.map((store) => ({ value: store.id, label: store.name }))]}
-          disabled={!canManage}
-          onSave={(value) => updateEmployeeStore(row.original.id, value)}
-        />
-      ),
+      cell: ({ row }) => {
+        const currentStores = row.original.assignedStores?.length
+          ? row.original.assignedStores
+          : row.original.store
+            ? [row.original.store]
+            : [];
+        return (
+          <EmployeeStoreCell
+            currentStores={currentStores}
+            history={row.original.storeHistory ?? []}
+            allStores={stores}
+            mode="multi"
+            editable={canManage}
+            ariaLabel={`Stores for ${row.original.name}`}
+            onSaveMultiple={(nextIds) => updateEmployeeStores(row.original.id, nextIds)}
+          />
+        );
+      },
     },
     {
       accessorKey: "salaryType",
@@ -707,15 +731,67 @@ export default function EmployeesPage() {
             <Field label="Last name">
               <Input value={form.lastName} onChange={(event) => setForm({ ...form, lastName: event.target.value })} autoComplete="family-name" required={!editing} />
             </Field>
-            <Field label="Store">
-              <Select value={form.storeId} onChange={(event) => setForm({ ...form, storeId: event.target.value })} required={!editing}>
-                <option value="">Unassigned</option>
-                {stores.map((store) => (
-                  <option key={store.id} value={store.id}>
-                    {store.name}
-                  </option>
-                ))}
-              </Select>
+            <Field label={editing ? "Assigned stores" : "Store"} className={editing ? "sm:col-span-2" : undefined}>
+              {editing ? (
+                <div className="space-y-2 rounded-lg border border-border bg-input p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      {form.storeIds.length === 0
+                        ? "No generic store (state-based)"
+                        : `${form.storeIds.length} ${form.storeIds.length === 1 ? "store" : "stores"} selected`}
+                    </span>
+                    {form.storeIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, storeId: "", storeIds: [] })}
+                        className="font-medium text-primary hover:underline"
+                      >
+                        Clear to state-only
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid max-h-40 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                    {stores.map((store) => {
+                      const checked = form.storeIds.includes(store.id);
+                      return (
+                        <label
+                          key={store.id}
+                          className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs text-foreground hover:bg-muted"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const nextIds = e.target.checked
+                                ? [...new Set([...form.storeIds, store.id])]
+                                : form.storeIds.filter((id) => id !== store.id);
+                              setForm({ ...form, storeIds: nextIds, storeId: nextIds[0] ?? "" });
+                            }}
+                            className="size-3.5 rounded border-border accent-primary"
+                          />
+                          <span className="truncate">{store.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <Select
+                  value={form.storeId}
+                  onChange={(event) => {
+                    const nextId = event.target.value;
+                    setForm({ ...form, storeId: nextId, storeIds: nextId ? [nextId] : [] });
+                  }}
+                  required
+                >
+                  <option value="">Choose store…</option>
+                  {stores.map((store) => (
+                    <option key={store.id} value={store.id}>
+                      {store.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
             </Field>
             {editing && <>
             <Field label="State">

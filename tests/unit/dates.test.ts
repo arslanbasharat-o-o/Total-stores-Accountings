@@ -15,6 +15,7 @@ import {
   resolveDateBounds,
   toDateInput,
 } from "@/lib/dates";
+import { ordinalDay, salaryTermInfo } from "@/lib/salary-periods";
 
 describe("period helpers", () => {
   it("labels periods", () => {
@@ -144,5 +145,28 @@ describe("calendar draft range selection", () => {
     const fromPastEnd = advanceRangeDraft(initial, dec18, "from");
     expect(fromPastEnd.range).toEqual({ from: dec18, to: undefined });
     expect(fromPastEnd.nextFocus).toBe("to");
+  });
+});
+
+describe("salary pay term labels", () => {
+  it("formats 1st–15th and 16th–month-end labels and due dates", () => {
+    expect(ordinalDay(15)).toBe("15th");
+    expect(ordinalDay(30)).toBe("30th");
+    expect(ordinalDay(31)).toBe("31st");
+    expect(salaryTermInfo(2026, 11, 1)).toEqual({
+      rangeLabel: "1st – 15th",
+      shortRangeLabel: "1–15",
+      dueLabel: "Due Nov 16",
+    });
+    expect(salaryTermInfo(2026, 11, 2)).toEqual({
+      rangeLabel: "16th – 30th",
+      shortRangeLabel: "16–30",
+      dueLabel: "Due Dec 1",
+    });
+    expect(salaryTermInfo(2026, 12, 2)).toEqual({
+      rangeLabel: "16th – 31st",
+      shortRangeLabel: "16–31",
+      dueLabel: "Due Jan 1",
+    });
   });
 });

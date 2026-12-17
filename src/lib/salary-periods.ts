@@ -40,3 +40,33 @@ export function fixedSalaryForPeriod(monthlySalaryCents: number, periodIndex: Sa
 export function salaryPeriodLabel(year: number, month: number, periodIndex: SalaryPeriodIndex) {
   return salaryPeriodDates(year, month, periodIndex).label;
 }
+
+export function ordinalDay(day: number) {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1: return `${day}st`;
+    case 2: return `${day}nd`;
+    case 3: return `${day}rd`;
+    default: return `${day}th`;
+  }
+}
+
+export function salaryTermInfo(year: number, month: number, periodIndex: 1 | 2) {
+  const lastDay = new Date(year, month, 0).getDate();
+  const shortMonth = (MONTH_NAMES[month - 1] ?? "").slice(0, 3);
+  const nextMonthDate = new Date(year, month, 1);
+  const nextShortMonth = (MONTH_NAMES[nextMonthDate.getMonth()] ?? "").slice(0, 3);
+  if (periodIndex === 1) {
+    return {
+      rangeLabel: "1st – 15th",
+      shortRangeLabel: "1–15",
+      dueLabel: `Due ${shortMonth} 16`,
+    };
+  }
+  return {
+    rangeLabel: `16th – ${ordinalDay(lastDay)}`,
+    shortRangeLabel: `16–${lastDay}`,
+    dueLabel: `Due ${nextShortMonth} 1`,
+  };
+}

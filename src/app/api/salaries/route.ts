@@ -13,31 +13,40 @@ export const GET = withApi(async (req: NextRequest) => {
   const params = searchParams(req);
   if (!params.companyId) throw new ApiError(400, "companyId is required", "invalid");
   const { from, to } = resolveDateBounds(params.from, params.to);
+  const year = params.year ? intParam(params.year, 0) : undefined;
+  const month = params.month ? intParam(params.month, 0) : undefined;
+  const periodIndex = params.periodIndex ? intParam(params.periodIndex, 0) : undefined;
   const [imports, records] = await Promise.all([
-    listSalaryImports(user, params.companyId),
+    listSalaryImports(user, params.companyId, { year, month, periodIndex }),
     listSalaryRecords(user, {
       companyId: params.companyId,
-      year: params.year ? intParam(params.year, 0) : undefined,
-      month: params.month ? intParam(params.month, 0) : undefined,
+      year,
+      month,
       from,
       to,
       storeState: params.storeState,
       storeId: params.storeId,
       status: params.status,
-      periodIndex: params.periodIndex ? intParam(params.periodIndex, 0) : undefined,
+      periodIndex,
       search: params.search,
     }),
   ]);
-  const activeRecords = records.filter((row) => row.status !== "CANCELLED");
+  const realRecords = records.filter((row) => !row.isDraft);
+  const activeRecords = realRecords.filter((row) => row.status !== "CANCELLED");
+  const paidForRow = (row: (typeof activeRecords)[number]) =>
+    row.payable ? row.payable.paidCents : row.status === "PAID" ? row.netSalaryCents : 0;
+  const remainingForRow = (row: (typeof activeRecords)[number]) =>
+    Math.max(0, (row.payable?.totalAmountCents ?? row.netSalaryCents) - paidForRow(row));
   const overview = {
     imports: imports.length,
-    records: records.length,
-    totalNetSalaryCents: activeRecords.reduce((sum, row) => sum + row.netSalaryCents, 0),
-    paidCents: activeRecords.reduce((sum, row) => sum + (row.payable?.paidCents ?? 0), 0),
-    remainingCents: activeRecords.reduce(
-      (sum, row) => sum + Math.max(0, (row.payable?.totalAmountCents ?? row.netSalaryCents) - (row.payable?.paidCents ?? 0)),
-      0,
-    ),
+    records: realRecords.length,
+    drafts: records.length - realRecords.length,
+    totalNetSalaryCents: activeRecords.reduce((sum, row) => sum + (row.payable?.totalAmountCents ?? row.netSalaryCents), 0),
+    paidCents: activeRecords.reduce((sum, row) => sum + paidForRow(row), 0),
+    remainingCents: activeRecords.reduce((sum, row) => sum + remainingForRow(row), 0),
+    term1Cents: activeRecords.filter((r) => r.periodIndex === 1).reduce((sum, row) => sum + (row.payable?.totalAmountCents ?? row.netSalaryCents), 0),
+    term2Cents: activeRecords.filter((r) => r.periodIndex === 2).reduce((sum, row) => sum + (row.payable?.totalAmountCents ?? row.netSalaryCents), 0),
+    legacyMonthlyCents: activeRecords.filter((r) => r.periodIndex === 0).reduce((sum, row) => sum + (row.payable?.totalAmountCents ?? row.netSalaryCents), 0),
   };
   return NextResponse.json({ data: { imports, records, overview } });
 });

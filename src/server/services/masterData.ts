@@ -272,10 +272,85 @@ export async function listStores(user: AuthUser, companyId: string) {
     return repaired ?? { ...store, ...patch };
   }));
 
+  const storeIds = normalizedStores.map((store) => store.id);
+  const activeEmployees = storeIds.length
+    ? await prisma.employee.findMany({
+        where: {
+          status: "ACTIVE",
+          OR: [
+            { storeId: { in: storeIds } },
+            { storeAssignments: { some: { effectiveTo: null, storeId: { in: storeIds } } } },
+          ],
+        },
+        select: {
+          id: true,
+          name: true,
+          storeId: true,
+          store: { select: { id: true, name: true } },
+          storeAssignments: {
+            include: { store: { select: { id: true, name: true } } },
+            orderBy: { effectiveFrom: "desc" },
+          },
+        },
+        orderBy: { name: "asc" },
+      })
+    : [];
+
+  type StoreEmployeeSummary = {
+    id: string;
+    name: string;
+    storeCount: number;
+    currentStores: { id: string; name: string; effectiveFrom: Date }[];
+    history: { storeId: string; storeName: string; effectiveFrom: Date; effectiveTo: Date | null }[];
+  };
+  const employeesByStoreId = new Map<string, StoreEmployeeSummary[]>();
+  for (const emp of activeEmployees) {
+    const currentById = new Map<string, { id: string; name: string; effectiveFrom: Date }>();
+    if (emp.store) {
+      currentById.set(emp.store.id, { id: emp.store.id, name: emp.store.name, effectiveFrom: new Date(0) });
+    }
+    for (const assignment of emp.storeAssignments) {
+      if (!assignment.effectiveTo) {
+        currentById.set(assignment.storeId, {
+          id: assignment.store.id,
+          name: assignment.store.name,
+          effectiveFrom: assignment.effectiveFrom,
+        });
+      }
+    }
+    const currentStores = [...currentById.values()];
+    const history = emp.storeAssignments.map((assignment) => ({
+      storeId: assignment.storeId,
+      storeName: assignment.store.name,
+      effectiveFrom: assignment.effectiveFrom,
+      effectiveTo: assignment.effectiveTo,
+    }));
+    const summary: StoreEmployeeSummary = {
+      id: emp.id,
+      name: emp.name,
+      storeCount: currentStores.length,
+      currentStores,
+      history,
+    };
+    for (const s of currentStores) {
+      const list = employeesByStoreId.get(s.id) ?? [];
+      list.push(summary);
+      employeesByStoreId.set(s.id, list);
+    }
+  }
+
   return normalizedStores.map((store) => {
     const { code, ...publicStore } = store;
     void code;
-    return publicStore;
+    const activeAtStore = employeesByStoreId.get(store.id) ?? [];
+    return {
+      ...publicStore,
+      _count: {
+        ...publicStore._count,
+        employees: Math.max(publicStore._count.employees, activeAtStore.length),
+      },
+      activeEmployees: activeAtStore,
+    };
   });
 }
 
@@ -540,9 +615,8 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
       bankVerification: { select: { status: true, sentAmountCents: true, submittedAmountCents: true, initiatedAt: true, verifiedAt: true } },
       documents: { select: { id: true, type: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true } },
       storeAssignments: {
-        where: { effectiveTo: null },
         include: { store: { select: { id: true, name: true, state: true } } },
-        orderBy: { effectiveFrom: "asc" },
+        orderBy: { effectiveFrom: "desc" },
       },
     },
     orderBy: [{ status: "asc" }, { name: "asc" }],
@@ -563,10 +637,24 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
       ...publicEmployee
     } = employee;
     void employeeNumber;
-    void storeAssignments;
+    const activeById = new Map<string, { id: string; name: string; state: string | null }>();
+    if (employee.store) activeById.set(employee.store.id, employee.store);
+    for (const assignment of storeAssignments) {
+      if (!assignment.effectiveTo) activeById.set(assignment.store.id, assignment.store);
+    }
+    const storeHistory = storeAssignments.map((assignment) => ({
+      id: assignment.id,
+      storeId: assignment.storeId,
+      storeName: assignment.store.name,
+      storeState: assignment.store.state,
+      effectiveFrom: assignment.effectiveFrom,
+      effectiveTo: assignment.effectiveTo,
+      isCurrent: assignment.effectiveTo === null,
+    }));
     return {
       ...publicEmployee,
-      assignedStores: employee.storeAssignments.map((assignment) => assignment.store),
+      assignedStores: [...activeById.values()],
+      storeHistory,
       ...(canViewSensitive ? {
         ssn: decryptPrivateField(ssnEncrypted, "employee:" + employeeNumber + ":ssn"),
         dateOfBirth: decryptPrivateField(dateOfBirthEncrypted, "employee:" + employeeNumber + ":date-of-birth"),
@@ -589,23 +677,41 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
   });
 }
 
+function optionalStoreIdList(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new ApiError(400, "Assigned stores must be a list", "invalid");
+  const ids = value.map((item) => optionalText(item)).filter((item): item is string => Boolean(item));
+  return [...new Set(ids)];
+}
+
 export async function createEmployee(
   auth: AuthUser,
   input: Record<string, unknown>,
   options?: { transaction?: Prisma.TransactionClient },
 ) {
   actor(auth, PERMISSIONS.EMPLOYEE_MANAGE);
-  const storeId = optionalText(input.storeId) ?? null;
+  const requestedStoreIds = optionalStoreIdList(input.storeIds);
+  const rawStoreId = optionalText(input.storeId) ?? null;
+  const activeStoreIds = requestedStoreIds !== undefined
+    ? requestedStoreIds
+    : rawStoreId
+      ? [rawStoreId]
+      : [];
+  const storeId = rawStoreId && activeStoreIds.includes(rawStoreId) ? rawStoreId : activeStoreIds[0] ?? null;
   const db = options?.transaction ?? prisma;
   let companyId = optionalText(input.companyId) ?? null;
   let state = normalizeUSState(optionalText(input.state) ?? "") || optionalText(input.state) || null;
-  if (storeId) {
-    const store = await db.store.findUnique({ where: { id: storeId }, select: { companyId: true, state: true } });
-    if (!store) throw new ApiError(404, "Store not found", "not_found");
-    assertCompanyAccess(auth, store.companyId);
-    assertStoreAccess(auth, storeId);
-    companyId = store.companyId;
-    if (!state) state = store.state ?? null;
+  if (activeStoreIds.length > 0) {
+    const stores = await db.store.findMany({ where: { id: { in: activeStoreIds } }, select: { id: true, companyId: true, state: true } });
+    if (stores.length !== activeStoreIds.length) throw new ApiError(404, "Store not found", "not_found");
+    const companyIds = [...new Set(stores.map((store) => store.companyId))];
+    if (companyIds.length > 1) throw new ApiError(400, "Employee stores must belong to one company", "invalid_employee_scope");
+    for (const s of stores) {
+      assertCompanyAccess(auth, s.companyId);
+      assertStoreAccess(auth, s.id);
+    }
+    companyId = companyIds[0];
+    if (!state) state = stores.find((s) => s.id === storeId)?.state ?? stores[0]?.state ?? null;
   } else {
     if (!companyId) throw new ApiError(400, "Choose a company for a state-based employee", "invalid");
     if (!state || !isUSState(state)) throw new ApiError(400, "Choose a valid employee state", "invalid_state");
@@ -646,9 +752,9 @@ export async function createEmployee(
         notes: optionalText(input.notes),
       },
     });
-    if (storeId) {
+    for (const assignedStoreId of activeStoreIds) {
       await tx.employeeStoreAssignment.create({
-        data: { employeeId: created.id, storeId, effectiveFrom: employmentStartDate, allocationPercent: 100 },
+        data: { employeeId: created.id, storeId: assignedStoreId, effectiveFrom: employmentStartDate, allocationPercent: 100 },
       });
     }
     await writeAudit({ userId: auth.id, userEmail: auth.email, action: "EMPLOYEE_CREATED", entityType: "Employee", entityId: created.id, after: safeEmployeeAudit(created) }, tx);
@@ -673,17 +779,36 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
   if (before.companyId) assertCompanyAccess(auth, before.companyId);
   const employeeCompanyIds = [...new Set(linkedStores.map((store) => store.companyId))];
   if (employeeCompanyIds.length > 1) throw new ApiError(409, "Employee assignments span multiple companies", "invalid_employee_scope");
-  const nextStoreId = input.storeId === undefined ? before.storeId : (optionalText(input.storeId) ?? null);
+
+  const requestedStoreIds = optionalStoreIdList(input.storeIds);
+  const currentActiveIds = [...new Set([
+    ...(before.storeId ? [before.storeId] : []),
+    ...before.storeAssignments.filter((a) => !a.effectiveTo).map((a) => a.storeId),
+  ])];
+  const explicitStoreId = input.storeId === undefined ? undefined : (optionalText(input.storeId) ?? null);
+  const nextActiveStoreIds = requestedStoreIds !== undefined
+    ? requestedStoreIds
+    : explicitStoreId !== undefined
+      ? (explicitStoreId ? [explicitStoreId] : [])
+      : currentActiveIds;
+  const nextStoreId = requestedStoreIds !== undefined
+    ? (explicitStoreId && requestedStoreIds.includes(explicitStoreId) ? explicitStoreId : requestedStoreIds[0] ?? null)
+    : explicitStoreId !== undefined
+      ? explicitStoreId
+      : before.storeId;
+
   let nextCompanyId = input.companyId === undefined ? before.companyId ?? employeeCompanyIds[0] ?? null : optionalText(input.companyId) ?? null;
   let nextState = input.state === undefined ? before.state : (normalizeUSState(optionalText(input.state) ?? "") || optionalText(input.state) || null);
-  if (nextStoreId) {
-    const nextStore = await prisma.store.findUnique({ where: { id: nextStoreId }, select: { companyId: true, state: true } });
-    if (!nextStore) throw new ApiError(404, "Store not found", "not_found");
-    assertCompanyAccess(auth, nextStore.companyId);
-    assertStoreAccess(auth, nextStoreId);
-    if (employeeCompanyIds[0] && nextStore.companyId !== employeeCompanyIds[0]) throw new ApiError(400, "An employee cannot be moved to another company", "invalid_employee_scope");
-    nextCompanyId = nextStore.companyId;
-    if (!nextState) nextState = nextStore.state ?? null;
+  if (nextActiveStoreIds.length > 0) {
+    const nextStores = await prisma.store.findMany({ where: { id: { in: nextActiveStoreIds } }, select: { id: true, companyId: true, state: true } });
+    if (nextStores.length !== nextActiveStoreIds.length) throw new ApiError(404, "Store not found", "not_found");
+    for (const nextStore of nextStores) {
+      assertCompanyAccess(auth, nextStore.companyId);
+      assertStoreAccess(auth, nextStore.id);
+      if (employeeCompanyIds[0] && nextStore.companyId !== employeeCompanyIds[0]) throw new ApiError(400, "An employee cannot be moved to another company", "invalid_employee_scope");
+    }
+    nextCompanyId = nextStores[0].companyId;
+    if (!nextState) nextState = nextStores.find((s) => s.id === nextStoreId)?.state ?? nextStores[0]?.state ?? null;
   } else {
     if (!nextCompanyId) throw new ApiError(400, "Choose a company for a state-based employee", "invalid");
     if (!nextState || !isUSState(nextState)) throw new ApiError(400, "Choose a valid employee state", "invalid_state");
@@ -700,22 +825,31 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
     (Object.hasOwn(input, "bankAccount") && normalizeBankAccount(input.bankAccount) !== decryptPrivateField(before.bankAccountEncrypted, `employee:${before.employeeNumber}:bank-account`)) ||
     (Object.hasOwn(input, "bankRouting") && normalizeRoutingNumber(input.bankRouting) !== decryptPrivateField(before.bankRoutingEncrypted, `employee:${before.employeeNumber}:bank-routing`)) ||
     (Object.hasOwn(input, "bankName") && optionalText(input.bankName) !== before.bankName);
+  const storeSelectionProvided = requestedStoreIds !== undefined || explicitStoreId !== undefined;
   const updated = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`employee-update:${employeeId}`})) IS NOT NULL AS locked`;
-    if (before.storeId && nextStoreId !== before.storeId) {
+    if (storeSelectionProvided) {
       const effectiveTo = new Date();
       effectiveTo.setHours(0, 0, 0, 0);
       effectiveTo.setMilliseconds(effectiveTo.getMilliseconds() - 1);
       await tx.employeeStoreAssignment.updateMany({
-        where: { employeeId, storeId: before.storeId, effectiveTo: null },
+        where: {
+          employeeId,
+          effectiveTo: null,
+          ...(nextActiveStoreIds.length ? { storeId: { notIn: nextActiveStoreIds } } : {}),
+        },
         data: { effectiveTo },
       });
-    }
-    if (nextStoreId && nextStoreId !== before.storeId) {
-      const assignment = await tx.employeeStoreAssignment.findFirst({
-        where: { employeeId, storeId: nextStoreId, effectiveTo: null },
-      });
-      if (!assignment) await tx.employeeStoreAssignment.create({ data: { employeeId, storeId: nextStoreId, effectiveFrom: new Date(), allocationPercent: 100 } });
+      for (const assignedStoreId of nextActiveStoreIds) {
+        const assignment = await tx.employeeStoreAssignment.findFirst({
+          where: { employeeId, storeId: assignedStoreId, effectiveTo: null },
+        });
+        if (!assignment) {
+          await tx.employeeStoreAssignment.create({
+            data: { employeeId, storeId: assignedStoreId, effectiveFrom: new Date(), allocationPercent: 100 },
+          });
+        }
+      }
     }
     const result = await tx.employee.update({
       where: { id: employeeId },

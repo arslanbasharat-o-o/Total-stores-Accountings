@@ -102,7 +102,7 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
   }
   const payables = await prisma.payable.findMany({
     where,
-    include: { store: true, category: true },
+    include: { store: true, category: true, salaryRecord: { select: { periodIndex: true } } },
     orderBy: { dueDate: "asc" },
   });
 
@@ -146,12 +146,23 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     if (p.paidCents > p.totalAmountCents) overpaidCents += p.paidCents - p.totalAmountCents;
   }
 
+  const employeeScope = scopedStore(user, filters.storeId, filters.state);
   const [storesCount, employeesCount] = await Promise.all([
-    prisma.store.count({ where: { companyId: filters.companyId, ...scopedStore(user, filters.storeId, filters.state) } }),
+    prisma.store.count({ where: { companyId: filters.companyId, ...employeeScope } }),
     prisma.employee.count({
       where: {
         status: "ACTIVE",
-        store: { companyId: filters.companyId, ...scopedStore(user, filters.storeId, filters.state) },
+        OR: [
+          { store: { companyId: filters.companyId, ...employeeScope } },
+          { storeAssignments: { some: { effectiveTo: null, store: { companyId: filters.companyId, ...employeeScope } } } },
+          ...(!filters.storeId && !filters.state
+            ? [{ companyId: filters.companyId }]
+            : filters.state === "__unassigned__" && !filters.storeId
+              ? [{ companyId: filters.companyId, OR: [{ state: null }, { state: "" }] }]
+              : filters.state?.trim() && !filters.storeId
+                ? [{ companyId: filters.companyId, OR: stateNamesForFilter(filters.state).map((name) => ({ state: { equals: name, mode: "insensitive" as const } })) }]
+                : []),
+        ],
       },
     }),
   ]);
@@ -371,6 +382,19 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     .filter((p) => p.obligationStatus === "OVERDUE")
     .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime());
 
+  const summarizeTerm = (list: typeof salaries) => ({
+    count: list.length,
+    totalCents: list.reduce((s, p) => s + p.totalAmountCents, 0),
+    paidCents: list.reduce((s, p) => s + p.paidCents, 0),
+    pendingCents: list.reduce((s, p) => s + outstandingCents(p), 0),
+  });
+  const salarySummary = {
+    term1: summarizeTerm(salaries.filter((p) => p.salaryRecord?.periodIndex === 1)),
+    term2: summarizeTerm(salaries.filter((p) => p.salaryRecord?.periodIndex === 2)),
+    legacy: summarizeTerm(salaries.filter((p) => !p.salaryRecord || p.salaryRecord.periodIndex === 0)),
+    ...summarizeTerm(salaries),
+  };
+
   return {
     period: {
       year: filters.year,
@@ -381,6 +405,7 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
           : periodLabel(filters.year, filters.month),
     },
     filters,
+    salarySummary,
     metrics: {
       totalPayablesCents,
       totalPaidCents,

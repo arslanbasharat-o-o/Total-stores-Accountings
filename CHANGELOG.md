@@ -4,6 +4,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Replace the day-by-day calendar picker on Salaries with `1st – 15th` and `16th – month end` pay term selectors, align salary KPIs and Dashboard monthly totals, add multi-store employee assignment and dot/hover store history across Salaries, Employees, and Stores, and fix UI radius, topbar, filter bar, and card grid alignment across desktop and mobile views.
+
 - Bundle the PDF parser worker inside the standalone server build, restore bank account listings for accounts without notes, and resolve stale statement-coverage exceptions when matches are found.
 
 - Support combined multi-account bank statements, shared account alias matching, statement reprocessing, and paginated statement and reconciliation views.
@@ -112,6 +114,14 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
 - Enhance uploaded salary and entity spreadsheets with OpenAI resolution, address matching, automatic period alignment, hourly rate detection in regular pay, and automatic creation of missing stores and employees during confirmed imports.
 - Handle blank merged cells, formula cells, trailing blank columns, and invalid workbook errors cleanly in Excel spreadsheet previews.
+
+## [1.5.6] - 2026-12-17
+
+### Changed
+
+- Replace the day-by-day calendar picker on Salaries with `1st – 15th` and `16th – month end` pay term selectors and align Salaries and Dashboard monthly totals and active employee counts.
+- Support multi-store employee assignments, store-assignment history hover cards with representative store dots across Salaries, Employees, and Stores, and fix inline salary store selection.
+- Fix UI radius tokens, top bar button alignment, filter bar controls, floating action alignment, and stat card grids across desktop and mobile viewports.
 
 ## [1.5.5] - 2026-12-17
 

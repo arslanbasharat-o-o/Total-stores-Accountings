@@ -850,7 +850,7 @@ function PayablesPageInner() {
           )}
 
           {data && (
-            <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
+            <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5">
               <StatCard label={`Total ${pageTitle.toLowerCase()}`} value={<Money cents={data.totals.total} />} />
               <StatCard label="Recorded paid" value={<Money cents={data.totals.paid} />} />
               <StatCard label="Confirmed in bank" value={<Money cents={data.totals.verified} />} tone="success" />

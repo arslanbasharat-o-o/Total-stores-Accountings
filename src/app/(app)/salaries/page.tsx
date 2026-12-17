@@ -7,7 +7,8 @@ import { StateStoreFilter, type StoreFilterOption } from "@/components/state-sto
 import * as React from "react";
 import { Plus, Upload } from "lucide-react";
 import { PaymentForm } from "@/components/payment-form";
-import { InlineEdit, InlineSelect } from "@/components/inline-edit";
+import { InlineEdit } from "@/components/inline-edit";
+import { EmployeeStoreCell, type StoreAssignmentHistoryEntry } from "@/components/store-assignments-cell";
 import { ManualSalaryModal, type EditableSalaryRecord } from "@/components/salary-manual-modals";
 import { ChargebackModal, type ChargebackEmployeeOption } from "@/components/chargeback-modal";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
@@ -67,6 +68,8 @@ interface SalaryRecord extends EditableSalaryRecord {
     salaryType: "FIXED" | "HOURLY";
     fixedSalaryCents: number | null;
     hourlyRateCents: number | null;
+    assignedStores?: { id: string; name: string }[];
+    storeHistory?: StoreAssignmentHistoryEntry[];
   };
   store: { id: string; name: string; };
   payable: { id: string; paymentStatus: string; bankStatus: string; totalAmountCents: number; paidCents: number; verifiedCents: number; } | null;
@@ -162,9 +165,11 @@ export default function SalariesPage() {
   const [payPayableId, setPayPayableId] = React.useState<string | null>(null);
   const [payPayableIds, setPayPayableIds] = React.useState<string[]>([]);
   const [selectedSalaryIds, setSelectedSalaryIds] = React.useState<string[]>([]);
+  const [draftStoreOverrides, setDraftStoreOverrides] = React.useState<Record<string, string>>({});
 
   const canImport = hasPermission(user, PERMISSIONS.SALARY_IMPORT);
   const canEdit = canImport || hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
+  const canManageEmployees = hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE);
   const canPay = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
 
   React.useEffect(() => {
@@ -293,6 +298,12 @@ export default function SalariesPage() {
   const salaryStoreEditable = (row: SalaryRecord) =>
     salaryRowEditable(row) && (!row.payable || (row.payable.paidCents === 0 && row.payable.verifiedCents === 0));
 
+  const effectiveRowStore = (row: SalaryRecord) => {
+    const overrideId = row.isDraft ? draftStoreOverrides[row.id] : undefined;
+    if (!overrideId) return row.store;
+    return stores.find((s) => s.id === overrideId) ?? row.store;
+  };
+
   const salaryRowSelectable = (row: SalaryRecord) =>
     canPay && !row.isDraft && Boolean(row.payable) && row.status !== "CANCELLED" && row.payable!.paidCents < row.payable!.totalAmountCents && row.payable!.verifiedCents === 0;
 
@@ -312,10 +323,11 @@ export default function SalariesPage() {
         patch[field] = value.trim() ? parseAmountToCents(value) : null;
       }
       if (row.isDraft) {
+        const chosenStore = effectiveRowStore(row);
         await api.post("/api/salaries", {
           companyId,
           employeeId: row.employee.id,
-          storeId: row.store.id,
+          storeId: chosenStore.id,
           periodYear: row.periodYear,
           periodMonth: row.periodMonth,
           periodIndex: row.periodIndex,
@@ -343,10 +355,26 @@ export default function SalariesPage() {
     }
   };
 
-  const saveSalaryStore = async (row: SalaryRecord, storeId: string) => {
-    if (row.isDraft) return;
+  const saveSalaryStore = async (row: SalaryRecord, nextStoreId: string) => {
+    if (row.isDraft) {
+      setDraftStoreOverrides((current) => ({ ...current, [row.id]: nextStoreId }));
+      const activeCount = row.employee.assignedStores?.length ?? 0;
+      if (canManageEmployees && activeCount <= 1) {
+        try {
+          await api.patch(`/api/employees/${row.employee.id}`, { storeId: nextStoreId });
+          toast.success("Employee store updated");
+          await load();
+          return;
+        } catch (err) {
+          toast.error(formatApiError(err));
+          throw err;
+        }
+      }
+      toast.success("Store selected for this salary");
+      return;
+    }
     try {
-      await api.patch(`/api/salaries/${row.id}`, { storeId });
+      await api.patch(`/api/salaries/${row.id}`, { storeId: nextStoreId });
       toast.success("Salary store updated");
       await load();
     } catch (err) {
@@ -391,7 +419,7 @@ export default function SalariesPage() {
       {error && <Alert tone="error" className="mb-4">{error}</Alert>}
 
       {data && (
-        <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
+        <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5">
           <StatCard label="Salary records" value={data.overview.records} />
           <StatCard label="Import batches" value={data.overview.imports} />
           <StatCard label="Total net salary" value={<Money cents={data.overview.totalNetSalaryCents} />} />
@@ -455,7 +483,7 @@ export default function SalariesPage() {
           <LoadingBlock />
         ) : (
           <Table
-            className="min-w-[1700px]"
+            className="min-w-[1320px]"
             toolbar={
               <>
                 {selectedSalaryIds.length > 0 && (
@@ -481,24 +509,20 @@ export default function SalariesPage() {
                   <FilterDivider />
                   <OptionalPeriodPicker
                     variant="pill"
+                    salaryTerms
                     month={month}
                     year={year}
-                    from={dateFrom || undefined}
-                    to={dateTo || undefined}
-                    onChange={({ year: y, month: m, from, to }) => {
+                    periodIndex={periodIndex === 1 || periodIndex === 2 ? periodIndex : ""}
+                    onChange={({ year: y, month: m, periodIndex: p }) => {
                       setYear(y);
                       setMonth(m);
-                      setDateFrom(from ?? "");
-                      setDateTo(to ?? "");
+                      setDateFrom("");
+                      setDateTo("");
+                      setPeriodIndex(p === 1 || p === 2 ? p : "");
                     }}
                   />
                   <FilterDivider />
-                  <FilterPanel active={Boolean(periodIndex || status)} onClear={() => { setPeriodIndex(""); setStatus(""); }}>
-                    <Select value={String(periodIndex)} onChange={(e) => setPeriodIndex(e.target.value ? Number(e.target.value) : "")} className="h-10 w-auto text-sm" aria-label="Filter by salary pay period">
-                      <option value="">Both halves of the month</option>
-                      <option value="1">1–15 · due 16th</option>
-                      <option value="2">16–month end · due next 1st</option>
-                    </Select>
+                  <FilterPanel active={Boolean(status)} onClear={() => { setStatus(""); }}>
                     <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-auto text-sm" aria-label="Filter by salary status">
                       <option value="">All statuses</option>
                       <option value="UNPAID">Unpaid</option>
@@ -574,7 +598,7 @@ export default function SalariesPage() {
                 const amountCell = (field: string, cents: number | null) => (
                   <InlineEdit
                     value={cents === null ? "" : (cents / 100).toFixed(2)}
-                    displayValue={cents === null ? (row.isDraft ? formatCents(0) : "—") : formatCents(cents)}
+                    displayValue={cents === null ? "—" : formatCents(cents)}
                     ariaLabel={`${field} for ${row.employee.name}`}
                     align="right"
                     disabled={!editable}
@@ -582,6 +606,11 @@ export default function SalariesPage() {
                     inputMode="decimal"
                   />
                 );
+                const chosenStore = effectiveRowStore(row);
+                const currentStoresForCell =
+                  row.employee.assignedStores && row.employee.assignedStores.length > 0
+                    ? row.employee.assignedStores
+                    : [chosenStore];
                 return (
                   <tr key={row.id} className="hover:bg-muted/40">
                     {canPay && (
@@ -603,13 +632,17 @@ export default function SalariesPage() {
                         : row.employee.fixedSalaryCents === null ? "—" : `${formatCents(row.employee.fixedSalaryCents)}/mo`}
                     </Td>
                     <Td className="whitespace-nowrap">
-                      <InlineSelect
-                        value={row.store.id}
-                        displayValue={<span className="text-xs text-foreground">{row.store.name}</span>}
+                      <EmployeeStoreCell
+                        displayLabel={chosenStore.name}
+                        currentStores={currentStoresForCell}
+                        history={row.employee.storeHistory ?? []}
+                        allStores={stores}
+                        selectedStoreId={chosenStore.id}
+                        mode="single"
+                        editable={salaryStoreEditable(row)}
+                        lockedReason={row.payable && row.payable.paidCents > 0 ? "Paid salary records stay on their original store." : undefined}
                         ariaLabel={`Store for ${row.employee.name} salary`}
-                        options={stores.map((store) => ({ value: store.id, label: store.name }))}
-                        disabled={!salaryStoreEditable(row) || Boolean(row.isDraft)}
-                        onSave={(value) => saveSalaryStore(row, value)}
+                        onSelectSingle={(value) => saveSalaryStore(row, value)}
                       />
                     </Td>
                     <Td className="whitespace-nowrap text-xs text-muted-foreground">
@@ -632,7 +665,7 @@ export default function SalariesPage() {
                     <Td align="right">{amountCell("commissionCents", row.commissionCents)}</Td>
                     <Td align="right">{amountCell("chargebackCents", row.chargebackCents)}</Td>
                     <Td align="right">{amountCell("deductionsCents", row.deductionsCents)}</Td>
-                    <Td align="right" className="font-medium">{formatCents(row.netSalaryCents)}</Td>
+                    <Td align="right" className="font-medium">{row.isDraft && row.netSalaryCents === 0 ? "—" : formatCents(row.netSalaryCents)}</Td>
                     <Td className="whitespace-nowrap">
                       <InlineEdit
                         value={toDateInput(row.dueDate)}
@@ -944,36 +977,23 @@ function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean
         <StepProgress step={done ? 3 : preview ? 2 : 1} total={3} label={done ? "Import complete" : preview ? "Review salary records" : "Choose payroll file"} />
         {error && <Alert tone="error">{error}</Alert>}
         {done && <Alert tone="success">{done}{files.length > 1 && <span className="block pt-1">Batch so far: {batchTotals.created} created, {batchTotals.updated} updated, {batchTotals.adjusted} adjusted, {batchTotals.skipped} skipped.</span>}</Alert>}
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Billing period">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Salary period">
             <PeriodPicker
+              salaryTerms
               year={year}
               month={month}
-              allowRange={false}
-              onChange={({ year: y, month: m }) => {
+              periodIndex={periodIndex}
+              onChange={({ year: y, month: m, periodIndex: nextTerm }) => {
                 setYear(y);
                 setMonth(m);
+                if (nextTerm === 1 || nextTerm === 2) setPeriodIndex(nextTerm);
                 setPreviewedPeriod(null);
                 setPreview(null);
                 setMapping(null);
                 setError(null);
               }}
             />
-          </Field>
-          <Field label="Pay period">
-            <Select
-              value={String(periodIndex)}
-              onChange={(event) => {
-                setPeriodIndex(Number(event.target.value) as SalaryPeriodIndex);
-                setPreviewedPeriod(null);
-                setPreview(null);
-                setMapping(null);
-                setError(null);
-              }}
-            >
-              <option value="1">1–15 · due 16th</option>
-              <option value="2">16–month end · due next 1st</option>
-            </Select>
           </Field>
           <Field label="Salary file (.xlsx / .csv)">
             <input

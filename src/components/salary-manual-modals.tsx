@@ -184,15 +184,18 @@ export function ManualSalaryModal({
   const selectedEmployee = employees.find((e) => e.id === employeeId) ?? null;
 
   const availableStores = React.useMemo(() => {
-    if (!selectedEmployee) return isEdit ? stores : [];
+    if (!selectedEmployee) return stores;
     const assignedIds = new Set([
       ...(selectedEmployee.assignedStores ?? []).map((store) => store.id),
       ...(selectedEmployee.storeId ? [selectedEmployee.storeId] : []),
       ...(editRecord?.storeId ? [editRecord.storeId] : []),
     ]);
-    const assigned = assignedIds.size ? stores.filter((store) => assignedIds.has(store.id)) : stores;
-    return assigned.length ? assigned : stores;
-  }, [editRecord?.storeId, isEdit, selectedEmployee, stores]);
+    if (assignedIds.size === 0) return stores;
+    return [
+      ...stores.filter((store) => assignedIds.has(store.id)),
+      ...stores.filter((store) => !assignedIds.has(store.id)),
+    ];
+  }, [editRecord?.storeId, selectedEmployee, stores]);
 
   const updateNetFromBreakdown = (next: {
     regular?: string;
@@ -416,38 +419,28 @@ export function ManualSalaryModal({
               ))}
             </Select>
           </Field>
-          <Field label="Billing period">
+          <Field label="Salary period">
             {isEdit ? (
               <Input value={salaryPeriodLabel(periodYear, periodMonth, periodIndex)} disabled />
             ) : (
-              <div className="space-y-2">
-                <PeriodPicker
-                  year={periodYear}
-                  month={periodMonth}
-                  onChange={({ year: y, month: m }) => {
-                    setPeriodYear(y);
-                    setPeriodMonth(m);
-                    setDueDate(toDateInput(salaryPeriodDates(y, m, periodIndex).dueDate));
-                  }}
-                  compact
-                />
-                <Select
-                  value={String(periodIndex)}
-                  onChange={(event) => {
-                    const nextIndex = Number(event.target.value) as SalaryPeriodIndex;
-                    setPeriodIndex(nextIndex);
-                    setDueDate(toDateInput(salaryPeriodDates(periodYear, periodMonth, nextIndex).dueDate));
-                    if (selectedEmployee?.salaryType === "FIXED" && selectedEmployee.fixedSalaryCents) {
-                      const reg = centsToInput(fixedSalaryForPeriod(selectedEmployee.fixedSalaryCents, nextIndex));
-                      setRegular(reg);
-                      setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
-                    }
-                  }}
-                >
-                  <option value="1">1–15 · due 16th</option>
-                  <option value="2">16–end · due 1st</option>
-                </Select>
-              </div>
+              <PeriodPicker
+                salaryTerms
+                year={periodYear}
+                month={periodMonth}
+                periodIndex={periodIndex}
+                onChange={({ year: y, month: m, periodIndex: nextTerm }) => {
+                  const nextIndex: SalaryPeriodIndex = nextTerm === 1 || nextTerm === 2 ? nextTerm : periodIndex;
+                  setPeriodYear(y);
+                  setPeriodMonth(m);
+                  setPeriodIndex(nextIndex);
+                  setDueDate(toDateInput(salaryPeriodDates(y, m, nextIndex).dueDate));
+                  if (selectedEmployee?.salaryType === "FIXED" && selectedEmployee.fixedSalaryCents) {
+                    const reg = centsToInput(fixedSalaryForPeriod(selectedEmployee.fixedSalaryCents, nextIndex));
+                    setRegular(reg);
+                    setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
+                  }
+                }}
+              />
             )}
           </Field>
           <Field label="Due date">

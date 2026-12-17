@@ -180,7 +180,7 @@ function ScrollToTopButton({ hidden = false }: { hidden?: boolean }) {
           behavior: reduceMotion ? "auto" : "smooth",
         });
       }}
-      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex size-12 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-float transition-[transform,box-shadow,background-color] duration-150 ease-out hover:bg-muted active:scale-[0.97] active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:animate-in motion-safe:fade-in sm:bottom-[calc(5.25rem+env(safe-area-inset-bottom))]"
+      className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex size-11 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-float transition-[transform,box-shadow,background-color] duration-150 ease-out hover:bg-muted active:scale-[0.97] active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:animate-in motion-safe:fade-in sm:bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:right-6"
       aria-label={label}
       title={label}
     >
@@ -316,12 +316,12 @@ function Shell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => setCommandOpen(true)}
-                className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 text-sm text-muted-foreground shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 text-xs font-medium text-muted-foreground shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card sm:text-sm"
                 aria-label="Jump to a page or action (⌘K)"
               >
                 <Search className="h-3.5 w-3.5" strokeWidth={1.5} />
                 <span className="hidden sm:inline">Jump to</span>
-                <kbd className="hidden rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
+                <kbd className="hidden rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground sm:inline">
                   ⌘K
                 </kbd>
               </button>
@@ -331,12 +331,12 @@ function Shell({ children }: { children: React.ReactNode }) {
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
-                      className="relative inline-flex size-11 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="relative inline-flex size-9 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card"
                       aria-label={unreadNotifications ? `Notifications, ${unreadNotifications} unread` : "Notifications"}
                     >
                       <Bell className="h-4 w-4" strokeWidth={1.5} />
                       {unreadNotifications > 0 && (
-                        <span className="absolute right-1 top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-medium leading-4 text-destructive-foreground tabular-nums">
+                        <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground tabular-nums ring-2 ring-card">
                           {unreadNotifications > 9 ? "9+" : unreadNotifications}
                         </span>
                       )}
@@ -382,7 +382,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                   <button
                     type="button"
                     onClick={toggleTheme}
-                    className="inline-flex size-11 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex size-9 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card"
                     aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
                   >
                     {theme === "dark" ? (
@@ -399,12 +399,10 @@ function Shell({ children }: { children: React.ReactNode }) {
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="inline-flex size-11 items-center justify-center rounded-lg shadow-neu transition-[transform,box-shadow,background-color,color] duration-150 ease-out active:scale-[0.98] active:shadow-neu-inset hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex size-9 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground shadow-neu transition-[transform,box-shadow,opacity] duration-150 ease-out hover:opacity-95 active:scale-[0.98] active:shadow-neu-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card"
                     aria-label={`Account menu for ${user.name}`}
                   >
-                    <span className="flex size-11 items-center justify-center rounded-lg bg-primary text-xs font-medium text-primary-foreground shadow-neu-inset">
-                      {initials(user.name)}
-                    </span>
+                    {initials(user.name)}
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">
