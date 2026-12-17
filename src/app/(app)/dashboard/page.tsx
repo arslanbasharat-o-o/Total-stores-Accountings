@@ -404,7 +404,7 @@ function AccountingDashboard() {
           detail={plural(metrics.payableCount, "record")}
         />
         <SummaryCard
-          href="/payments"
+          href="/payments?tab=recorded"
           label="Payments recorded"
           amount={metrics.recordedPaymentCount > 0 ? metrics.recordedPaymentsCents : metrics.totalPaidCents}
           detail={
@@ -418,7 +418,7 @@ function AccountingDashboard() {
           }
         />
         <SummaryCard
-          href="/reconciliation"
+          href="/reconciliation?tab=matches&status=CONFIRMED"
           label="Payments confirmed"
           amount={
             metrics.confirmedRecordedCents > 0 || (metrics.recordedPaymentCount > 0 && metrics.confirmedPaymentsCents === 0)
@@ -558,7 +558,7 @@ function AccountingDashboard() {
           )}
           {metrics.awaitingCount > 0 && (
             <AttentionItem
-              href="/reconciliation"
+              href="/reconciliation?tab=matches&status=SUGGESTED"
               title="Payments waiting for confirmation"
               detail={`${formatCents(metrics.waitingConfirmationCents)} still needs a statement match or cash proof`}
               count={metrics.awaitingCount}
@@ -566,7 +566,7 @@ function AccountingDashboard() {
           )}
           {metrics.unmatchedBankCount > 0 && (
             <AttentionItem
-              href="/reconciliation"
+              href="/reconciliation?tab=unmatched"
               title="Statement payments without a match"
               detail={`${formatCents(metrics.unmatchedBankValue)} across all stores in this period`}
               count={metrics.unmatchedBankCount}

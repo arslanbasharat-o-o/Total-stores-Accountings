@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, readJson, searchParams, intParam, ApiError } from "@/lib/api";
-import { hasPermission } from "@/lib/auth/access";
+import { hasPermission, hasSalaryPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { resolveDateBounds } from "@/lib/dates";
 import { createManualSalaries, type ManualSalaryItemInput } from "@/server/services/salary";
@@ -53,7 +53,7 @@ export const GET = withApi(async (req: NextRequest) => {
 
 export const POST = withApi(async (req: NextRequest) => {
   const user = await requireApiUser(PERMISSIONS.SALARY_VIEW);
-  if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
+  if (!hasSalaryPermission(user, "create") && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
     throw new ApiError(403, "You do not have permission to add salary records", "forbidden");
   }
   const body = await readJson<{ companyId?: string; items?: ManualSalaryItemInput[] } & Partial<ManualSalaryItemInput>>(req);

@@ -16,7 +16,7 @@ import { formatCents, parseAmountToCents } from "@/lib/money";
 import { formatDate, MONTH_NAMES, toDateInput } from "@/lib/dates";
 import { salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
 import { PERMISSIONS } from "@/lib/constants";
-import { hasPermission } from "@/lib/auth/access";
+import { hasPermission, hasSalaryPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
 import { OptionalPeriodPicker, PeriodPicker } from "@/components/period-picker";
 import {
@@ -45,18 +45,6 @@ import {
   Th,
   toast,
 } from "@/components/ui";
-
-interface ChargebackRow {
-  id: string;
-  amountCents: number;
-  chargebackDate: string;
-  deductionYear: number;
-  deductionMonth: number;
-  status: string;
-  reason: string;
-  reference: string | null;
-  employee: { id: string; name: string; state: string | null; employeeNumber: string };
-}
 
 interface SalaryRecord extends EditableSalaryRecord {
   isDraft?: boolean;
@@ -157,7 +145,6 @@ export default function SalariesPage() {
   const [search, setSearch] = React.useState("");
   const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
   const [chargebackOpen, setChargebackOpen] = React.useState(false);
-  const [chargebacks, setChargebacks] = React.useState<ChargebackRow[]>([]);
   const [chargebackEmployees, setChargebackEmployees] = React.useState<ChargebackEmployeeOption[]>([]);
   const [uploadOpen, setUploadOpen] = React.useState(false);
   const [manualOpen, setManualOpen] = React.useState(false);
@@ -167,8 +154,10 @@ export default function SalariesPage() {
   const [selectedSalaryIds, setSelectedSalaryIds] = React.useState<string[]>([]);
   const [draftStoreOverrides, setDraftStoreOverrides] = React.useState<Record<string, string>>({});
 
-  const canImport = hasPermission(user, PERMISSIONS.SALARY_IMPORT);
-  const canEdit = canImport || hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
+  const canImport = hasSalaryPermission(user, "import");
+  const canCreate = hasSalaryPermission(user, "create") || hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
+  const canEdit = hasSalaryPermission(user, "edit") || hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
+  const canChargeback = hasSalaryPermission(user, "chargeback") || hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
   const canManageEmployees = hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE);
   const canPay = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
 
@@ -202,33 +191,6 @@ export default function SalariesPage() {
       .then((rows) => setChargebackEmployees(rows.map((row) => ({ id: row.id, name: row.name, state: row.state ?? null, employeeNumber: row.employeeNumber }))))
       .catch(() => setChargebackEmployees([]));
   }, [companyId]);
-
-  const loadChargebacks = React.useCallback(async () => {
-    if (!companyId || !filtersReady) return;
-    try {
-      setChargebacks(await api.get<ChargebackRow[]>(`/api/chargebacks${queryString({ companyId, year: year || undefined, month: month || undefined })}`));
-    } catch {
-      setChargebacks([]);
-    }
-  }, [companyId, filtersReady, year, month]);
-
-  React.useEffect(() => {
-    void loadChargebacks();
-  }, [loadChargebacks]);
-
-  React.useEffect(() => {
-    if (refreshKey > 0) void loadChargebacks();
-  }, [refreshKey, loadChargebacks]);
-
-  const updateChargeback = async (id: string, status: string) => {
-    try {
-      await api.patch(`/api/chargebacks/${id}`, { status });
-      toast.success(status === "APPROVED" ? "Chargeback approved" : "Chargeback reversed");
-      await loadChargebacks();
-    } catch (err) {
-      toast.error(formatApiError(err));
-    }
-  };
 
   const load = React.useCallback(async () => {
     if (!companyId || !filtersReady) return;
@@ -383,6 +345,20 @@ export default function SalariesPage() {
     }
   };
 
+  const saveEmployeeStores = async (employeeId: string, nextStoreIds: string[]) => {
+    try {
+      await api.patch(`/api/employees/${employeeId}`, {
+        storeId: nextStoreIds[0] ?? null,
+        storeIds: nextStoreIds,
+      });
+      toast.success("Employee stores updated");
+      await load();
+    } catch (err) {
+      toast.error(formatApiError(err));
+      throw err;
+    }
+  };
+
   const openSalaryPayments = (salaryIds: string[]) => {
     const payableIds = (data?.records ?? [])
       .filter((row) => salaryIds.includes(row.id) && salaryRowSelectable(row) && row.payable)
@@ -400,17 +376,23 @@ export default function SalariesPage() {
       <PageHeader
         title="Salaries"
         actions={
-          canImport ? (
+          canImport || canChargeback || canCreate ? (
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" onClick={() => setUploadOpen(true)}>
-                <Upload className="h-4 w-4" strokeWidth={1.5} /> Upload sheet
-              </Button>
-              <Button variant="secondary" onClick={() => setChargebackOpen(true)}>
-                <Plus className="h-4 w-4" strokeWidth={1.5} /> Add chargeback
-              </Button>
-              <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
-                <Plus className="h-4 w-4" strokeWidth={1.5} /> Add salary
-              </Button>
+              {canImport && (
+                <Button variant="secondary" onClick={() => setUploadOpen(true)}>
+                  <Upload className="h-4 w-4" strokeWidth={1.5} /> Upload sheet
+                </Button>
+              )}
+              {canChargeback && (
+                <Button variant="secondary" onClick={() => setChargebackOpen(true)}>
+                  <Plus className="h-4 w-4" strokeWidth={1.5} /> Add chargeback
+                </Button>
+              )}
+              {canCreate && (
+                <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
+                  <Plus className="h-4 w-4" strokeWidth={1.5} /> Add salary
+                </Button>
+              )}
             </div>
           ) : undefined
         }
@@ -419,63 +401,40 @@ export default function SalariesPage() {
       {error && <Alert tone="error" className="mb-4">{error}</Alert>}
 
       {data && (
-        <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5">
-          <StatCard label="Salary records" value={data.overview.records} />
-          <StatCard label="Import batches" value={data.overview.imports} />
-          <StatCard label="Total net salary" value={<Money cents={data.overview.totalNetSalaryCents} />} />
-          <StatCard label="Recorded paid" value={<Money cents={data.overview.paidCents ?? 0} />} tone="success" />
-          <StatCard label="Remaining" value={<Money cents={data.overview.remainingCents ?? 0} />} tone="warning" />
+        <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
+          <StatCard
+            label="Salary records"
+            value={data.overview.records}
+            active={status === ""}
+            onClick={() => setStatus("")}
+          />
+          <StatCard
+            label="Import batches"
+            value={data.overview.imports}
+            onClick={() => document.getElementById("salary-import-history")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          />
+          <StatCard
+            label="Total net salary"
+            value={<Money cents={data.overview.totalNetSalaryCents} />}
+            active={status === ""}
+            onClick={() => setStatus("")}
+          />
+          <StatCard
+            label="Recorded paid"
+            value={<Money cents={data.overview.paidCents ?? 0} />}
+            tone="success"
+            active={status === "PAID"}
+            onClick={() => setStatus((cur) => (cur === "PAID" ? "" : "PAID"))}
+          />
+          <StatCard
+            label="Remaining"
+            value={<Money cents={data.overview.remainingCents ?? 0} />}
+            tone="warning"
+            active={status === "PENDING"}
+            onClick={() => setStatus((cur) => (cur === "PENDING" ? "" : "PENDING"))}
+          />
         </div>
       )}
-
-      <Card className="mb-6 overflow-hidden">
-        <CardHeader title="Employee chargebacks" />
-        {chargebacks.length === 0 ? (
-          <EmptyState title="No chargebacks for this period" />
-        ) : (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Employee</Th>
-                <Th>State</Th>
-                <Th>Deduction period</Th>
-                <Th align="right">Amount</Th>
-                <Th>Status</Th>
-                <Th align="right" className="w-16">Actions</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {chargebacks.map((row) => (
-                <tr key={row.id}>
-                  <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
-                  <Td className="whitespace-nowrap text-xs text-muted-foreground">{row.employee.state ?? "—"}</Td>
-                  <Td className="whitespace-nowrap text-xs text-muted-foreground">
-                    {MONTH_NAMES[row.deductionMonth - 1]} {row.deductionYear}
-                  </Td>
-                  <Td align="right" className="whitespace-nowrap text-xs tabular-nums">{formatCents(row.amountCents)}</Td>
-                  <Td className="whitespace-nowrap"><StatusBadge status={row.status} /></Td>
-                  <Td align="right">
-                    {row.status === "PENDING" || row.status === "APPROVED" ? (
-                      <RowActions label={`Open actions for ${row.employee.name} chargeback`}>
-                        <DropdownMenuLabel>Chargeback actions</DropdownMenuLabel>
-                        <DropdownMenuSeparator />
-                        {row.status === "PENDING" && (
-                          <DropdownMenuItem onSelect={() => void updateChargeback(row.id, "APPROVED")}>Approve chargeback</DropdownMenuItem>
-                        )}
-                        {row.status === "APPROVED" && (
-                          <DropdownMenuItem onSelect={() => void updateChargeback(row.id, "REVERSED")}>Reverse chargeback</DropdownMenuItem>
-                        )}
-                      </RowActions>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    )}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
 
       <Card className="mb-6 overflow-hidden">
         <CardHeader title="Salary records" />
@@ -483,7 +442,26 @@ export default function SalariesPage() {
           <LoadingBlock />
         ) : (
           <Table
+            tableKey="salaries"
             className="min-w-[1320px]"
+            empty={
+              !data || data.records.length === 0 ? (
+                <EmptyState
+                  title={hasFilters ? "No salary records match these filters" : "No salary records"}
+                  action={
+                    hasFilters ? (
+                      <Button variant="secondary" onClick={clearFilters}>
+                        Clear filters
+                      </Button>
+                    ) : canImport ? (
+                      <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
+                        Add salary
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : undefined
+            }
             toolbar={
               <>
                 {selectedSalaryIds.length > 0 && (
@@ -569,27 +547,9 @@ export default function SalariesPage() {
                 {(canPay || canEdit) && <Th align="right" className="w-16">Actions</Th>}
               </tr>
             </thead>
-            <tbody>
-              {!data || data.records.length === 0 ? (
-                <tr>
-                  <td colSpan={15 + (canPay ? 1 : 0) + (canPay || canEdit ? 1 : 0)} className="p-0">
-                    <EmptyState
-                      title={hasFilters ? "No salary records match these filters" : "No salary records"}
-                      action={
-                        hasFilters ? (
-                          <Button variant="secondary" onClick={clearFilters}>
-                            Clear filters
-                          </Button>
-                        ) : canImport ? (
-                          <Button onClick={() => { setEditRecord(null); setManualOpen(true); }}>
-                            Add salary
-                          </Button>
-                        ) : undefined
-                      }
-                    />
-                  </td>
-                </tr>
-              ) : data.records.map((row) => {
+            {data && data.records.length > 0 && (
+              <tbody>
+                {data.records.map((row) => {
                 const unpaid = row.payable && row.payable.paidCents < row.payable.totalAmountCents && row.status !== "CANCELLED" && row.payable.paymentStatus !== "REVERSED" && row.payable.verifiedCents === 0;
                 const paymentStatus = row.status === "CANCELLED"
                   ? "CANCELLED"
@@ -638,11 +598,12 @@ export default function SalariesPage() {
                         history={row.employee.storeHistory ?? []}
                         allStores={stores}
                         selectedStoreId={chosenStore.id}
-                        mode="single"
+                        mode={canManageEmployees ? "both" : "single"}
                         editable={salaryStoreEditable(row)}
                         lockedReason={row.payable && row.payable.paidCents > 0 ? "Paid salary records stay on their original store." : undefined}
                         ariaLabel={`Store for ${row.employee.name} salary`}
                         onSelectSingle={(value) => saveSalaryStore(row, value)}
+                        onSaveMultiple={canManageEmployees ? (nextIds) => saveEmployeeStores(row.employee.id, nextIds) : undefined}
                       />
                     </Td>
                     <Td className="whitespace-nowrap text-xs text-muted-foreground">
@@ -707,13 +668,14 @@ export default function SalariesPage() {
                     )}
                   </tr>
                 );
-              })}
-            </tbody>
+                })}
+              </tbody>
+            )}
           </Table>
         )}
       </Card>
 
-      <Card className="overflow-hidden">
+      <Card id="salary-import-history" className="overflow-hidden">
         <CardHeader title="Import history" />
         {!data || data.imports.length === 0 ? (
           <EmptyState title="No imports yet" />
@@ -767,7 +729,7 @@ export default function SalariesPage() {
         open={chargebackOpen}
         onClose={() => setChargebackOpen(false)}
         onDone={() => {
-          void loadChargebacks();
+          void load();
         }}
         companyId={companyId}
         employees={chargebackEmployees}

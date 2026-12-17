@@ -4,6 +4,14 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Add custom roles, per-category/per-action permissions (`Rent`, `Electricity`, `Internet`, `Salaries`, `Cash`), optional per-user overrides, and table column-level visibility permissions in **Users & access**.
+- Add signed-in `Employee` portal accounts scoped to **Cash management** (assigned stores) and **Profile & details** (contact, payment/bank/Zelle info, encrypted documents, and own salary history), and move **Employee links** management from **Employees** into **Cash management**.
+- Remove the standalone `Employee chargebacks` summary card on **Salaries**, add interactive KPI cards across **Dashboard**, **Reports**, **Cash**, **Supplies**, **Expenses**, **Salaries**, **Payments**, **Bank accounts**, **Statements**, **Match payments**, **Stores**, and **Employees**, and refine report accuracy and modal/popover/card motion.
+- Disable automatic December rent generation on **Rent** page load and clean up unrequested auto-created December rent drafts.
+
+- Enable multi-store employee assignment from the Salaries Store column, fix store popover click-vs-hover closing and draft checkbox resets, and support multi-store selection when adding employees.
+- Fix tab navigation alignment and mobile single-row horizontal scrolling, center table empty states within the visible card viewport on desktop and mobile, hide redundant empty column-picker toolbars on simple tables, unify Cash management page header and filter bar layout, balance multi-card KPI grids on mobile, and align header action hierarchies, modal footers, Settings controls, and Reconciliation filter toolbars.
+
 - Replace the day-by-day calendar picker on Salaries with `1st – 15th` and `16th – month end` pay term selectors, align salary KPIs and Dashboard monthly totals, add multi-store employee assignment and dot/hover store history across Salaries, Employees, and Stores, and fix UI radius, topbar, filter bar, and card grid alignment across desktop and mobile views.
 
 - Bundle the PDF parser worker inside the standalone server build, restore bank account listings for accounts without notes, and resolve stale statement-coverage exceptions when matches are found.
@@ -114,6 +122,24 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
 - Enhance uploaded salary and entity spreadsheets with OpenAI resolution, address matching, automatic period alignment, hourly rate detection in regular pay, and automatic creation of missing stores and employees during confirmed imports.
 - Handle blank merged cells, formula cells, trailing blank columns, and invalid workbook errors cleanly in Excel spreadsheet previews.
+
+## [1.5.7] - 2026-12-17
+
+### Added
+
+- Support custom permission roles, per-category expense permissions (`Rent`, `Electricity`, `Internet`, `Salaries`, `Cash`), optional per-user overrides, and column-level visibility controls across tables and APIs.
+- Support signed-in `Employee` accounts scoped to **Cash management** for assigned stores and **Profile & details** self-service (contact, payment/bank/Zelle settings, encrypted documents, and salary history), moving **Employee links** to **Cash management**.
+- Add interactive clickable KPI cards across **Stores**, **Employees**, **Expenses**, **Salaries**, **Payments**, **Cash management**, **Store supplies**, **Bank accounts**, **Statements**, **Match payments**, and **Reports**.
+
+### Changed
+
+- Remove the redundant `Employee chargebacks` summary card div on **Salaries** while keeping chargeback modals and table columns intact.
+- Add smooth GPU-composited modal, popover, tab, and interactive card transitions with `prefers-reduced-motion` and fine-pointer hover gating.
+
+### Fixed
+
+- Stop automatic page-load rent record creation on **Expenses** so unrequested December rent drafts do not reappear after period shifts.
+- Fix report expense-matrix urgency status for future unpaid bills and include multi-store assignments and non-cancelled/non-reversed records in store financial profiles.
 
 ## [1.5.6] - 2026-12-17
 

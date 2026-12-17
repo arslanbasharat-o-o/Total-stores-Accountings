@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { accessibleStoreFilter, canAccessStore, type AuthUser } from "@/lib/auth/access";
+import { accessibleStoreFilter, canAccessStore, canViewColumn, type AuthUser } from "@/lib/auth/access";
 import { ApiError } from "@/lib/errors";
 import { assertCompanyAccess } from "@/server/access";
 import { salaryPeriodDates, type SalaryPeriodIndex } from "@/lib/salary-periods";
@@ -399,7 +399,7 @@ export async function listSalaryRecords(
     }
   }
 
-  return [...mappedRecords, ...draftRows]
+  const rows = [...mappedRecords, ...draftRows]
     .sort((a, b) => {
       if (a.periodYear !== b.periodYear) return b.periodYear - a.periodYear;
       if (a.periodMonth !== b.periodMonth) return b.periodMonth - a.periodMonth;
@@ -409,6 +409,35 @@ export async function listSalaryRecords(
       return String(a.store.name).localeCompare(String(b.store.name));
     })
     .slice(0, 2000);
+
+  if (!user.allowedColumns || Object.keys(user.allowedColumns).length === 0) {
+    return rows;
+  }
+
+  const showRate = canViewColumn(user, "salaries", "Rate");
+  const showHours = canViewColumn(user, "salaries", "Hours");
+  const showRegular = canViewColumn(user, "salaries", "Regular");
+  const showOvertime = canViewColumn(user, "salaries", "Overtime");
+  const showBonus = canViewColumn(user, "salaries", "Bonus");
+  const showCommission = canViewColumn(user, "salaries", "Commission");
+  const showChargeback = canViewColumn(user, "salaries", "Chargeback");
+  const showDeductions = canViewColumn(user, "salaries", "Deductions");
+  const showNet = canViewColumn(user, "salaries", "Net payable");
+
+  return rows.map((row) => ({
+    ...row,
+    employee: showRate
+      ? row.employee
+      : { ...row.employee, fixedSalaryCents: null, hourlyRateCents: null },
+    workingHours: showHours ? row.workingHours : null,
+    regularCents: showRegular ? row.regularCents : null,
+    overtimeCents: showOvertime ? row.overtimeCents : null,
+    bonusCents: showBonus ? row.bonusCents : null,
+    commissionCents: showCommission ? row.commissionCents : null,
+    chargebackCents: showChargeback ? row.chargebackCents : null,
+    deductionsCents: showDeductions ? row.deductionsCents : null,
+    netSalaryCents: showNet ? row.netSalaryCents : 0,
+  }));
 }
 
 function salaryPeriods(filters: { year?: number; month?: number; from?: Date; to?: Date; periodIndex?: number }) {

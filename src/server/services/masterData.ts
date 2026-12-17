@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
-import { canAccessStore, hasPermission, type AuthUser } from "@/lib/auth/access";
+import { canAccessStore, canViewColumn, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { parseDateOnly, toDateInput } from "@/lib/dates";
 import { assertBankAccountAccess, assertCompanyAccess, assertStoreAccess } from "@/server/access";
@@ -622,6 +622,12 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
     orderBy: [{ status: "asc" }, { name: "asc" }],
   });
   const canViewSensitive = hasPermission(user, PERMISSIONS.EMPLOYEE_SENSITIVE_MANAGE);
+  const canViewPayCol = canViewColumn(user, "employees", "Rate / salary");
+  const canViewBankCol = canViewColumn(user, "employees", "Bank");
+  const canViewAccountCol = canViewColumn(user, "employees", "Account");
+  const canViewDocsCol = canViewColumn(user, "employees", "Documents");
+  const canViewEmailCol = canViewColumn(user, "employees", "Email");
+  const canViewPhoneCol = canViewColumn(user, "employees", "Phone");
   return employees.map((employee) => {
     const {
       employeeNumber,
@@ -651,27 +657,35 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
       effectiveTo: assignment.effectiveTo,
       isCurrent: assignment.effectiveTo === null,
     }));
-    return {
+    const maskedEmployee = {
       ...publicEmployee,
+      ...(canViewEmailCol ? {} : { email: null }),
+      ...(canViewPhoneCol ? {} : { phone: null }),
+      ...(canViewPayCol ? {} : { fixedSalaryCents: null, hourlyRateCents: null }),
+      ...(canViewBankCol ? {} : { bankName: null }),
+      ...(canViewAccountCol ? {} : { bankAccountLast4: null, payrollRef: null }),
+    };
+    return {
+      ...maskedEmployee,
       assignedStores: [...activeById.values()],
       storeHistory,
       ...(canViewSensitive ? {
         ssn: decryptPrivateField(ssnEncrypted, "employee:" + employeeNumber + ":ssn"),
         dateOfBirth: decryptPrivateField(dateOfBirthEncrypted, "employee:" + employeeNumber + ":date-of-birth"),
-        bankAccount: decryptPrivateField(bankAccountEncrypted, "employee:" + employeeNumber + ":bank-account"),
-        bankRouting: decryptPrivateField(bankRoutingEncrypted, "employee:" + employeeNumber + ":bank-routing"),
+        bankAccount: canViewAccountCol ? decryptPrivateField(bankAccountEncrypted, "employee:" + employeeNumber + ":bank-account") : null,
+        bankRouting: canViewAccountCol ? decryptPrivateField(bankRoutingEncrypted, "employee:" + employeeNumber + ":bank-routing") : null,
         driverLicenseNumber: decryptPrivateField(driverLicenseEncrypted, "employee:" + employeeNumber + ":driver-license"),
-        zelleDetails: decryptPrivateField(zelleDetailsEncrypted, "employee:" + employeeNumber + ":zelle-details"),
+        zelleDetails: canViewAccountCol ? decryptPrivateField(zelleDetailsEncrypted, "employee:" + employeeNumber + ":zelle-details") : null,
         bankVerification,
-        documents,
+        documents: canViewDocsCol ? documents : [],
       } : {}),
       privateDataPresent: {
         ssn: Boolean(ssnEncrypted),
         dateOfBirth: Boolean(dateOfBirthEncrypted),
-        bankAccount: Boolean(bankAccountEncrypted),
-        bankRouting: Boolean(bankRoutingEncrypted),
+        bankAccount: canViewAccountCol && Boolean(bankAccountEncrypted),
+        bankRouting: canViewAccountCol && Boolean(bankRoutingEncrypted),
         driverLicenseNumber: Boolean(driverLicenseEncrypted),
-        zelleDetails: Boolean(zelleDetailsEncrypted),
+        zelleDetails: canViewAccountCol && Boolean(zelleDetailsEncrypted),
       },
     };
   });

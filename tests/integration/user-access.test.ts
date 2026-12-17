@@ -35,7 +35,15 @@ describe("workspace user access", () => {
     const result = await listManagedUsers(fixture.users.admin.auth, fixture.companyId);
     expect(result.users.map(({ id }) => id)).toContain(created.id);
     expect(result.stores).toHaveLength(2);
-    expect(result.roles.map((r) => r.key).sort()).toEqual(["ACCOUNTANT", "FINANCE_MANAGER", "SUPER_ADMIN"]);
+    expect(result.roles.map((r) => r.key).sort()).toEqual([
+      "ACCOUNTANT",
+      "AUDITOR",
+      "EMPLOYEE",
+      "FINANCE_MANAGER",
+      "STORE_MANAGER",
+      "SUPER_ADMIN",
+      "SUPPLY_REQUESTER",
+    ]);
   });
 
   it("updates store scope and revokes existing sessions", async () => {

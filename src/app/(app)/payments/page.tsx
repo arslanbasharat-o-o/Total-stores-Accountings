@@ -185,6 +185,24 @@ export default function PaymentsPage() {
   const canEditPayables = hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
 
   React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlTab = params.get("tab");
+    const urlUnreconciled = params.get("unreconciled");
+    const urlState = params.get("state");
+    if (urlTab === "recorded" || urlTab === "to-pay") {
+      setActiveView(urlTab);
+    }
+    if (urlUnreconciled === "true") {
+      setActiveView("recorded");
+      setUnreconciled(true);
+    }
+    if (urlState) {
+      setActiveView("recorded");
+      setState(urlState);
+    }
+  }, [setActiveView, setState, setUnreconciled]);
+
+  React.useEffect(() => {
     if (!canViewPayables && activeView === "to-pay") setActiveView("recorded");
   }, [activeView, canViewPayables, setActiveView]);
 
@@ -534,10 +552,32 @@ export default function PaymentsPage() {
         <>
           {openBillsData && (
             <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-              <StatCard label="Expenses in view" value={openBillsData.total} />
-              <StatCard label="Remaining" value={<Money cents={openBillsData.totals?.outstanding ?? openBills.reduce((sum, row) => sum + row.outstandingCents, 0)} />} />
-              <StatCard label="Waiting for amount" value={openBills.filter((row) => !row.hasAmount).length} tone="warning" />
-              <StatCard label="Overdue" value={openBills.filter((row) => row.status === "OVERDUE").length} tone="danger" />
+              <StatCard
+                label="Expenses in view"
+                value={openBillsData.total}
+                active={!payableStatus}
+                onClick={() => setPayableStatus("")}
+              />
+              <StatCard
+                label="Remaining"
+                value={<Money cents={openBillsData.totals?.outstanding ?? openBills.reduce((sum, row) => sum + row.outstandingCents, 0)} />}
+                active={!payableStatus}
+                onClick={() => setPayableStatus("")}
+              />
+              <StatCard
+                label="Waiting for amount"
+                value={openBills.filter((row) => !row.hasAmount).length}
+                tone="warning"
+                active={payableStatus === "AWAITING_AMOUNT"}
+                onClick={() => setPayableStatus((c) => (c === "AWAITING_AMOUNT" ? "" : "AWAITING_AMOUNT"))}
+              />
+              <StatCard
+                label="Overdue"
+                value={openBills.filter((row) => row.status === "OVERDUE").length}
+                tone="danger"
+                active={payableStatus === "OVERDUE"}
+                onClick={() => setPayableStatus((c) => (c === "OVERDUE" ? "" : "OVERDUE"))}
+              />
             </div>
           )}
 
@@ -550,6 +590,14 @@ export default function PaymentsPage() {
               <LoadingBlock />
             ) : (
               <Table
+                empty={
+                  openBills.length === 0 ? (
+                    <EmptyState
+                      title={hasPayableFilters ? "No expenses match these filters" : "No expenses are waiting to be paid"}
+                      action={hasPayableFilters ? <Button variant="secondary" onClick={clearPayableFilters}>Clear filters</Button> : undefined}
+                    />
+                  ) : undefined
+                }
                 toolbar={
                   <FilterBar active={hasPayableFilters} onClear={clearPayableFilters}>
                     <FilterSearch
@@ -615,17 +663,9 @@ export default function PaymentsPage() {
                     <Th align="right" className="w-16">Actions</Th>
                   </tr>
                 </thead>
-                <tbody>
-                  {openBills.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} className="p-0">
-                        <EmptyState
-                          title={hasPayableFilters ? "No expenses match these filters" : "No expenses are waiting to be paid"}
-                          action={hasPayableFilters ? <Button variant="secondary" onClick={clearPayableFilters}>Clear filters</Button> : undefined}
-                        />
-                      </td>
-                    </tr>
-                  ) : openBills.map((bill) => (
+                {openBills.length > 0 && (
+                  <tbody>
+                    {openBills.map((bill) => (
                     <tr key={bill.id} className="hover:bg-muted/40">
                       <Td className="whitespace-nowrap text-xs font-medium text-foreground">{bill.storeName}</Td>
                       <Td>
@@ -659,7 +699,8 @@ export default function PaymentsPage() {
                       </Td>
                     </tr>
                   ))}
-                </tbody>
+                  </tbody>
+                )}
               </Table>
             )}
           </Card>
@@ -668,10 +709,38 @@ export default function PaymentsPage() {
         <>
           {data && (
             <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-              <StatCard label="Payments in view" value={data.total} />
-              <StatCard label="Recorded value" value={<Money cents={totalRecorded} />} />
-              <StatCard label="Confirmed" value={<Money cents={totalVerified} />} tone="success" />
-              <StatCard label="Waiting for bank" value={<Money cents={totalWaiting} />} tone="warning" />
+              <StatCard
+                label="Payments in view"
+                value={data.total}
+                active={!state && !unreconciled}
+                onClick={() => { setState(""); setUnreconciled(false); }}
+              />
+              <StatCard
+                label="Recorded value"
+                value={<Money cents={totalRecorded} />}
+                active={!state && !unreconciled}
+                onClick={() => { setState(""); setUnreconciled(false); }}
+              />
+              <StatCard
+                label="Confirmed"
+                value={<Money cents={totalVerified} />}
+                tone="success"
+                active={state === "APPROVED" && !unreconciled}
+                onClick={() => {
+                  setUnreconciled(false);
+                  setState((c) => (c === "APPROVED" ? "" : "APPROVED"));
+                }}
+              />
+              <StatCard
+                label="Waiting for bank"
+                value={<Money cents={totalWaiting} />}
+                tone="warning"
+                active={unreconciled}
+                onClick={() => {
+                  setState("");
+                  setUnreconciled((c) => !c);
+                }}
+              />
             </div>
           )}
 
@@ -682,6 +751,7 @@ export default function PaymentsPage() {
               <>
                 <DataTable
                   ariaLabel="Recorded payments"
+                  tableKey="payments"
                   data={data?.rows ?? []}
                   columns={columns}
                   stickyHeader

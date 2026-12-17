@@ -419,19 +419,46 @@ function ReportTable({ children, className }: { children: React.ReactNode; class
 }
 
 function PayablesTab({ data }: { data: PayablesReport | null; }) {
+  const [statusFilter, setStatusFilter] = React.useState<"" | "PAID" | "BANK_VERIFIED" | "UNPAID">("");
   if (!data) return <EmptyState title="Report data is not available" />;
+  const visibleRows = data.rows.filter((row) => {
+    if (!statusFilter) return true;
+    if (statusFilter === "PAID") return row.paidCents > 0;
+    if (statusFilter === "BANK_VERIFIED") return row.status === "BANK_VERIFIED" || row.verifiedCents + row.cashVerifiedCents >= row.totalAmountCents;
+    return row.outstandingCents > 0;
+  });
   return (
     <>
-      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5">
-        <StatCard label="Expenses" value={data.summary.count} />
-        <StatCard label="Total" value={<Money cents={data.summary.total} />} />
-        <StatCard label="Recorded paid" value={<Money cents={data.summary.paid} />} />
-        <StatCard label="Confirmed in bank" value={<Money cents={data.summary.verified} />} tone="success" />
-        <StatCard label="Remaining" value={<Money cents={data.summary.outstanding} />} tone="warning" />
+      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
+        <StatCard label="Expenses" value={data.summary.count} active={!statusFilter} onClick={() => setStatusFilter("")} />
+        <StatCard label="Total" value={<Money cents={data.summary.total} />} active={!statusFilter} onClick={() => setStatusFilter("")} />
+        <StatCard
+          label="Recorded paid"
+          value={<Money cents={data.summary.paid} />}
+          active={statusFilter === "PAID"}
+          onClick={() => setStatusFilter((c) => (c === "PAID" ? "" : "PAID"))}
+        />
+        <StatCard
+          label="Confirmed in bank"
+          value={<Money cents={data.summary.verified} />}
+          tone="success"
+          active={statusFilter === "BANK_VERIFIED"}
+          onClick={() => setStatusFilter((c) => (c === "BANK_VERIFIED" ? "" : "BANK_VERIFIED"))}
+        />
+        <StatCard
+          label="Remaining"
+          value={<Money cents={data.summary.outstanding} />}
+          tone="warning"
+          active={statusFilter === "UNPAID"}
+          onClick={() => setStatusFilter((c) => (c === "UNPAID" ? "" : "UNPAID"))}
+        />
       </div>
       <Card className="overflow-hidden">
-        {data.rows.length === 0 ? (
-          <EmptyState title="No expenses for this period" />
+        {visibleRows.length === 0 ? (
+          <EmptyState
+            title={statusFilter ? "No expenses match this filter" : "No expenses for this period"}
+            action={statusFilter ? <Button variant="secondary" onClick={() => setStatusFilter("")}>Show all</Button> : undefined}
+          />
         ) : (
           <ReportTable className="min-w-[980px]">
             <thead>
@@ -485,21 +512,62 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
 }
 
 function AgingTab({ data }: { data: AgingReport | null; }) {
+  const [bucketFilter, setBucketFilter] = React.useState<string>("");
   if (!data) return <EmptyState title="Aging data is not available" />;
+  const visibleRows = bucketFilter
+    ? data.rows.filter((row) => (bucketFilter === "total" ? row.total > 0 : (row.buckets[bucketFilter] ?? 0) > 0))
+    : data.rows;
   return (
     <>
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-6">
-        <StatCard label="Not due" value={<Money cents={data.totals.NOT_DUE ?? 0} />} />
-        <StatCard label="1–30 days" value={<Money cents={data.totals["1_30"] ?? 0} />} tone="warning" />
-        <StatCard label="31–60 days" value={<Money cents={data.totals["31_60"] ?? 0} />} tone="warning" />
-        <StatCard label="61–90 days" value={<Money cents={data.totals["61_90"] ?? 0} />} tone="danger" />
-        <StatCard label="Over 90 days" value={<Money cents={data.totals.OVER_90 ?? 0} />} tone="danger" />
-        <StatCard label="Total unpaid" value={<Money cents={data.totals.total ?? 0} />} />
+        <StatCard
+          label="Not due"
+          value={<Money cents={data.totals.NOT_DUE ?? 0} />}
+          active={bucketFilter === "NOT_DUE"}
+          onClick={() => setBucketFilter((c) => (c === "NOT_DUE" ? "" : "NOT_DUE"))}
+        />
+        <StatCard
+          label="1–30 days"
+          value={<Money cents={data.totals["1_30"] ?? 0} />}
+          tone="warning"
+          active={bucketFilter === "1_30"}
+          onClick={() => setBucketFilter((c) => (c === "1_30" ? "" : "1_30"))}
+        />
+        <StatCard
+          label="31–60 days"
+          value={<Money cents={data.totals["31_60"] ?? 0} />}
+          tone="warning"
+          active={bucketFilter === "31_60"}
+          onClick={() => setBucketFilter((c) => (c === "31_60" ? "" : "31_60"))}
+        />
+        <StatCard
+          label="61–90 days"
+          value={<Money cents={data.totals["61_90"] ?? 0} />}
+          tone="danger"
+          active={bucketFilter === "61_90"}
+          onClick={() => setBucketFilter((c) => (c === "61_90" ? "" : "61_90"))}
+        />
+        <StatCard
+          label="Over 90 days"
+          value={<Money cents={data.totals.OVER_90 ?? 0} />}
+          tone="danger"
+          active={bucketFilter === "OVER_90"}
+          onClick={() => setBucketFilter((c) => (c === "OVER_90" ? "" : "OVER_90"))}
+        />
+        <StatCard
+          label="Total unpaid"
+          value={<Money cents={data.totals.total ?? 0} />}
+          active={!bucketFilter}
+          onClick={() => setBucketFilter("")}
+        />
       </div>
       <Card className="overflow-hidden">
         <CardHeader title="Past due by store" />
-        {data.rows.length === 0 ? (
-          <EmptyState title="Nothing is unpaid" />
+        {visibleRows.length === 0 ? (
+          <EmptyState
+            title={bucketFilter ? "No stores in this past-due bucket" : "Nothing is unpaid"}
+            action={bucketFilter ? <Button variant="secondary" onClick={() => setBucketFilter("")}>Show all buckets</Button> : undefined}
+          />
         ) : (
           <ReportTable className="min-w-[720px]">
             <thead>
@@ -514,7 +582,7 @@ function AgingTab({ data }: { data: AgingReport | null; }) {
               </tr>
             </thead>
             <tbody>
-              {data.rows.map((row, index) => (
+              {visibleRows.map((row, index) => (
                 <tr key={`${row.storeName}-${index}`} className="hover:bg-muted/40">
                   <Td>
                     <span className="text-xs font-medium text-foreground">{row.storeName}</span>
@@ -547,20 +615,47 @@ function AgingTab({ data }: { data: AgingReport | null; }) {
 }
 
 function MatrixTab({ data }: { data: MatrixReport | null; }) {
+  const [matrixFilter, setMatrixFilter] = React.useState<"" | "PAID" | "VERIFIED" | "OUTSTANDING">("");
   if (!data) return <EmptyState title="Expense data is not available" />;
+  const visibleRows = data.rows.filter((row) => {
+    if (!matrixFilter) return true;
+    if (matrixFilter === "PAID") return row.totals.paid > 0;
+    if (matrixFilter === "VERIFIED") return row.totals.verified > 0;
+    return row.totals.outstanding > 0;
+  });
   return (
     <>
-      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5">
-        <StatCard label="Period" value={data.period.label} />
-        <StatCard label="Total expenses" value={<Money cents={data.grand.total} />} />
-        <StatCard label="Recorded paid" value={<Money cents={data.grand.paid} />} />
-        <StatCard label="Confirmed in bank" value={<Money cents={data.grand.verified} />} tone="success" />
-        <StatCard label="Remaining" value={<Money cents={data.grand.outstanding} />} tone="warning" />
+      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
+        <StatCard label="Period" value={data.period.label} active={!matrixFilter} onClick={() => setMatrixFilter("")} />
+        <StatCard label="Total expenses" value={<Money cents={data.grand.total} />} active={!matrixFilter} onClick={() => setMatrixFilter("")} />
+        <StatCard
+          label="Recorded paid"
+          value={<Money cents={data.grand.paid} />}
+          active={matrixFilter === "PAID"}
+          onClick={() => setMatrixFilter((c) => (c === "PAID" ? "" : "PAID"))}
+        />
+        <StatCard
+          label="Confirmed in bank"
+          value={<Money cents={data.grand.verified} />}
+          tone="success"
+          active={matrixFilter === "VERIFIED"}
+          onClick={() => setMatrixFilter((c) => (c === "VERIFIED" ? "" : "VERIFIED"))}
+        />
+        <StatCard
+          label="Remaining"
+          value={<Money cents={data.grand.outstanding} />}
+          tone="warning"
+          active={matrixFilter === "OUTSTANDING"}
+          onClick={() => setMatrixFilter((c) => (c === "OUTSTANDING" ? "" : "OUTSTANDING"))}
+        />
       </div>
       <Card className="overflow-hidden">
         <CardHeader title="Expenses by store and category" />
-        {data.rows.length === 0 ? (
-          <EmptyState title="No expenses for this period" />
+        {visibleRows.length === 0 ? (
+          <EmptyState
+            title={matrixFilter ? "No stores match this filter" : "No expenses for this period"}
+            action={matrixFilter ? <Button variant="secondary" onClick={() => setMatrixFilter("")}>Show all stores</Button> : undefined}
+          />
         ) : (
           <ReportTable className="min-w-[720px]">
             <thead>
@@ -644,14 +739,29 @@ function StoreTab({ data }: { data: StoreProfile | null; }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        <StatCard label="Remaining" value={<Money cents={data.summary.outstandingCents} />} tone="warning" />
+        <StatCard
+          label="Remaining"
+          value={<Money cents={data.summary.outstandingCents} />}
+          tone="warning"
+          href={`/payables?storeId=${encodeURIComponent(data.store.id)}&status=UNPAID&all=1`}
+        />
         <StatCard
           label="Overdue"
           value={<Money cents={data.summary.overdueCents} />}
           tone="danger"
+          href={`/payables?storeId=${encodeURIComponent(data.store.id)}&status=OVERDUE&all=1`}
         />
-        <StatCard label="Confirmed in bank" value={<Money cents={data.summary.verifiedCents} />} tone="success" />
-        <StatCard label="Expenses" value={data.summary.payableCount} />
+        <StatCard
+          label="Confirmed in bank"
+          value={<Money cents={data.summary.verifiedCents} />}
+          tone="success"
+          href={`/payables?storeId=${encodeURIComponent(data.store.id)}&status=BANK_VERIFIED&all=1`}
+        />
+        <StatCard
+          label="Expenses"
+          value={data.summary.payableCount}
+          href={`/payables?storeId=${encodeURIComponent(data.store.id)}&all=1`}
+        />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">

@@ -25,7 +25,7 @@ export function FilterBar({
       role="group"
       aria-label="Filters"
       className={cn(
-        "inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-border bg-card px-2 py-1 shadow-neu sm:rounded-full",
+        "inline-flex w-full max-w-full flex-wrap items-center gap-1 rounded-xl border border-border bg-card px-2 py-1.5 shadow-neu sm:w-auto sm:rounded-full sm:py-1",
         className,
       )}
     >
@@ -62,7 +62,7 @@ export function FilterSearch({
   className?: string;
 }) {
   return (
-    <div className={cn("relative min-w-0", className)}>
+    <div className={cn("relative w-full min-w-0 sm:w-auto", className)}>
       <Search
         className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
         strokeWidth={1.75}
@@ -73,7 +73,7 @@ export function FilterSearch({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         aria-label={ariaLabel}
-        className="h-8 w-44 rounded-full border-0 bg-transparent pl-8 pr-2 text-xs shadow-none focus:bg-muted/40 focus:ring-0 sm:w-48 sm:text-xs"
+        className="h-8 w-full rounded-full border-0 bg-transparent pl-8 pr-2 text-xs shadow-none focus:bg-muted/40 focus:ring-0 sm:w-48 sm:text-xs"
       />
     </div>
   );

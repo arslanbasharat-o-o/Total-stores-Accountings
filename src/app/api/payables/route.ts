@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, readJson, searchParams, intParam, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
-import { hasPermission } from "@/lib/auth/access";
+import { hasAnyPayablePermission, hasPermission } from "@/lib/auth/access";
 import { parseDateInput, resolveDateBounds } from "@/lib/dates";
 import { formatStoreAddress } from "@/lib/address";
 import { isUSState } from "@/lib/us-states";
@@ -13,7 +13,10 @@ import { listPayables } from "@/server/services/payablesQuery";
 export const runtime = "nodejs";
 
 export const GET = withApi(async (req: NextRequest) => {
-  const user = await requireApiUser(PERMISSIONS.PAYABLE_VIEW);
+  const user = await requireApiUser();
+  if (!hasAnyPayablePermission(user, "view") && !hasPermission(user, PERMISSIONS.PAYMENT_VIEW)) {
+    throw new ApiError(403, "You do not have permission to view payables", "forbidden");
+  }
   const params = searchParams(req);
   if (!params.companyId) throw new ApiError(400, "companyId is required", "invalid");
   const { from, to } = resolveDateBounds(params.from, params.to);
@@ -39,8 +42,8 @@ export const GET = withApi(async (req: NextRequest) => {
 });
 
 export const POST = withApi(async (req: NextRequest) => {
-  const user = await requireApiUser(PERMISSIONS.PAYABLE_VIEW);
-  if (!hasPermission(user, PERMISSIONS.PAYABLE_CREATE) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
+  const user = await requireApiUser();
+  if (!hasAnyPayablePermission(user, "create") && !hasAnyPayablePermission(user, "edit")) {
     throw new ApiError(403, "You do not have permission to create payables", "forbidden");
   }
   const body = await readJson<Record<string, unknown>>(req);

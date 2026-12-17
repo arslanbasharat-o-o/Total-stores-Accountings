@@ -429,6 +429,22 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
       <Card className="overflow-hidden">
         <CardHeader title="Recurring schedules" />
         <Table
+          empty={
+            filteredRows.length === 0 ? (
+              <EmptyState
+                title={hasFilters ? "No schedules match these filters" : "No recurring schedules"}
+                action={
+                  hasFilters ? (
+                    <Button variant="secondary" onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  ) : canManage ? (
+                    <Button onClick={openCreate}>New schedule</Button>
+                  ) : undefined
+                }
+              />
+            ) : undefined
+          }
           toolbar={
             <FilterBar active={hasFilters} onClear={clearFilters}>
               <FilterSearch
@@ -475,25 +491,9 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
               <Th align="right" className="w-16">Actions</Th>
             </tr>
           </thead>
-          <tbody>
-            {filteredRows.length === 0 ? (
-              <tr>
-                <td colSpan={10} className="p-0">
-                  <EmptyState
-                    title={hasFilters ? "No schedules match these filters" : "No recurring schedules"}
-                    action={
-                      hasFilters ? (
-                        <Button variant="secondary" onClick={clearFilters}>
-                          Clear filters
-                        </Button>
-                      ) : canManage ? (
-                        <Button onClick={openCreate}>New schedule</Button>
-                      ) : undefined
-                    }
-                  />
-                </td>
-              </tr>
-            ) : filteredRows.map((row) => (
+          {filteredRows.length > 0 && (
+            <tbody>
+              {filteredRows.map((row) => (
               <tr key={row.id} className="hover:bg-muted/40">
                 <Td>
                   <span className="whitespace-nowrap text-xs font-medium text-foreground">{row.store.name}</span>
@@ -527,7 +527,8 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
                 </Td>
               </tr>
             ))}
-          </tbody>
+            </tbody>
+          )}
         </Table>
       </Card>
 

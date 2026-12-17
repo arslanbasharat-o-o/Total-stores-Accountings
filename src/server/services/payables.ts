@@ -2,7 +2,7 @@ import { Prisma, type Payable } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
-import { canAccessStore, hasPermission, type AuthUser } from "@/lib/auth/access";
+import { canAccessStore, hasAnyPayablePermission, hasCategoryPermission, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { dueDateFor, periodEnd, periodLabel, periodStart } from "@/lib/dates";
 import { assertCompanyAccess } from "@/server/access";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
@@ -178,7 +178,7 @@ export async function recalcPayable(tx: Tx, payableId: string): Promise<Payable>
 }
 
 export async function createPayable(user: AuthUser, input: CreatePayableInput, transaction?: Prisma.TransactionClient): Promise<Payable> {
-  if (!hasPermission(user, PERMISSIONS.PAYABLE_CREATE) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
+  if (!hasAnyPayablePermission(user, "create") && !hasAnyPayablePermission(user, "edit")) {
     throw new ApiError(403, "You do not have permission to create payables", "forbidden");
   }
   assertStore(user, input.storeId);
@@ -197,6 +197,9 @@ export async function createPayable(user: AuthUser, input: CreatePayableInput, t
   if (store.companyId !== input.companyId) throw new ApiError(400, "Store does not belong to company", "invalid");
   const category = await db.expenseCategory.findUnique({ where: { id: input.categoryId } });
   if (!category) throw new ApiError(404, "Expense category not found", "not_found");
+  if (!hasCategoryPermission(user, category.code, "create") && !hasCategoryPermission(user, category.code, "edit")) {
+    throw new ApiError(403, `You do not have permission to add ${category.name} expenses`, "forbidden");
+  }
   if (!category.active) throw new ApiError(409, "Inactive expense categories cannot be used", "inactive_category");
   if (input.vendorId) {
     const vendor = await db.vendor.findFirst({ where: { id: input.vendorId, companyId: input.companyId, active: true } });
@@ -281,9 +284,15 @@ export async function updatePayable(
   },
   reason?: string,
 ) {
-  if (!hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) throw new ApiError(403, "You do not have permission to edit payables", "forbidden");
-  const payable = await prisma.payable.findUnique({ where: { id: payableId } });
+  if (!hasAnyPayablePermission(user, "edit")) throw new ApiError(403, "You do not have permission to edit payables", "forbidden");
+  const payable = await prisma.payable.findUnique({
+    where: { id: payableId },
+    include: { category: { select: { code: true, name: true } } },
+  });
   if (!payable) throw new ApiError(404, "Payable not found", "not_found");
+  if (!hasCategoryPermission(user, payable.category.code, "edit")) {
+    throw new ApiError(403, `You do not have permission to edit ${payable.category.name} expenses`, "forbidden");
+  }
   assertPayableAccess(user, payable);
   if (payable.cancelledAt) throw new ApiError(409, "Cancelled payables cannot be edited", "cancelled");
   if (payable.verifiedCents > 0) {

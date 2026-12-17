@@ -40,7 +40,8 @@ describe("App navigation", () => {
   it("shows Store supplies to admins, store managers, and store supply users, and hides it from accountants", () => {
     expect(visibleHrefs(userWithRole(ROLE_KEYS.FINANCE_MANAGER))).toContain("/supplies");
     expect(visibleHrefs(userWithRole(ROLE_KEYS.STORE_MANAGER))).toContain("/supplies");
-    expect(visibleHrefs(userWithRole(ROLE_KEYS.SUPPLY_REQUESTER))).toEqual(["/dashboard", "/supplies"]);
+    expect(visibleHrefs(userWithRole(ROLE_KEYS.SUPPLY_REQUESTER))).toEqual(["/supplies"]);
+    expect(visibleHrefs(userWithRole(ROLE_KEYS.EMPLOYEE))).toEqual(["/cash"]);
     expect(visibleHrefs(userWithRole(ROLE_KEYS.ACCOUNTANT))).not.toContain("/supplies");
   });
 });

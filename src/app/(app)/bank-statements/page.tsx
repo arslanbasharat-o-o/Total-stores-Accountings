@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { SavedImportFiles } from "@/components/imports/saved-import-files";
 
@@ -428,13 +429,20 @@ export default function BankStatementsPage() {
         actions={
           canUpload ? (
             <div className="flex flex-wrap items-center gap-2">
+              {hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) && (
+                <Button
+                  variant="secondary"
+                  onClick={() => router.push(`/reconciliation${filterBankAccountId ? `?bankAccountId=${encodeURIComponent(filterBankAccountId)}` : ""}`)}
+                >
+                  Find matches
+                </Button>
+              )}
               <Button variant="secondary" onClick={openUpload}>
                 Upload statement
               </Button>
               <Button onClick={() => setManualOpen(true)}>
-                Add statement
+                <Plus className="h-4 w-4" strokeWidth={1.5} /> Add statement
               </Button>
-              {hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) && <Button variant="secondary" onClick={() => router.push(`/reconciliation${filterBankAccountId ? `?bankAccountId=${encodeURIComponent(filterBankAccountId)}` : ""}`)}>Find matches</Button>}
             </div>
           ) : undefined
         }
@@ -446,7 +454,7 @@ export default function BankStatementsPage() {
         </Alert>
       )}
 
-      <div className="mb-6 flex flex-wrap items-center gap-2">
+      <div className="mb-5 flex flex-wrap items-center gap-2">
         <FilterBar active={hasFilters} onClear={clearFilters}>
           <FilterSearch
             value={search}
@@ -502,17 +510,36 @@ export default function BankStatementsPage() {
       </div>
 
       {summary && (
-        <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-5">
-          <StatCard label="Statements" value={summary.statements} />
-          <StatCard label="Transactions" value={summary.transactions} />
-          <StatCard label="Matched" value={summary.reconciled} tone="success" />
-          <StatCard label="Unmatched" value={summary.unreconciled} tone="warning" />
-          <StatCard label="Accounts" value={summary.accounts} />
+        <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
+          <StatCard
+            label="Statements"
+            value={summary.statements}
+            active={!filterStatus}
+            onClick={() => setFilterStatus("")}
+          />
+          <StatCard
+            label="Transactions"
+            value={summary.transactions}
+            onClick={() => document.getElementById("uploaded-statements-card")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          />
+          <StatCard
+            label="Matched"
+            value={summary.reconciled}
+            tone="success"
+            href="/reconciliation"
+          />
+          <StatCard
+            label="Unmatched"
+            value={summary.unreconciled}
+            tone="warning"
+            href="/reconciliation"
+          />
+          <StatCard label="Accounts" value={summary.accounts} href="/bank-accounts" />
         </div>
       )}
 
       <div className="grid gap-4">
-        <Card className="overflow-hidden">
+        <Card id="uploaded-statements-card" className="overflow-hidden">
           <CardHeader title="Uploaded statements" />
           {loading && !data ? (
             <LoadingBlock />
@@ -532,7 +559,7 @@ export default function BankStatementsPage() {
               }
             />
           ) : (
-            <Table>
+            <Table tableKey="statements">
               <thead>
                 <tr>
                   <Th>Account</Th>

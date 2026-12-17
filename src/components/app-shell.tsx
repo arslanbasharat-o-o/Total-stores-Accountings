@@ -72,7 +72,9 @@ function SidebarNavLinks({
         aria-label="Application pages"
       >
         {APP_NAVIGATION_SECTIONS.map((section) => {
-          const items = section.items.filter((item) => !item.permission || hasPermission(user, item.permission));
+          const items = section.items.filter((item) =>
+            item.isAllowed ? item.isAllowed(user) : !item.permission || hasPermission(user, item.permission),
+          );
           if (!items.length) return null;
           return (
             <div key={section.title} className={cn("mb-1.5 border-t border-sidebar-border pt-1.5 first:border-0", section.title === "System" && "mt-auto")}>

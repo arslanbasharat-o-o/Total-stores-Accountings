@@ -5,7 +5,7 @@ import { StateStoreFilter } from "@/components/state-store-filter";
 import { stateCode, US_STATES } from "@/lib/us-states";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Copy, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { api, downloadFile, formatApiError } from "@/lib/client";
 import { centsToMajorString, formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
@@ -31,6 +31,7 @@ import {
   PageHeader,
   RowActions,
   Select,
+  StatCard,
   StatusBadge,
   Textarea,
   toast,
@@ -200,6 +201,8 @@ export default function EmployeesPage() {
   const [stateFilter, setStateFilter] = React.useState("");
   const [storeFilter, setStoreFilter] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("");
+  const [multiStoreOnly, setMultiStoreOnly] = React.useState(false);
+  const [unverifiedBankOnly, setUnverifiedBankOnly] = React.useState(false);
   const [query, setQuery] = React.useState("");
 
   const [open, setOpen] = React.useState(false);
@@ -210,10 +213,6 @@ export default function EmployeesPage() {
   const [emailError, setEmailError] = React.useState<string | null>(null);
   const [emailAttempted, setEmailAttempted] = React.useState(false);
   const emailRef = React.useRef<HTMLInputElement>(null);
-  const [profileLinkEmployee, setProfileLinkEmployee] = React.useState<{ id: string; name: string } | null>(null);
-  const [profileLink, setProfileLink] = React.useState<{ url: string; expiresAt: string } | null>(null);
-  const [profileLinkBusy, setProfileLinkBusy] = React.useState(false);
-  const [profileLinkError, setProfileLinkError] = React.useState<string | null>(null);
   const [verificationEmployee, setVerificationEmployee] = React.useState<EmployeeRow | null>(null);
   const [verificationLink, setVerificationLink] = React.useState<string | null>(null);
   const [verificationBusy, setVerificationBusy] = React.useState(false);
@@ -328,12 +327,11 @@ export default function EmployeesPage() {
         setSuccess(`Employee ${payload.name} updated.`);
         toast.success(`Employee ${payload.name} updated`);
       } else {
-        const created = await api.post<{ id: string; name: string }>("/api/employees", payload);
+        await api.post<{ id: string; name: string }>("/api/employees", payload);
         setSuccess(`Employee ${payload.name} created.`);
         toast.success(`Employee ${payload.name} created`);
         setOpen(false);
         await load();
-        await createProfileLink(created);
         return;
       }
       setOpen(false);
@@ -344,39 +342,6 @@ export default function EmployeesPage() {
       toast.error(msg);
     } finally {
       setSaving(false);
-    }
-  };
-
-  const createProfileLink = async (row: { id: string; name: string }) => {
-    setProfileLinkEmployee(row);
-    setProfileLink(null);
-    setProfileLinkError(null);
-    setProfileLinkBusy(true);
-    try {
-      const result = await api.post<{ url: string; expiresAt: string }>(`/api/employees/${row.id}/profile-link`);
-      setProfileLink(result);
-      try {
-        await navigator.clipboard.writeText(result.url);
-        toast.success("Employee link copied");
-      } catch {
-        toast.success("Employee link ready to copy");
-      }
-    } catch (err) {
-      const message = formatApiError(err);
-      setProfileLinkError(message);
-      toast.error(message);
-    } finally {
-      setProfileLinkBusy(false);
-    }
-  };
-
-  const copyProfileLink = async () => {
-    if (!profileLink) return;
-    try {
-      await navigator.clipboard.writeText(profileLink.url);
-      toast.success("Employee link copied");
-    } catch {
-      setProfileLinkError("Clipboard access is unavailable. Select the link and copy it manually.");
     }
   };
 
@@ -451,6 +416,8 @@ export default function EmployeesPage() {
   const q = query.trim().toLowerCase();
   const filtered = rows.filter((row) => {
     if (stateFilter && !storeFilter && stateCode(row.state ?? row.store?.state) !== stateFilter) return false;
+    if (multiStoreOnly && (row.assignedStores?.length ?? 0) <= 1) return false;
+    if (unverifiedBankOnly && row.bankVerification?.status === "VERIFIED") return false;
     if (!q) return true;
     return (
       row.name.toLowerCase().includes(q) ||
@@ -460,12 +427,14 @@ export default function EmployeesPage() {
       [row.store?.name ?? "", ...(row.assignedStores ?? []).map((store) => store.name)].join(" ").toLowerCase().includes(q)
     );
   });
-  const hasEmployeeFilters = Boolean(query || stateFilter || storeFilter || statusFilter);
+  const hasEmployeeFilters = Boolean(query || stateFilter || storeFilter || statusFilter || multiStoreOnly || unverifiedBankOnly);
   const clearEmployeeFilters = () => {
     setQuery("");
     setStateFilter("");
     setStoreFilter("");
     setStatusFilter("");
+    setMultiStoreOnly(false);
+    setUnverifiedBankOnly(false);
   };
 
   const updateEmployeeStores = async (employeeId: string, nextStoreIds: string[]) => {
@@ -629,7 +598,6 @@ export default function EmployeesPage() {
             {canManage && row.original.status !== "ACTIVE" && <DropdownMenuItem disabled={statusBusy} onSelect={() => void changeStatus(row.original, "ACTIVE")}>Reactivate</DropdownMenuItem>}
             {canManage && row.original.status === "ACTIVE" && <DropdownMenuItem disabled={statusBusy} onSelect={() => void changeStatus(row.original, "ON_LEAVE")}>Place on leave</DropdownMenuItem>}
             {canManage && row.original.status !== "TERMINATED" && <DropdownMenuItem disabled={statusBusy} onSelect={() => void changeStatus(row.original, "TERMINATED")}>Terminate employee</DropdownMenuItem>}
-            {canManage && row.original.status === "ACTIVE" && <DropdownMenuItem onSelect={() => void createProfileLink(row.original)}>Create details link</DropdownMenuItem>}
             {canManageSensitive && <DropdownMenuItem onSelect={() => void openVerification(row.original)}>Bank verification & records</DropdownMenuItem>}
           </RowActions>
         ) : (
@@ -657,11 +625,49 @@ export default function EmployeesPage() {
       {error && <Alert tone="error" className="mb-4">{error}</Alert>}
       {success && <Alert tone="success" className="mb-4">{success}</Alert>}
 
+      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+        <StatCard
+          label="Employees"
+          value={rows.length}
+          active={!statusFilter && !multiStoreOnly && !unverifiedBankOnly}
+          onClick={() => {
+            setStatusFilter("");
+            setMultiStoreOnly(false);
+            setUnverifiedBankOnly(false);
+          }}
+        />
+        <StatCard
+          label="Active"
+          value={rows.filter((r) => r.status === "ACTIVE").length}
+          tone="success"
+          active={statusFilter === "ACTIVE" && !multiStoreOnly && !unverifiedBankOnly}
+          onClick={() => {
+            setMultiStoreOnly(false);
+            setUnverifiedBankOnly(false);
+            setStatusFilter((cur) => (cur === "ACTIVE" ? "" : "ACTIVE"));
+          }}
+        />
+        <StatCard
+          label="Multi-store"
+          value={rows.filter((r) => (r.assignedStores?.length ?? 0) > 1).length}
+          active={multiStoreOnly}
+          onClick={() => setMultiStoreOnly((cur) => !cur)}
+        />
+        <StatCard
+          label="Bank unverified"
+          value={rows.filter((r) => r.bankVerification?.status !== "VERIFIED").length}
+          tone="warning"
+          active={unverifiedBankOnly}
+          onClick={() => setUnverifiedBankOnly((cur) => !cur)}
+        />
+      </div>
+
       <Card className="overflow-hidden">
         {loading ? (
           <LoadingBlock />
         ) : (
           <DataTable
+            tableKey="employees"
             ariaLabel="Employees"
             data={filtered}
             columns={columns}
@@ -731,67 +737,51 @@ export default function EmployeesPage() {
             <Field label="Last name">
               <Input value={form.lastName} onChange={(event) => setForm({ ...form, lastName: event.target.value })} autoComplete="family-name" required={!editing} />
             </Field>
-            <Field label={editing ? "Assigned stores" : "Store"} className={editing ? "sm:col-span-2" : undefined}>
-              {editing ? (
-                <div className="space-y-2 rounded-lg border border-border bg-input p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <span>
-                      {form.storeIds.length === 0
+            <Field label={editing ? "Assigned stores" : "Assigned stores *"} className="sm:col-span-2">
+              <div className="space-y-2 rounded-lg border border-border bg-input p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    {form.storeIds.length === 0
+                      ? editing
                         ? "No generic store (state-based)"
-                        : `${form.storeIds.length} ${form.storeIds.length === 1 ? "store" : "stores"} selected`}
-                    </span>
-                    {form.storeIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setForm({ ...form, storeId: "", storeIds: [] })}
-                        className="font-medium text-primary hover:underline"
-                      >
-                        Clear to state-only
-                      </button>
-                    )}
-                  </div>
-                  <div className="grid max-h-40 gap-1.5 overflow-y-auto sm:grid-cols-2">
-                    {stores.map((store) => {
-                      const checked = form.storeIds.includes(store.id);
-                      return (
-                        <label
-                          key={store.id}
-                          className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs text-foreground hover:bg-muted"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              const nextIds = e.target.checked
-                                ? [...new Set([...form.storeIds, store.id])]
-                                : form.storeIds.filter((id) => id !== store.id);
-                              setForm({ ...form, storeIds: nextIds, storeId: nextIds[0] ?? "" });
-                            }}
-                            className="size-3.5 rounded border-border accent-primary"
-                          />
-                          <span className="truncate">{store.name}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
+                        : "Select at least one store"
+                      : `${form.storeIds.length} ${form.storeIds.length === 1 ? "store" : "stores"} selected`}
+                  </span>
+                  {form.storeIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, storeId: "", storeIds: [] })}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      {editing ? "Clear to state-only" : "Clear"}
+                    </button>
+                  )}
                 </div>
-              ) : (
-                <Select
-                  value={form.storeId}
-                  onChange={(event) => {
-                    const nextId = event.target.value;
-                    setForm({ ...form, storeId: nextId, storeIds: nextId ? [nextId] : [] });
-                  }}
-                  required
-                >
-                  <option value="">Choose store…</option>
-                  {stores.map((store) => (
-                    <option key={store.id} value={store.id}>
-                      {store.name}
-                    </option>
-                  ))}
-                </Select>
-              )}
+                <div className="grid max-h-40 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                  {stores.map((store) => {
+                    const checked = form.storeIds.includes(store.id);
+                    return (
+                      <label
+                        key={store.id}
+                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs text-foreground hover:bg-muted"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const nextIds = e.target.checked
+                              ? [...new Set([...form.storeIds, store.id])]
+                              : form.storeIds.filter((id) => id !== store.id);
+                            setForm({ ...form, storeIds: nextIds, storeId: nextIds[0] ?? "" });
+                          }}
+                          className="size-3.5 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                        <span className="truncate">{store.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             </Field>
             {editing && <>
             <Field label="State">
@@ -929,34 +919,6 @@ export default function EmployeesPage() {
             </>}
           </div>
         </form>
-      </Modal>
-
-      <Modal
-        open={Boolean(profileLinkEmployee)}
-        onClose={() => { if (!profileLinkBusy) setProfileLinkEmployee(null); }}
-        title={profileLinkEmployee ? `Details link · ${profileLinkEmployee.name}` : "Employee details link"}
-        width="lg"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setProfileLinkEmployee(null)} disabled={profileLinkBusy}>Close</Button>
-            {profileLink && <Button onClick={() => void copyProfileLink()}><Copy className="size-4" strokeWidth={1.75} /> Copy link</Button>}
-          </>
-        }
-      >
-        <div className="space-y-4">
-          {profileLinkError && <Alert tone="error">{profileLinkError}</Alert>}
-          {profileLinkBusy ? (
-            <p className="text-sm text-muted-foreground">Creating an employee link…</p>
-          ) : profileLink ? (
-            <>
-              <Alert tone="success">The link was copied when it was created. It stays available and refreshes each month. Creating a replacement revokes the previous link.</Alert>
-              <Field label="Link to send">
-                <Input value={profileLink.url} readOnly onFocus={(event) => event.currentTarget.select()} />
-              </Field>
-              <p className="text-xs leading-5 text-muted-foreground">The employee can add contact, payroll, bank, Zelle, and identity details through this secure link. Sensitive details and documents are encrypted before storage.</p>
-            </>
-          ) : null}
-        </div>
       </Modal>
 
       <Modal

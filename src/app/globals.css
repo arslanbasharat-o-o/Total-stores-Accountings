@@ -7,7 +7,7 @@
   color-scheme: light;
   --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --shadow-neu-raised: 0 1px 3px hsl(228 51% 11% / 0.05), 0 1px 2px hsl(228 51% 11% / 0.04);
   --shadow-neu-inset: inset 0 1px 2px hsl(228 51% 11% / 0.06);
   --shadow-float: 0 10px 24px hsl(228 51% 11% / 0.12);
@@ -228,6 +228,90 @@ a {
 .recharts-surface:focus,
 .recharts-wrapper svg:focus {
   outline: none;
+}
+
+@keyframes ui-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ui-overlay-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes ui-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48.5%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes ui-dialog-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -49%) scale(0.97);
+  }
+}
+
+@keyframes ui-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ui-popover-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.ui-overlay-motion[data-state="open"] {
+  animation: ui-overlay-in 160ms var(--ease-out) both;
+}
+
+.ui-overlay-motion[data-state="closed"] {
+  animation: ui-overlay-out 130ms var(--ease-out) both;
+}
+
+.ui-dialog-motion[data-state="open"] {
+  animation: ui-dialog-in 200ms var(--ease-out) both;
+}
+
+.ui-dialog-motion[data-state="closed"] {
+  animation: ui-dialog-out 140ms var(--ease-out) both;
+}
+
+.ui-popover-motion[data-state="open"] {
+  animation: ui-popover-in 160ms var(--ease-out) both;
+}
+
+.ui-popover-motion[data-state="closed"] {
+  animation: ui-popover-out 120ms var(--ease-out) both;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ui-interactive-card {
+    transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out), border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

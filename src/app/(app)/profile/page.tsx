@@ -4,6 +4,7 @@ import * as React from "react";
 import { api, formatApiError } from "@/lib/client";
 import { useApp } from "@/components/providers";
 import { AccessSummary } from "@/components/settings/access-summary";
+import { EmployeeSelfSection } from "@/components/employee-self-panel";
 import {
   Alert,
   Badge,
@@ -165,6 +166,8 @@ export default function ProfilePage() {
           </form>
         </Card>
       </div>
+
+      <EmployeeSelfSection />
 
       <div className="mt-4">
         <AccessSummary permissions={user.permissions} />

@@ -17,37 +17,86 @@ import {
   Wifi,
   Zap,
 } from "lucide-react";
-import { PERMISSIONS } from "@/lib/constants";
+import { PERMISSIONS, ROLE_KEYS } from "@/lib/constants";
+import {
+  hasCashPermission,
+  hasCategoryPermission,
+  hasPermission,
+  hasSalaryPermission,
+  type AuthUser,
+} from "@/lib/auth/access";
 
 export interface NavigationItem {
   href: string;
   label: string;
   icon: ComponentType<{ className?: string; strokeWidth?: number }>;
   permission?: string;
+  isAllowed?: (user: AuthUser | null) => boolean;
 }
 
 export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }[] = [
   {
     title: "Overview",
     items: [
-      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+      {
+        href: "/dashboard",
+        label: "Dashboard",
+        icon: LayoutDashboard,
+        permission: PERMISSIONS.DASHBOARD_VIEW,
+        isAllowed: (user) =>
+          hasPermission(user, PERMISSIONS.DASHBOARD_VIEW) ||
+          (user !== null &&
+            user.roleKey !== ROLE_KEYS.EMPLOYEE &&
+            user.roleKey !== ROLE_KEYS.SUPPLY_REQUESTER &&
+            hasPermission(user, PERMISSIONS.REPORT_VIEW)),
+      },
       { href: "/reports", label: "Reports", icon: FileBarChart, permission: PERMISSIONS.REPORT_VIEW },
     ],
   },
   {
     title: "Store operations",
     items: [
-      { href: "/cash", label: "Cash management", icon: Coins, permission: PERMISSIONS.PAYMENT_VIEW },
+      {
+        href: "/cash",
+        label: "Cash management",
+        icon: Coins,
+        permission: PERMISSIONS.CASH_VIEW,
+        isAllowed: (user) => hasCashPermission(user, "view"),
+      },
       { href: "/supplies", label: "Store supplies", icon: Package, permission: PERMISSIONS.SUPPLY_VIEW },
     ],
   },
   {
     title: "Expenses",
     items: [
-      { href: "/payables?category=RENT", label: "Rent", icon: Home, permission: PERMISSIONS.PAYABLE_VIEW },
-      { href: "/payables?category=ELECTRICITY", label: "Electricity", icon: Zap, permission: PERMISSIONS.PAYABLE_VIEW },
-      { href: "/payables?category=INTERNET", label: "Internet", icon: Wifi, permission: PERMISSIONS.PAYABLE_VIEW },
-      { href: "/salaries", label: "Salaries", icon: BadgeDollarSign, permission: PERMISSIONS.SALARY_VIEW },
+      {
+        href: "/payables?category=RENT",
+        label: "Rent",
+        icon: Home,
+        permission: PERMISSIONS.PAYABLE_RENT_VIEW,
+        isAllowed: (user) => hasCategoryPermission(user, "RENT", "view"),
+      },
+      {
+        href: "/payables?category=ELECTRICITY",
+        label: "Electricity",
+        icon: Zap,
+        permission: PERMISSIONS.PAYABLE_ELECTRICITY_VIEW,
+        isAllowed: (user) => hasCategoryPermission(user, "ELECTRICITY", "view"),
+      },
+      {
+        href: "/payables?category=INTERNET",
+        label: "Internet",
+        icon: Wifi,
+        permission: PERMISSIONS.PAYABLE_INTERNET_VIEW,
+        isAllowed: (user) => hasCategoryPermission(user, "INTERNET", "view"),
+      },
+      {
+        href: "/salaries",
+        label: "Salaries",
+        icon: BadgeDollarSign,
+        permission: PERMISSIONS.SALARY_VIEW,
+        isAllowed: (user) => hasSalaryPermission(user, "view"),
+      },
     ],
   },
   {
@@ -76,6 +125,6 @@ export const APP_NAVIGATION_SECTIONS: { title: string; items: NavigationItem[] }
 
 export const ACCOUNT_NAV_ITEM: NavigationItem = {
   href: "/profile",
-  label: "Profile & password",
+  label: "Profile & details",
   icon: ShieldCheck,
 };

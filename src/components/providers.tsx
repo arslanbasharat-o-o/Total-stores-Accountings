@@ -32,4 +32,8 @@ export function useApp(): AppState {
   return context;
 }
 
+export function useOptionalApp(): AppState | null {
+  return React.useContext(AppContext);
+}
+
 export function usePreferenceOwner() { return React.useContext(AppContext)?.user.id ?? "guest"; }

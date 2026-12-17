@@ -356,10 +356,21 @@ export default function BankAccountsPage() {
       )}
 
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-        <StatCard label="Bank accounts" value={rows.length} />
-        <StatCard label="Active" value={activeCount} tone="success" />
-        <StatCard label="Statements" value={statementCount} />
-        <StatCard label="Payments recorded" value={paymentCount} />
+        <StatCard
+          label="Bank accounts"
+          value={rows.length}
+          active={!statusFilter}
+          onClick={() => setStatusFilter("")}
+        />
+        <StatCard
+          label="Active"
+          value={activeCount}
+          tone="success"
+          active={statusFilter === "ACTIVE"}
+          onClick={() => setStatusFilter((cur) => (cur === "ACTIVE" ? "" : "ACTIVE"))}
+        />
+        <StatCard label="Statements" value={statementCount} href="/bank-statements" />
+        <StatCard label="Payments recorded" value={paymentCount} href="/payments?tab=recorded" />
       </div>
 
       <Card className="overflow-hidden">
@@ -367,6 +378,7 @@ export default function BankAccountsPage() {
           <LoadingBlock />
         ) : (
           <DataTable
+            tableKey="bank_accounts"
             ariaLabel="Bank accounts"
             data={filteredRows}
             columns={columns}

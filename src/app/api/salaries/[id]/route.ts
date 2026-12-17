@@ -1,14 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, readJson, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
-import { hasPermission } from "@/lib/auth/access";
+import { hasPermission, hasSalaryPermission } from "@/lib/auth/access";
 import { updateManualSalary, type ManualSalaryItemInput } from "@/server/services/salary";
 
 export const runtime = "nodejs";
 
 export const PATCH = withApi(async (req: NextRequest, context: { params: Promise<{ id: string }> }) => {
   const user = await requireApiUser();
-  if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
+  if (!hasSalaryPermission(user, "edit") && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
     throw new ApiError(403, "You do not have permission to edit salary records", "forbidden");
   }
   const { id } = await context.params;

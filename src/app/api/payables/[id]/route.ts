@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { withApi, requireApiUser, readJson } from "@/lib/api";
+import { withApi, requireApiUser, readJson, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
+import { hasAnyPayablePermission, hasPermission } from "@/lib/auth/access";
 import { parseDateInput } from "@/lib/dates";
 import { deletePayable, updatePayable } from "@/server/services/payables";
 import { getPayableDetail } from "@/server/services/payablesQuery";
@@ -10,13 +11,19 @@ export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string }> };
 
 export const GET = withApi<Ctx>(async (_req, ctx) => {
-  const user = await requireApiUser(PERMISSIONS.PAYABLE_VIEW);
+  const user = await requireApiUser();
+  if (!hasAnyPayablePermission(user, "view") && !hasPermission(user, PERMISSIONS.PAYMENT_VIEW)) {
+    throw new ApiError(403, "You do not have permission to view payables", "forbidden");
+  }
   const { id } = await ctx.params;
   return NextResponse.json({ data: await getPayableDetail(user, id) });
 });
 
 export const PATCH = withApi<Ctx>(async (req: NextRequest, ctx) => {
-  const user = await requireApiUser(PERMISSIONS.PAYABLE_EDIT);
+  const user = await requireApiUser();
+  if (!hasAnyPayablePermission(user, "edit")) {
+    throw new ApiError(403, "You do not have permission to edit payables", "forbidden");
+  }
   const { id } = await ctx.params;
   const body = await readJson<Record<string, unknown>>(req);
   const updated = await updatePayable(

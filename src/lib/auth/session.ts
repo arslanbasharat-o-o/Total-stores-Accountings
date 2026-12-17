@@ -7,6 +7,20 @@ import { prisma } from "@/lib/db";
 import type { RoleKey } from "@/lib/constants";
 import { type AuthUser } from "@/lib/auth/access";
 import { getNumberSetting } from "@/lib/settings";
+import { mergeColumnPermissions, sanitizeColumnPermissions } from "@/lib/table-columns";
+
+interface PermissionOverrides {
+  allow?: string[];
+  deny?: string[];
+}
+
+function parsePermissionOverrides(raw: unknown): PermissionOverrides {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const obj = raw as Record<string, unknown>;
+  const allow = Array.isArray(obj.allow) ? obj.allow.filter((k): k is string => typeof k === "string") : undefined;
+  const deny = Array.isArray(obj.deny) ? obj.deny.filter((k): k is string => typeof k === "string") : undefined;
+  return { allow, deny };
+}
 
 const SESSION_COOKIE = "tsm_session";
 
@@ -68,6 +82,7 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
         include: {
           role: { include: { permissions: { include: { permission: true } } } },
           storeAssignments: true,
+          employee: { select: { id: true } },
         },
       },
     },
@@ -78,6 +93,17 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
   if (!session.user.isActive) return null;
 
   const user = session.user;
+  const overrides = parsePermissionOverrides(user.permissionOverrides);
+  const denied = new Set(overrides.deny ?? []);
+  const permissionSet = new Set(user.role.permissions.map((rp) => rp.permission.key));
+  for (const extra of overrides.allow ?? []) permissionSet.add(extra);
+  for (const blocked of denied) permissionSet.delete(blocked);
+
+  const allowedColumns = mergeColumnPermissions(
+    sanitizeColumnPermissions(user.role.allowedColumns),
+    sanitizeColumnPermissions(user.columnOverrides),
+  );
+
   const storeIds = user.storeAssignments.map((s) => s.storeId);
   const companyIds = (
     await prisma.store.findMany({
@@ -98,9 +124,11 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
     name: user.name,
     roleKey: user.role.key as RoleKey,
     roleName: user.role.name,
-    permissions: user.role.permissions.map((rp) => rp.permission.key),
+    permissions: [...permissionSet],
+    allowedColumns,
     storeIds,
     companyIds,
+    employeeId: user.employee?.id ?? null,
     mustChangePassword: user.mustChangePassword,
     twoFactorEnabled: user.twoFactorEnabled,
   };

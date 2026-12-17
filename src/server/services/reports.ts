@@ -507,7 +507,15 @@ export async function getPayableReportRows(
   const result: PayableReportRow[] = [];
   for (const p of rows) {
     const status = derivePayableStatus(p);
-    if (filters.status && filters.status !== status) continue;
+    if (filters.status) {
+      if (filters.status === "PAID") {
+        if (p.paidCents <= 0) continue;
+      } else if (filters.status === "UNPAID") {
+        if (outstandingCents(p) <= 0) continue;
+      } else if (filters.status !== status) {
+        continue;
+      }
+    }
     result.push({
       id: p.id,
       storeName: p.store.name,
@@ -629,6 +637,7 @@ export async function getExpenseMatrix(user: AuthUser, filters: ReportFilters) {
     orderBy: { code: "asc" },
   });
 
+  const activeStoreIds = new Set(stores.filter((s) => s.status === "ACTIVE").map((s) => s.id));
   const rows: MatrixRow[] = stores.map((store) => ({
     storeId: store.id,
     storeName: store.name,
@@ -636,6 +645,7 @@ export async function getExpenseMatrix(user: AuthUser, filters: ReportFilters) {
     totals: emptyCell(),
   }));
   const rowByStore = new Map(rows.map((r) => [r.storeId, r]));
+  const cellUrgency = new WeakMap<MatrixCell, { overdue: boolean; due: boolean }>();
 
   for (const p of payables) {
     const row = rowByStore.get(p.storeId);
@@ -650,6 +660,12 @@ export async function getExpenseMatrix(user: AuthUser, filters: ReportFilters) {
       cell.awaiting += awaitingClearanceCents(p);
       cell.outstanding += outstandingCents(p);
       cell.count += 1;
+      if (outstandingCents(p) > 0) {
+        const current = cellUrgency.get(cell) ?? { overdue: false, due: false };
+        if (p.obligationStatus === "OVERDUE") current.overdue = true;
+        if (p.obligationStatus === "DUE") current.due = true;
+        cellUrgency.set(cell, current);
+      }
     };
     add(target);
     add(row.totals);
@@ -661,16 +677,20 @@ export async function getExpenseMatrix(user: AuthUser, filters: ReportFilters) {
     if (cell.verified >= cell.total && cell.total > 0) return "BANK_VERIFIED";
     if (cell.paid >= cell.total && cell.total > 0) return "MARKED_PAID";
     if (cell.paid > 0) return "PARTIALLY_PAID";
-    return cell.outstanding > 0 ? "OVERDUE" : "UPCOMING";
+    const flags = cellUrgency.get(cell);
+    if (flags?.overdue) return "OVERDUE";
+    if (flags?.due) return "DUE";
+    return cell.outstanding > 0 ? "UPCOMING" : "NONE";
   };
-  for (const row of rows) {
+  const visibleRows = rows.filter((row) => row.totals.count > 0 || activeStoreIds.has(row.storeId));
+  for (const row of visibleRows) {
     for (const key of Object.keys(row.cells)) row.cells[key].status = statusFor(row.cells[key]);
     row.totals.status = statusFor(row.totals);
   }
 
   const columnTotals = Object.fromEntries(MATRIX_COLUMNS.map((c) => [c.key, emptyCell()]));
   const grand = emptyCell();
-  for (const row of rows) {
+  for (const row of visibleRows) {
     for (const column of MATRIX_COLUMNS) {
       const source = row.cells[column.key];
       const target = columnTotals[column.key];
@@ -691,7 +711,7 @@ export async function getExpenseMatrix(user: AuthUser, filters: ReportFilters) {
 
   return {
     columns: MATRIX_COLUMNS,
-    rows,
+    rows: visibleRows,
     columnTotals,
     grand,
     period: {
@@ -717,13 +737,17 @@ export async function getStoreFinancialProfile(user: AuthUser, storeId: string) 
       status: true,
       manager: { select: { name: true } },
       employees: { where: { status: "ACTIVE" }, select: { id: true, name: true } },
+      employeeAssignments: {
+        where: { effectiveTo: null, employee: { status: "ACTIVE" } },
+        select: { employee: { select: { id: true, name: true } } },
+      },
       recurring: {
         where: { active: true },
         select: { id: true, name: true, category: { select: { name: true } }, vendor: { select: { name: true } } },
       },
       payables: {
+        where: { cancelledAt: null },
         orderBy: { dueDate: "desc" },
-        take: 200,
         select: {
           id: true,
           totalAmountCents: true,
@@ -740,6 +764,10 @@ export async function getStoreFinancialProfile(user: AuthUser, storeId: string) 
   });
   if (!store) return null;
   assertCompanyAccess(user, store.companyId);
+  const employeeMap = new Map<string, { id: string; name: string }>();
+  for (const emp of store.employees) employeeMap.set(emp.id, emp);
+  for (const assignment of store.employeeAssignments) employeeMap.set(assignment.employee.id, assignment.employee);
+  const uniqueEmployees = [...employeeMap.values()].sort((a, b) => a.name.localeCompare(b.name));
   const outstanding = store.payables.reduce((s, p) => s + outstandingCents(p), 0);
   const overdue = store.payables.filter((p) => p.obligationStatus === "OVERDUE");
   const verified = store.payables.reduce((s, p) => s + p.verifiedCents + p.cashVerifiedCents, 0);
@@ -750,12 +778,25 @@ export async function getStoreFinancialProfile(user: AuthUser, storeId: string) 
   }
 
   const allocations = await prisma.paymentAllocation.aggregate({
-    where: { payable: { storeId } },
+    where: {
+      payable: { storeId, cancelledAt: null },
+      payment: { state: { notIn: ["REVERSED", "FAILED"] } },
+    },
     _sum: { amountCents: true },
   });
 
   return {
-    store,
+    store: {
+      id: store.id,
+      companyId: store.companyId,
+      name: store.name,
+      city: store.city,
+      state: store.state,
+      status: store.status,
+      manager: store.manager,
+      employees: uniqueEmployees,
+      recurring: store.recurring,
+    },
     summary: {
       outstandingCents: outstanding,
       overdueCents: overdue.reduce((s, p) => s + outstandingCents(p), 0),
