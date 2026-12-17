@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { cn, initials } from "@/lib/utils";
-import { hasAnyPayablePermission, hasPermission } from "@/lib/auth/access";
+import { hasAnyPayablePermission, hasCashPermission, hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS, ROLE_KEYS } from "@/lib/constants";
 import { ACCOUNT_NAV_ITEM, APP_NAVIGATION_SECTIONS } from "@/lib/navigation";
 import { api } from "@/lib/client";
@@ -212,10 +212,12 @@ function Shell({ children }: { children: React.ReactNode }) {
   const canViewNotifications =
     hasPermission(user, PERMISSIONS.NOTIFICATION_VIEW) &&
     (user?.roleKey === ROLE_KEYS.SUPER_ADMIN ||
-      (user?.roleKey !== ROLE_KEYS.EMPLOYEE &&
-        (hasAnyPayablePermission(user, "view") ||
+      (user?.roleKey === ROLE_KEYS.EMPLOYEE
+        ? hasCashPermission(user, "view")
+        : hasAnyPayablePermission(user, "view") ||
           hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) ||
-          hasPermission(user, PERMISSIONS.PAYMENT_VIEW))));
+          hasPermission(user, PERMISSIONS.PAYMENT_VIEW) ||
+          hasCashPermission(user, "view")));
 
   const loadNotifications = React.useCallback(async () => {
     if (!canViewNotifications) return;

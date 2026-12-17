@@ -253,7 +253,15 @@ enum NotificationType {
   MULTI_MONTH_OVERDUE
   UNRESOLVED_EXCEPTION
   MONTH_CLOSED
+  CASH_PENDING
   SYSTEM
+}
+
+enum CashReportStatus {
+  PENDING
+  SUBMITTED
+  VERIFIED
+  PICKED_UP
 }
 
 enum PeriodStatus {
@@ -300,6 +308,7 @@ model Company {
   supplyOrders      SupplyOrder[]
   employees         Employee[]
   chargebacks       EmployeeChargeback[]
+  cashPosImports    CashPosImport[]
 
   @@index([active])
 }
@@ -441,6 +450,8 @@ model User {
   employeeBankVerificationsInitiated EmployeeBankVerification[] @relation("EmployeeBankVerificationInitiatedBy")
   employeePrivateNotesCreated EmployeePrivateNote[] @relation("EmployeePrivateNoteCreatedBy")
   employeeDocumentsUploaded EmployeeDocument[] @relation("EmployeeDocumentUploadedBy")
+  cashPosImportsUploaded    CashPosImport[]    @relation("CashPosImportUploadedBy")
+  cashReceiptsUploaded      CashReceipt[]      @relation("CashReceiptUploadedBy")
   employee                 Employee?
 
   @@index([roleId, isActive])
@@ -1387,23 +1398,78 @@ model SupplyOrderLine {
   @@index([itemId])
 }
 
+model CashPosImport {
+  id                String   @id @default(cuid())
+  companyId         String
+  company           Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  fileName          String
+  periodFrom        String
+  periodTo          String
+  totalRows         Int
+  processedCashRows Int
+  skippedRows       Int
+  storeDayCount     Int
+  totalCashCents    Int
+  notificationsSent Int      @default(0)
+  uploadedById      String?
+  uploadedBy        User?    @relation("CashPosImportUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  uploadedByEmail   String
+  createdAt         DateTime @default(now())
+
+  cashReports CashReport[]
+
+  @@index([companyId, createdAt])
+}
+
+model CashReceipt {
+  id             String     @id @default(cuid())
+  cashReportId   String
+  cashReport     CashReport @relation(fields: [cashReportId], references: [id], onDelete: Cascade)
+  fileName       String
+  storedPath     String
+  mimeType       String
+  sizeBytes      Int
+  sha256         String?
+  label          String     @default("")
+  amountCents    Int?
+  uploadedBy     String
+  uploadedById   String?
+  uploadedByUser User?      @relation("CashReceiptUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt      DateTime   @default(now())
+
+  @@index([cashReportId])
+}
+
 model CashReport {
-  id String @id @default(cuid())
-  storeId String
-  store Store @relation(fields: [storeId], references: [id], onDelete: Restrict)
-  date String
-  cashCents Int
-  adnanCents Int @default(0)
-  employeeCents Int @default(0)
-  expenseCents Int @default(0)
-  countedCents Int?
-  notes String @default("")
-  updatedBy String
-  pickedUpAt DateTime?
-  pickedUpBy String?
-  version Int @default(1)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                  String           @id @default(cuid())
+  storeId             String
+  store               Store            @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  date                String
+  cashCents           Int
+  posExpectedCents    Int?
+  posTransactionCount Int              @default(0)
+  posImportId         String?
+  posImport           CashPosImport?   @relation(fields: [posImportId], references: [id], onDelete: SetNull)
+  adnanCents          Int              @default(0)
+  employeeCents       Int              @default(0)
+  expenseCents        Int              @default(0)
+  countedCents        Int?
+  notes               String           @default("")
+  verificationStatus  CashReportStatus @default(PENDING)
+  submittedAt         DateTime?
+  submittedBy         String?
+  verifiedAt          DateTime?
+  verifiedBy          String?
+  updatedBy           String
+  pickedUpAt          DateTime?
+  pickedUpBy          String?
+  version             Int              @default(1)
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  receipts CashReceipt[]
+
   @@unique([storeId, date])
   @@index([date])
+  @@index([posImportId])
 }
