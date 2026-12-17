@@ -25,6 +25,7 @@ import {
   DropdownMenuSeparator,
   Field,
   Input,
+  LoadingBar,
   LoadingBlock,
   Modal,
   PageHeader,
@@ -32,6 +33,7 @@ import {
   Select,
   StatCard,
   StatusBadge,
+  TableSkeleton,
   Textarea,
   toast,
 } from "@/components/ui";
@@ -555,7 +557,7 @@ export default function StoresPage() {
       {error && <Alert tone="error" className="mb-4">{error}</Alert>}
       {success && <Alert tone="success" className="mb-4">{success}</Alert>}
 
-      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+      <div className="ui-kpi-grid mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
         <StatCard
           label="Total stores"
           value={rows.length}
@@ -590,8 +592,9 @@ export default function StoresPage() {
       </div>
 
       <Card className="overflow-hidden">
+        <LoadingBar active={loading && rows.length > 0} />
         {loading && rows.length === 0 ? (
-          <LoadingBlock />
+          <TableSkeleton rows={6} columns={7} />
         ) : (
           <DataTable
             tableKey="stores"

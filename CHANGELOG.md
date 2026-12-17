@@ -4,6 +4,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Replace generic nested loading boxes with structure-matched skeleton screens (`DashboardSkeleton`, `KpiSkeletonStrip`, `TableSkeleton`), add hairline refresh bars (`LoadingBar`) so filter/KPI updates stay visible instead of wiping tables, and add GPU-composited page, modal, popover, and KPI stagger motion across every workspace route.
+
 - Display `Unassigned` (`No store assigned`) when an employee has no store allotted, keep one unassigned draft row per salary period instead of repeating across every store in a state, and support multi-store assignment across **Salaries** and **Add employee**.
 - Filter alerts by user permissions and role so employees and restricted custom roles only receive notifications they can act on, prevent stale-category flicker on **Expenses** (`Rent`, `Electricity`, `Internet`), permit category-scoped lookup reads on `/api/stores`, `/api/bank-accounts`, and `/api/settings/defaults`, and open **Stores** / **Salaries** store pickers on double-click while keeping them open until **Save store** / **Save stores** completes.
 
@@ -125,6 +127,12 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
 - Enhance uploaded salary and entity spreadsheets with OpenAI resolution, address matching, automatic period alignment, hourly rate detection in regular pay, and automatic creation of missing stores and employees during confirmed imports.
 - Handle blank merged cells, formula cells, trailing blank columns, and invalid workbook errors cleanly in Excel spreadsheet previews.
+
+## [1.5.10] - 2026-12-17
+
+### Changed
+
+- Upgrade loading states across every page (`Dashboard`, `Reports`, `Cash`, `Supplies`, `Expenses`, `Salaries`, `Payments`, `Bank accounts`, `Statements`, `Match payments`, `Stores`, `Employees`, `Settings`, and route transitions) with structure-matched GPU-shimmer skeletons (`DashboardSkeleton`, `KpiSkeletonStrip`, `TableSkeleton`), non-destructive filter refresh bars (`LoadingBar`), and smooth `prefers-reduced-motion`-safe page and KPI entrance transitions.
 
 ## [1.5.9] - 2026-12-17
 
