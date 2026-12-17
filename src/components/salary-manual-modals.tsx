@@ -54,7 +54,7 @@ export interface EditableSalaryRecord {
   netSalaryCents: number;
   notes: string | null;
   employee: { id: string; name: string };
-  store: { id: string; name: string };
+  store: { id: string; name: string } | null;
   payable?: { paidCents: number; verifiedCents: number } | null;
 }
 

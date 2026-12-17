@@ -253,19 +253,23 @@ async function main() {
 
   for (const record of records) {
     const storesInState = stores.filter((store) => store.state === record.regionState);
-    const cityMatch = storesInState.find((store) => store.city && record.city && store.city.toLowerCase() === record.city.toLowerCase());
-    const store = cityMatch ?? storesInState[0];
-    if (!store) {
+    const cityMatches = record.city
+      ? storesInState.filter((store) => store.city && store.city.toLowerCase() === record.city.toLowerCase())
+      : [];
+    const store = cityMatches.length === 1 ? cityMatches[0] : storesInState.length === 1 ? storesInState[0] : null;
+    if (!store && !record.regionState) {
       unmatched.push(record.name);
       continue;
     }
     const employeeNumber = employeeNumberFor(record);
-    const match = existing.find((employee) => employee.employeeNumber === employeeNumber) ?? existing.find((employee) => employee.name.toLowerCase() === record.name.toLowerCase() && employee.storeId === store.id);
-    distribution.set(store.name, (distribution.get(store.name) ?? 0) + 1);
+    const match = existing.find((employee) => employee.employeeNumber === employeeNumber) ?? existing.find((employee) => employee.name.toLowerCase() === record.name.toLowerCase() && employee.storeId === (store?.id ?? null));
+    distribution.set(store?.name ?? `Unassigned (${record.regionState})`, (distribution.get(store?.name ?? `Unassigned (${record.regionState})`) ?? 0) + 1);
 
     const payload: Record<string, unknown> = {
       name: record.name,
-      storeId: store.id,
+      companyId: company.id,
+      state: record.regionState,
+      storeId: store?.id ?? null,
       phone: record.phone || undefined,
       address: record.address || undefined,
       bankName: record.bankName || undefined,
@@ -281,7 +285,7 @@ async function main() {
     if (record.account) payload.bankAccount = record.account;
     if (record.routing) payload.bankRouting = record.routing;
 
-    const label = `${record.name} (${record.regionState}${record.city ? " · " + record.city : ""}) → ${store.name}`;
+    const label = `${record.name} (${record.regionState}${record.city ? " · " + record.city : ""}) → ${store?.name ?? "Unassigned"}`;
     if (!match) {
       if (apply) {
         await createEmployee(auth, { ...payload, employeeNumber });

@@ -767,7 +767,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       return rows.map((row) => ({
         id: row.id,
         name: row.name,
-        store: row.store.name,
+        store: row.store?.name ?? "Unassigned",
         category: row.category.name,
         vendor: row.vendor?.name ?? null,
         amountCents: row.defaultAmountCents,
@@ -811,7 +811,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       return rows.slice(0, 100).map((row) => ({
         id: row.id,
         employee: row.employee.name,
-        store: row.store.name,
+        store: row.store?.name ?? "Unassigned",
         period: `${row.periodYear}-${String(row.periodMonth).padStart(2, "0")}`,
         netSalaryCents: row.netSalaryCents,
         status: row.status,
