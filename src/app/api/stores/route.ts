@@ -13,9 +13,14 @@ export const GET = withApi(async (req: NextRequest) => {
     !hasAnyPayablePermission(user, "view") &&
     !hasSalaryPermission(user, "view") &&
     !hasCashPermission(user, "view") &&
+    !hasPermission(user, PERMISSIONS.EMPLOYEE_VIEW) &&
     !hasPermission(user, PERMISSIONS.SUPPLY_VIEW) &&
+    !hasPermission(user, PERMISSIONS.SUPPLY_ORDER) &&
     !hasPermission(user, PERMISSIONS.PAYMENT_VIEW) &&
     !hasPermission(user, PERMISSIONS.BANKACCOUNT_VIEW) &&
+    !hasPermission(user, PERMISSIONS.STATEMENT_VIEW) &&
+    !hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) &&
+    !hasPermission(user, PERMISSIONS.RECURRING_VIEW) &&
     !hasPermission(user, PERMISSIONS.REPORT_VIEW) &&
     !hasPermission(user, PERMISSIONS.USER_VIEW)
   ) {

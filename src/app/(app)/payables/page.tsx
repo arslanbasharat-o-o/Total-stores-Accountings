@@ -181,13 +181,25 @@ function PayablesPageInner() {
   }, [categories]);
 
   const urlCategoryCode = searchParams.get("category")?.toUpperCase() ?? "";
+  const urlCategoryIdParam = searchParams.get("categoryId") ?? "";
   const missingCategory = Boolean(urlCategoryCode && categories.length && !coreCategoryMap.has(urlCategoryCode));
-  const effectiveCategoryId = categoryId || (urlCategoryCode ? coreCategoryMap.get(urlCategoryCode)?.id ?? "" : "");
-
-  const firstCategoryId = categories[0]?.id ?? "";
+  const resolvedDefaultCategoryId = React.useMemo(() => {
+    for (const code of ["RENT", "ELECTRICITY", "INTERNET", "SALARIES"] as const) {
+      const cat = coreCategoryMap.get(code);
+      if (cat && hasCategoryPermission(user, code, "view")) return cat.id;
+    }
+    return categories.find((c) => hasCategoryPermission(user, c.code, "view"))?.id ?? categories[0]?.id ?? "";
+  }, [coreCategoryMap, categories, user]);
+  const urlBoundCategoryId = urlCategoryCode
+    ? coreCategoryMap.get(urlCategoryCode)?.id ?? ""
+    : urlCategoryIdParam || resolvedDefaultCategoryId;
+  const effectiveCategoryId = categoryId || urlBoundCategoryId;
+  const syncedSearchRef = React.useRef<string | null>(null);
+  const loadedCategoryRef = React.useRef<string>("");
 
   React.useEffect(() => {
     if (!categories.length) return;
+    const rawSearch = searchParams.toString();
     const tab = searchParams.get("tab");
     const catCode = searchParams.get("category")?.toUpperCase();
     const cat = searchParams.get("categoryId");
@@ -202,23 +214,27 @@ function PayablesPageInner() {
     const y = Number(searchParams.get("year"));
     const m = Number(searchParams.get("month"));
 
+    let nextCategoryId = "";
     if (tab === "schedules") {
       setActiveTab("schedules");
     } else if (catCode) {
       setActiveTab("all");
-      const matched = coreCategoryMap.get(catCode);
-      if (matched) setCategoryId(matched.id);
+      nextCategoryId = coreCategoryMap.get(catCode)?.id ?? "";
+      setCategoryId(nextCategoryId);
     } else if (cat) {
       setActiveTab("all");
+      nextCategoryId = cat;
       setCategoryId(cat);
     } else {
       setActiveTab("all");
-      // Default to Rent (or first permitted category) when landing on /payables with no category filter.
-      setCategoryId(coreCategoryMap.get("RENT")?.id ?? firstCategoryId);
+      nextCategoryId = resolvedDefaultCategoryId;
+      setCategoryId(nextCategoryId);
+    }
+    if (loadedCategoryRef.current && loadedCategoryRef.current !== nextCategoryId) {
+      setData(null);
     }
     setStatus(st ?? "");
     setRentView(st === "UPCOMING" ? "upcoming" : st === "PAID" ? "paid" : st === "UNPAID" ? "unpaid" : "all");
-    setFiltersReady(true);
     setSearch(q ?? "");
     setStoreState(ss ?? "");
     setStoreId(sid ?? "");
@@ -234,10 +250,16 @@ function PayablesPageInner() {
       setYear(Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : monthly && !searchParams.has("all") ? new Date().getFullYear() : "");
       setMonth(Number.isInteger(m) && m >= 1 && m <= 12 ? m : monthly && !searchParams.has("all") ? new Date().getMonth() + 1 : "");
     }
-  }, [searchParams, coreCategoryMap, categories.length, firstCategoryId]);
+    syncedSearchRef.current = rawSearch;
+    setFiltersReady(true);
+  }, [searchParams, coreCategoryMap, categories.length, resolvedDefaultCategoryId]);
 
   React.useEffect(() => {
     if (!companyId || !filtersReady || missingCategory || categories.length === 0) return;
+    if (syncedSearchRef.current !== searchParams.toString()) return;
+    if (urlCategoryCode && coreCategoryMap.get(urlCategoryCode)?.id && effectiveCategoryId !== coreCategoryMap.get(urlCategoryCode)?.id) {
+      return;
+    }
     const params = new URLSearchParams();
     if (activeTab === "schedules" && canViewSchedules) {
       params.set("tab", "schedules");
@@ -280,6 +302,7 @@ function PayablesPageInner() {
     month,
     page,
     search,
+    searchParams,
     status,
     storeId,
     storeState,
@@ -323,6 +346,7 @@ function PayablesPageInner() {
       });
       const res = await api.get<ListResponse>(`/api/payables${q}`);
       if (request !== requestId.current) return;
+      loadedCategoryRef.current = effectiveCategoryId;
       setData(res);
       if (page > Math.max(1, res.pageCount)) {
         setPage(Math.max(1, res.pageCount));
@@ -350,7 +374,10 @@ function PayablesPageInner() {
 
   const resolvedTabKey = React.useMemo(() => {
     if (activeTab === "schedules" && canViewSchedules) return "schedules";
-    if (!effectiveCategoryId && coreCategoryMap.size === 0) return "RENT";
+    if (!effectiveCategoryId && coreCategoryMap.size === 0) {
+      if (urlCategoryCode && CORE_CATEGORY_CODES.has(urlCategoryCode)) return urlCategoryCode;
+      return "RENT";
+    }
     for (const code of ["RENT", "ELECTRICITY", "INTERNET", "SALARIES"] as const) {
       if (coreCategoryMap.get(code)?.id === effectiveCategoryId) return code;
     }
@@ -359,7 +386,7 @@ function PayablesPageInner() {
       if (category) return categoryTabKey(category);
     }
     return "ALL";
-  }, [activeTab, canViewSchedules, categories, effectiveCategoryId, coreCategoryMap]);
+  }, [activeTab, canViewSchedules, categories, effectiveCategoryId, coreCategoryMap, urlCategoryCode]);
 
   if (!companyId) return <LoadingBlock />;
 
@@ -1158,6 +1185,8 @@ function CreatePayableModal({
   defaultCategoryId?: string;
   categoryCode?: string;
 }) {
+  const { user } = useApp();
+  const canReadStoreDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
   const now = React.useMemo(() => new Date(), []);
   const [form, setForm] = React.useState({
     storeId: "",
@@ -1194,7 +1223,7 @@ function CreatePayableModal({
   const update = (key: keyof typeof form, value: string | number) => setForm((f) => ({ ...f, [key]: value }));
 
   React.useEffect(() => {
-    if (!open || !form.storeId) {
+    if (!open || !form.storeId || !canReadStoreDetails) {
       setStoreDetails(null);
       return;
     }
@@ -1214,7 +1243,7 @@ function CreatePayableModal({
     return () => {
       active = false;
     };
-  }, [open, form.storeId, categoryCode]);
+  }, [open, form.storeId, categoryCode, canReadStoreDetails]);
 
   const selectedStore = stores.find((s) => s.id === form.storeId);
   const selectedAddressCheck = selectedStore ? verifyStoreAddressFields(selectedStore) : null;

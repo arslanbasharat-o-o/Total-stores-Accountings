@@ -61,7 +61,7 @@ function employeeNameParts(input: Record<string, unknown>, previous?: { firstNam
   const firstInput = input.firstName === undefined ? previous?.firstName : optionalText(input.firstName);
   const lastInput = input.lastName === undefined ? previous?.lastName : optionalText(input.lastName);
   const hasExplicitNameParts = input.firstName !== undefined || input.lastName !== undefined;
-  if (hasExplicitNameParts || (previous && input.name === undefined)) {
+  if (hasExplicitNameParts || (previous && input.name === undefined && optionalText(firstInput))) {
     const firstName = requireText(firstInput, "First name");
     if (!previous && Object.hasOwn(input, "firstName") && !lastInput) throw new ApiError(400, "Last name is required", "invalid");
     const lastName = optionalText(lastInput) ?? "";

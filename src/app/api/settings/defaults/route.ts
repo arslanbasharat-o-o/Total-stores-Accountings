@@ -1,13 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, searchParams, ApiError } from "@/lib/api";
 import { PERMISSIONS } from "@/lib/constants";
-import { hasPermission } from "@/lib/auth/access";
+import { hasAnyPayablePermission, hasPermission } from "@/lib/auth/access";
 import { prisma } from "@/lib/db";
 import { getNumberSetting } from "@/lib/settings";
 
 export const GET = withApi(async (req: NextRequest) => {
   const user = await requireApiUser();
-  if (![PERMISSIONS.PAYABLE_CREATE, PERMISSIONS.STORE_MANAGE, PERMISSIONS.BANKACCOUNT_MANAGE].some((permission) => hasPermission(user, permission))) {
+  if (
+    !hasAnyPayablePermission(user, "create") &&
+    !hasPermission(user, PERMISSIONS.STORE_MANAGE) &&
+    !hasPermission(user, PERMISSIONS.BANKACCOUNT_MANAGE)
+  ) {
     throw new ApiError(403, "You cannot view company defaults", "forbidden");
   }
   const params = searchParams(req);

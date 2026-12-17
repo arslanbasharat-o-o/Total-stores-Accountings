@@ -17,8 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { cn, initials } from "@/lib/utils";
-import { hasPermission } from "@/lib/auth/access";
-import { PERMISSIONS } from "@/lib/constants";
+import { hasAnyPayablePermission, hasPermission } from "@/lib/auth/access";
+import { PERMISSIONS, ROLE_KEYS } from "@/lib/constants";
 import { ACCOUNT_NAV_ITEM, APP_NAVIGATION_SECTIONS } from "@/lib/navigation";
 import { api } from "@/lib/client";
 import { AppProviders, useApp } from "@/components/providers";
@@ -208,7 +208,13 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [unreadNotifications, setUnreadNotifications] = React.useState(0);
   const router = useRouter();
   const sidebarExpanded = sidebarHovered || sidebarFocused;
-  const canViewNotifications = hasPermission(user, PERMISSIONS.NOTIFICATION_VIEW);
+  const canViewNotifications =
+    hasPermission(user, PERMISSIONS.NOTIFICATION_VIEW) &&
+    (user?.roleKey === ROLE_KEYS.SUPER_ADMIN ||
+      (user?.roleKey !== ROLE_KEYS.EMPLOYEE &&
+        (hasAnyPayablePermission(user, "view") ||
+          hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) ||
+          hasPermission(user, PERMISSIONS.PAYMENT_VIEW))));
 
   const loadNotifications = React.useCallback(async () => {
     if (!canViewNotifications) return;

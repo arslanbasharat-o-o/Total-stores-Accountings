@@ -4,6 +4,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Filter alerts by user permissions and role so employees and restricted custom roles only receive notifications they can act on, prevent stale-category flicker on **Expenses** (`Rent`, `Electricity`, `Internet`), permit category-scoped lookup reads on `/api/stores`, `/api/bank-accounts`, and `/api/settings/defaults`, and open **Stores** / **Salaries** store pickers on double-click while keeping them open until **Save store** / **Save stores** completes.
+
 - Add custom roles, per-category/per-action permissions (`Rent`, `Electricity`, `Internet`, `Salaries`, `Cash`), optional per-user overrides, and table column-level visibility permissions in **Users & access**.
 - Add signed-in `Employee` portal accounts scoped to **Cash management** (assigned stores) and **Profile & details** (contact, payment/bank/Zelle info, encrypted documents, and own salary history), and move **Employee links** management from **Employees** into **Cash management**.
 - Remove the standalone `Employee chargebacks` summary card on **Salaries**, add interactive KPI cards across **Dashboard**, **Reports**, **Cash**, **Supplies**, **Expenses**, **Salaries**, **Payments**, **Bank accounts**, **Statements**, **Match payments**, **Stores**, and **Employees**, and refine report accuracy and modal/popover/card motion.
@@ -122,6 +124,14 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
 - Enhance uploaded salary and entity spreadsheets with OpenAI resolution, address matching, automatic period alignment, hourly rate detection in regular pay, and automatic creation of missing stores and employees during confirmed imports.
 - Handle blank merged cells, formula cells, trailing blank columns, and invalid workbook errors cleanly in Excel spreadsheet previews.
+
+## [1.5.8] - 2026-12-17
+
+### Fixed
+
+- Scope notification syncing and bell visibility by category/reconciliation permissions and role so employees and restricted custom roles do not receive unrelated payable or bank-mismatch alerts.
+- Fix `/payables?category=INTERNET` initial render and category-switch flicker, URL sync race conditions, and 403 lookups on `/api/settings/defaults`, `/api/stores`, and `/api/bank-accounts` for category-restricted accounts.
+- Update the Store column picker on **Employees** and **Salaries** to open its editor on double-click and remain open until clicking **Save store** / **Save stores** completes (with **Cancel** / `Escape` to discard), and allow store-only updates on employees whose `firstName` was blank from legacy imports.
 
 ## [1.5.7] - 2026-12-17
 
