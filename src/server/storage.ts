@@ -28,7 +28,7 @@ export async function saveUpload(
   category: string,
 ): Promise<{ storedPath: string; hash: string }> {
   const root = appRoot();
-  const dir = path.join(storageRoot(root), category);
+  const dir = path.join(/*turbopackIgnore: true*/ storageRoot(root), category);
   const hash = createHash("sha256").update(buffer).digest("hex");
   await mkdir(dir, { recursive: true });
   const storedName = `${Date.now()}-${randomBytes(4).toString("hex")}-${sanitize(fileName)}`;
@@ -38,7 +38,7 @@ export async function saveUpload(
 }
 
 export async function readUpload(storedPath: string): Promise<Buffer> {
-  return readFile(resolveUpload(storedPath));
+  return readFile(/*turbopackIgnore: true*/ resolveUpload(storedPath));
 }
 
 export function resolveUpload(storedPath: string): string {

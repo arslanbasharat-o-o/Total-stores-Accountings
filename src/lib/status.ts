@@ -188,6 +188,14 @@ export const STATUS_STYLES: Record<string, { label: string; dot: string }> = {
     label: "Pending",
     dot: "bg-warning",
   },
+  VERIFIED: {
+    label: "Verified",
+    dot: "bg-success",
+  },
+  PICKED_UP: {
+    label: "Picked up",
+    dot: "bg-success",
+  },
   APPROVED: {
     label: "Approved",
     dot: "bg-success",

@@ -171,6 +171,11 @@ describe("POS cash register import, employee notifications, receipts, and verifi
     expect(empView.reports[0].posTransactionCount).toBe(2);
     expect(empView.reports[0].verificationStatus).toBe("PENDING");
 
+    // Calendar date-range & all-periods queries match expected CashReport rows.
+    expect((await getCash({ user: empAuthA }, f.companyId, { from: "2026-12-01", to: "2026-12-05" })).reports).toHaveLength(1);
+    expect((await getCash({ user: empAuthA }, f.companyId, { from: "2026-12-06", to: "2026-12-15" })).reports).toHaveLength(0);
+    expect((await getCash({ user: empAuthA }, f.companyId, { all: true })).reports).toHaveLength(1);
+
     // Store A employee receives CASH_PENDING notification; Store B employee does not.
     const notifsA = await listUserNotifications(empAuthA);
     expect(notifsA.items.some((n) => n.type === "CASH_PENDING" && n.message.includes("$225.00"))).toBe(true);
