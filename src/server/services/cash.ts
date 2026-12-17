@@ -67,13 +67,82 @@ export function cashBalance(row: { cashCents: number; adnanCents: number; employ
   return row.cashCents - row.adnanCents - row.employeeCents - row.expenseCents;
 }
 
-export async function getCash(actor: Actor, companyId?: string, month = toDateInput(new Date()).slice(0, 7)) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new ApiError(400, "Choose a valid month", "invalid");
+export interface CashQueryPeriod {
+  year?: number | "";
+  month?: number | "";
+  from?: string;
+  to?: string;
+  monthString?: string;
+  all?: boolean;
+}
+
+export function parseCashQueryPeriod(searchParams: URLSearchParams): string | CashQueryPeriod | undefined {
+  const from = searchParams.get("from")?.trim() || undefined;
+  const to = searchParams.get("to")?.trim() || undefined;
+  const yearParam = searchParams.get("year")?.trim();
+  const monthParam = searchParams.get("month")?.trim();
+  const all = searchParams.get("all") === "1";
+
+  if (from || to) return { from, to };
+  if (monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam)) return monthParam;
+  if (all) return { all: true };
+  if (yearParam || monthParam) {
+    return {
+      year: yearParam ? Number(yearParam) : "",
+      month: monthParam ? Number(monthParam) : "",
+    };
+  }
+  return undefined;
+}
+
+export async function getCash(
+  actor: Actor,
+  companyId?: string,
+  periodOrMonth: string | CashQueryPeriod = toDateInput(new Date()).slice(0, 7),
+) {
+  let dateWhere: { startsWith?: string; gte?: string; lte?: string } | undefined;
+  let resolvedMonth = toDateInput(new Date()).slice(0, 7);
+
+  if (typeof periodOrMonth === "string") {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodOrMonth)) throw new ApiError(400, "Choose a valid month", "invalid");
+    dateWhere = { startsWith: periodOrMonth };
+    resolvedMonth = periodOrMonth;
+  } else if (periodOrMonth.from || periodOrMonth.to) {
+    if (periodOrMonth.from && !/^\d{4}-\d{2}-\d{2}$/.test(periodOrMonth.from)) throw new ApiError(400, "Choose a valid start date", "invalid");
+    if (periodOrMonth.to && !/^\d{4}-\d{2}-\d{2}$/.test(periodOrMonth.to)) throw new ApiError(400, "Choose a valid end date", "invalid");
+    if (periodOrMonth.from) parseDateOnly(periodOrMonth.from);
+    if (periodOrMonth.to) parseDateOnly(periodOrMonth.to);
+    dateWhere = {
+      ...(periodOrMonth.from ? { gte: periodOrMonth.from } : {}),
+      ...(periodOrMonth.to ? { lte: periodOrMonth.to } : {}),
+    };
+    resolvedMonth = (periodOrMonth.from ?? periodOrMonth.to ?? resolvedMonth).slice(0, 7);
+  } else if (periodOrMonth.monthString) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodOrMonth.monthString)) throw new ApiError(400, "Choose a valid month", "invalid");
+    dateWhere = { startsWith: periodOrMonth.monthString };
+    resolvedMonth = periodOrMonth.monthString;
+  } else if (!periodOrMonth.all && periodOrMonth.year !== "" && periodOrMonth.year !== undefined) {
+    const y = Number(periodOrMonth.year);
+    if (!Number.isInteger(y) || y < 2000 || y > 2100) throw new ApiError(400, "Choose a valid year", "invalid");
+    if (periodOrMonth.month !== "" && periodOrMonth.month !== undefined) {
+      const m = Number(periodOrMonth.month);
+      if (!Number.isInteger(m) || m < 1 || m > 12) throw new ApiError(400, "Choose a valid month", "invalid");
+      resolvedMonth = `${y}-${String(m).padStart(2, "0")}`;
+      dateWhere = { startsWith: resolvedMonth };
+    } else {
+      resolvedMonth = `${y}-01`;
+      dateWhere = { startsWith: `${y}-` };
+    }
+  }
+
   const access = await scope(actor, companyId);
   const storeIds = access.stores.map((s) => s.id);
   const [reports, posImports] = await Promise.all([
     prisma.cashReport.findMany({
-      where: { storeId: { in: storeIds }, date: { startsWith: month } },
+      where: {
+        storeId: { in: storeIds },
+        ...(dateWhere ? { date: dateWhere } : {}),
+      },
       include: {
         store: { select: { name: true } },
         posImport: { select: { id: true, fileName: true, createdAt: true } },
@@ -120,7 +189,7 @@ export async function getCash(actor: Actor, companyId?: string, month = toDateIn
     stores: access.stores,
     reports: reports.map((r) => ({ ...r, verificationStatus: effectiveCashStatus(r) })),
     posImports,
-    month,
+    month: resolvedMonth,
   };
 }
 

@@ -19,10 +19,7 @@ import { formatDate, toDateInput } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import {
   Alert,
-  Badge,
   Button,
-  Card,
-  CardHeader,
   DatePicker,
   EmptyState,
   Field,
@@ -35,6 +32,7 @@ import {
   PageHeader,
   Select,
   StatCard,
+  StatusBadge,
   StepProgress,
   Table,
   TableSkeleton,
@@ -43,6 +41,8 @@ import {
   Th,
   toast,
 } from "@/components/ui";
+import { OptionalPeriodPicker, type OptionalPeriodValue } from "@/components/period-picker";
+import { FilterBar, FilterDivider, FilterPanel, FilterSearch } from "@/components/filter-panel";
 import type { CashPosPreviewResult } from "@/server/services/cashPosImport";
 
 type CashStatus = "PENDING" | "SUBMITTED" | "VERIFIED" | "PICKED_UP";
@@ -121,20 +121,11 @@ interface CashData {
 
 type StatusFilter = "all" | "PENDING" | "SUBMITTED" | "VERIFIED_OR_PICKED_UP";
 
-const toMoneyInput = (cents: number) => (cents / 100).toFixed(2);
-
-const STATUS_META: Record<CashStatus, { label: string; tone: "amber" | "blue" | "green" | "neutral" }> = {
-  PENDING: { label: "Pending", tone: "amber" },
-  SUBMITTED: { label: "Submitted", tone: "blue" },
-  VERIFIED: { label: "Verified", tone: "green" },
-  PICKED_UP: { label: "Picked up", tone: "green" },
-};
-
 const moneyFields = [
-  ["cash", "Cash received (POS)"],
+  ["cash", "Cash received"],
   ["adnan", "Adnan cash"],
-  ["employee", "Employee cash / loans"],
-  ["expense", "Cash purchases / expenses"],
+  ["employee", "Employee cash"],
+  ["expense", "Expenses"],
   ["counted", "Actual cash count"],
 ] as const;
 
@@ -154,6 +145,8 @@ function blankForm(storeId: string, date: string) {
     version: 0,
   };
 }
+
+const toMoneyInput = (cents: number) => (cents / 100).toFixed(2);
 
 function PosImportModal({
   open,
@@ -196,13 +189,13 @@ function PosImportModal({
         data?: CashPosPreviewResult & { importBatch?: PosImportBatch; summary?: { notificationsSent: number; importedDays: number } };
         error?: string;
       };
-      if (!res.ok) throw new Error(payload.error || "Unable to process POS spreadsheet");
+      if (!res.ok) throw new Error(payload.error || "Unable to process POS sheet");
       if (mode === "preview" && payload.data) {
         setPreview(payload.data);
       } else if (mode === "commit" && payload.data) {
         const sent = payload.data.summary?.notificationsSent ?? payload.data.importBatch?.notificationsSent ?? 0;
         const days = payload.data.summary?.importedDays ?? 0;
-        toast.success(`Imported ${days} store-day cash records and sent ${sent} employee notification${sent === 1 ? "" : "s"}`);
+        toast.success(`Imported ${days} store-day records and notified ${sent} store account${sent === 1 ? "" : "s"}`);
         onImported(preview?.periodFrom ?? payload.data.importBatch?.periodFrom ?? "");
         onClose();
       }
@@ -230,75 +223,54 @@ function PosImportModal({
   const step = !preview ? 1 : 2;
 
   return (
-    <Modal open={open} onClose={onClose} title="Import POS register sheet" width="xl">
+    <Modal open={open} onClose={onClose} title="Upload POS sheet" width="xl">
       <div className="space-y-4">
         <StepProgress
           step={step}
           total={2}
-          label={step === 1 ? "Select POS cash register export (.xlsx / .csv)" : "Review filtered Cash tenders & store notifications"}
+          label={step === 1 ? "Select POS sheet" : "Review Cash tenders and store matching"}
         />
         {error && <Alert tone="error">{error}</Alert>}
 
         <Field
-          label="POS transaction sheet (.xlsx or .csv)"
-          hint="Only Processed Cash tenders are included (Sales minus Returns). Cards, Checks, and Failed/Voided rows are filtered out."
+          label="POS register file (.xlsx or .csv)"
+          hint="Only Processed Cash tenders are included."
         >
-          <input
+          <Input
             type="file"
             accept=".xlsx,.csv"
             disabled={busy !== null}
             onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
-            className="block w-full cursor-pointer rounded-lg border border-dashed border-border bg-input px-3 py-2.5 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary-foreground hover:bg-muted/50"
           />
         </Field>
 
-        {busy === "preview" && (
-          <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
-            Parsing POS rows, filtering Cash tenders, and matching stores...
-          </div>
-        )}
+        {busy === "preview" && <LoadingBar active />}
 
         {preview && (
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-4">
-              <div className="rounded-lg border border-border bg-card p-3">
-                <p className="text-xs text-muted-foreground">Processed Cash</p>
-                <p className="mt-1 text-lg font-medium tabular-nums">{preview.processedCashRows}</p>
-                <p className="text-xs text-muted-foreground">of {preview.totalRows} rows</p>
-              </div>
-              <div className="rounded-lg border border-border bg-card p-3">
-                <p className="text-xs text-muted-foreground">Net POS cash</p>
-                <p className="mt-1 text-lg font-medium text-success tabular-nums">{formatCents(preview.totalNetCashCents)}</p>
-                <p className="text-xs text-muted-foreground">{preview.periodFrom} to {preview.periodTo}</p>
-              </div>
-              <div className="rounded-lg border border-border bg-card p-3">
-                <p className="text-xs text-muted-foreground">Non-cash skipped</p>
-                <p className="mt-1 text-lg font-medium tabular-nums">{preview.nonCashRows}</p>
-                <p className="text-xs text-muted-foreground">Card / Check / Other</p>
-              </div>
-              <div className="rounded-lg border border-border bg-card p-3">
-                <p className="text-xs text-muted-foreground">Failed / voided cash</p>
-                <p className="mt-1 text-lg font-medium text-warning tabular-nums">{preview.failedOrVoidedCashRows}</p>
-                <p className="text-xs text-muted-foreground">Excluded automatically</p>
-              </div>
+              <StatCard label="Processed cash" value={preview.processedCashRows} hint={`${preview.totalRows} rows total`} />
+              <StatCard label="Net cash" value={formatCents(preview.totalNetCashCents)} tone="success" hint={`${preview.periodFrom} – ${preview.periodTo}`} />
+              <StatCard label="Non-cash skipped" value={preview.nonCashRows} />
+              <StatCard label="Failed / voided" value={preview.failedOrVoidedCashRows} tone={preview.failedOrVoidedCashRows > 0 ? "warning" : "default"} />
             </div>
 
             {preview.unmatchedStoreCount > 0 && (
               <Alert tone="warning">
-                {preview.unmatchedStoreCount} POS store{preview.unmatchedStoreCount === 1 ? "" : "s"} could not be matched automatically. Select the matching store below before importing.
+                Match all {preview.unmatchedStoreCount} unmatched store{preview.unmatchedStoreCount === 1 ? "" : "s"} before importing.
               </Alert>
             )}
 
             <div className="max-h-72 overflow-auto rounded-lg border border-border">
-              <Table>
+              <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr>
                     <Th>POS store</Th>
-                    <Th>Matched store</Th>
-                    <Th className="text-right">Txns</Th>
-                    <Th className="text-right">Days</Th>
-                    <Th className="text-right">Net Cash</Th>
-                    <Th className="text-right">Notify</Th>
+                    <Th>Store</Th>
+                    <Th align="right">Txns</Th>
+                    <Th align="right">Days</Th>
+                    <Th align="right">Net cash</Th>
+                    <Th align="right">Notify</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -324,31 +296,29 @@ function PosImportModal({
                           ))}
                         </Select>
                       </Td>
-                      <Td className="text-right tabular-nums">{s.transactionCount}</Td>
-                      <Td className="text-right tabular-nums">{s.dayCount}</Td>
-                      <Td className="text-right tabular-nums font-medium">{formatCents(s.netCashCents)}</Td>
-                      <Td className="text-right">
-                        <Badge tone={s.assignedEmployeesCount > 0 ? "blue" : "neutral"}>
-                          {s.assignedEmployeesCount} emp
-                        </Badge>
-                      </Td>
+                      <Td align="right">{s.transactionCount}</Td>
+                      <Td align="right">{s.dayCount}</Td>
+                      <Td align="right" className="font-medium">{formatCents(s.netCashCents)}</Td>
+                      <Td align="right" className="text-xs text-muted-foreground">{s.assignedEmployeesCount}</Td>
                     </tr>
                   ))}
                 </tbody>
-              </Table>
+              </table>
             </div>
           </div>
         )}
 
-        <div className="flex flex-wrap justify-end gap-2 pt-2">
+        <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-3">
           <Button variant="secondary" onClick={onClose} disabled={busy === "commit"}>
             Cancel
           </Button>
           <Button
             onClick={() => file && runRequest(file, "commit", mappings)}
             disabled={!file || !preview || preview.unmatchedStoreCount > 0 || busy !== null}
+            loading={busy === "commit"}
+            loadingLabel="Importing..."
           >
-            {busy === "commit" ? "Importing..." : `Import ${preview?.storeDays.length ?? 0} store-days & notify`}
+            Import {preview?.storeDays.length ?? 0} store-days
           </Button>
         </div>
       </div>
@@ -375,10 +345,14 @@ export function CashReports({
   canImportPos?: boolean;
   employee?: boolean;
 }) {
-  const [month, setMonth] = React.useState(() => toDateInput(new Date()).slice(0, 7));
+  const [period, setPeriod] = React.useState<OptionalPeriodValue>(() => {
+    const [y, m] = toDateInput(new Date()).slice(0, 7).split("-").map(Number);
+    return { year: y, month: m };
+  });
   const [data, setData] = React.useState<CashData | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [search, setSearch] = React.useState("");
   const [storeFilter, setStoreFilter] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all");
 
@@ -405,21 +379,31 @@ export function CashReports({
 
   const today = toDateInput(new Date());
 
-  // Initialize selected month from URL query when navigating from a notification bell link.
   React.useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const paramMonth = params.get("month");
     if (paramMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(paramMonth)) {
-      setMonth(paramMonth);
+      const [y, m] = paramMonth.split("-").map(Number);
+      setPeriod({ year: y, month: m });
     }
   }, []);
 
-  const load = React.useCallback(async (targetMonth = month) => {
+  const load = React.useCallback(async (targetPeriod = period) => {
     setLoading(true);
     setError(null);
     try {
-      const q = new URLSearchParams({ month: targetMonth, ...(companyId ? { companyId } : {}) });
+      const q = new URLSearchParams({ ...(companyId ? { companyId } : {}) });
+      if (targetPeriod.from || targetPeriod.to) {
+        if (targetPeriod.from) q.set("from", targetPeriod.from);
+        if (targetPeriod.to) q.set("to", targetPeriod.to);
+      } else if (targetPeriod.year && targetPeriod.month) {
+        q.set("month", `${targetPeriod.year}-${String(targetPeriod.month).padStart(2, "0")}`);
+      } else if (targetPeriod.year) {
+        q.set("year", String(targetPeriod.year));
+      } else {
+        q.set("all", "1");
+      }
       const res = await api.get<CashData>(`${endpoint}?${q.toString()}`);
       setData(res);
       return res;
@@ -429,11 +413,11 @@ export function CashReports({
     } finally {
       setLoading(false);
     }
-  }, [companyId, endpoint, month]);
+  }, [companyId, endpoint, period]);
 
   React.useEffect(() => {
-    void load(month);
-  }, [load, month]);
+    void load(period);
+  }, [load, period]);
 
   const activeStores = React.useMemo(
     () => (data?.stores ?? []).filter((s) => s.status === "ACTIVE"),
@@ -460,7 +444,6 @@ export function CashReports({
     setOpen(true);
   }, []);
 
-  // Open specific store+date cash modal automatically once when linked from a CASH_PENDING notification.
   React.useEffect(() => {
     if (deepLinkHandledRef.current || !data || typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -509,7 +492,7 @@ export function CashReports({
     try {
       const result = await api.post<{ url: string; expiresAt: string }>("/api/cash/portal-links", { employeeId: emp.id });
       setLatestIssued({ employeeName: emp.name, url: result.url, expiresAt: result.expiresAt });
-      toast.success(`Issued ongoing employee portal link for ${emp.name}`);
+      toast.success(`Issued portal link for ${emp.name}`);
       await loadPortalLinks();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to issue employee link");
@@ -521,7 +504,7 @@ export function CashReports({
   const copyUrl = async (url: string) => {
     try {
       await navigator.clipboard.writeText(url);
-      toast.success("Portal link copied");
+      toast.success("Link copied");
     } catch {
       toast.error("Copy failed; please copy the link manually");
     }
@@ -536,19 +519,21 @@ export function CashReports({
         ...form,
         companyId,
         action,
-        ...(isLifecycle ? { storeId: editing?.storeId ?? form.storeId, date: editing?.date ?? form.date, version: editing?.version ?? form.version } : {}),
+        ...(isLifecycle
+          ? { storeId: editing?.storeId ?? form.storeId, date: editing?.date ?? form.date, version: editing?.version ?? form.version }
+          : {}),
       });
       toast.success(
         action === "verify"
-          ? "Cash report verified"
+          ? "Cash verified"
           : action === "pickup"
             ? "Cash marked picked up"
             : action === "reopen"
-              ? "Cash report reopened"
-              : "Cash report submitted",
+              ? "Report reopened"
+              : "Cash report saved",
       );
       setOpen(false);
-      await load(month);
+      await load(period);
     } catch (e) {
       setModalError(e instanceof Error ? e.message : "Save failed");
     } finally {
@@ -573,8 +558,8 @@ export function CashReports({
       setReceiptFile(null);
       setReceiptLabel("");
       setReceiptAmount("");
-      toast.success("Receipt uploaded");
-      await load(month);
+      toast.success("Receipt attached");
+      await load(period);
     } catch (e) {
       setModalError(e instanceof Error ? e.message : "Receipt upload failed");
     } finally {
@@ -592,7 +577,7 @@ export function CashReports({
       if (!res.ok) throw new Error(payload.error || "Could not remove receipt");
       setEditing((curr) => (curr ? { ...curr, receipts: curr.receipts.filter((r) => r.id !== receiptId) } : curr));
       toast.success("Receipt removed");
-      await load(month);
+      await load(period);
     } catch (e) {
       setModalError(e instanceof Error ? e.message : "Could not remove receipt");
     } finally {
@@ -625,17 +610,32 @@ export function CashReports({
     return { totalCashCents, pendingCount, pendingCashCents, submittedCount, submittedCashCents, settledCount, settledCashCents };
   }, [reports]);
 
-  const filteredReports = React.useMemo(
-    () =>
-      reports.filter((r) => {
-        if (storeFilter && r.storeId !== storeFilter) return false;
-        if (statusFilter === "PENDING" && r.verificationStatus !== "PENDING") return false;
-        if (statusFilter === "SUBMITTED" && r.verificationStatus !== "SUBMITTED") return false;
-        if (statusFilter === "VERIFIED_OR_PICKED_UP" && r.verificationStatus !== "VERIFIED" && r.verificationStatus !== "PICKED_UP") return false;
-        return true;
-      }),
-    [reports, statusFilter, storeFilter],
-  );
+  const filteredReports = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return reports.filter((r) => {
+      if (storeFilter && r.storeId !== storeFilter) return false;
+      if (statusFilter === "PENDING" && r.verificationStatus !== "PENDING") return false;
+      if (statusFilter === "SUBMITTED" && r.verificationStatus !== "SUBMITTED") return false;
+      if (statusFilter === "VERIFIED_OR_PICKED_UP" && r.verificationStatus !== "VERIFIED" && r.verificationStatus !== "PICKED_UP") {
+        return false;
+      }
+      if (q) {
+        const hay = `${r.store.name} ${r.date} ${r.updatedBy} ${r.notes}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [reports, search, statusFilter, storeFilter]);
+
+  const hasFilters = Boolean(search.trim() || storeFilter || statusFilter !== "all" || period.from || period.to || period.year === "");
+
+  const clearFilters = () => {
+    const [y, m] = today.slice(0, 7).split("-").map(Number);
+    setSearch("");
+    setStoreFilter("");
+    setStatusFilter("all");
+    setPeriod({ year: y, month: m });
+  };
 
   const editingLocked = editing?.verificationStatus === "VERIFIED" || editing?.verificationStatus === "PICKED_UP";
   const editingBalance =
@@ -651,37 +651,30 @@ export function CashReports({
           title={title}
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <Input
-                type="month"
-                value={month}
-                onChange={(e) => e.target.value && setMonth(e.target.value)}
-                className="h-9 w-40 text-sm"
-                aria-label="Filter cash reports by month"
-              />
               {canImportPos && companyId && !employee && (
                 <>
-                  <Button variant="secondary" size="sm" onClick={() => setImportOpen(true)}>
+                  <Button variant="secondary" onClick={() => setImportOpen(true)}>
                     <Upload className="h-4 w-4" />
-                    Import POS sheet
+                    Upload sheet
                   </Button>
                   {(data?.posImports?.length ?? 0) > 0 && (
-                    <Button variant="secondary" size="sm" onClick={() => setHistoryOpen(true)}>
+                    <Button variant="secondary" onClick={() => setHistoryOpen(true)}>
                       <History className="h-4 w-4" />
-                      POS history ({data?.posImports?.length})
+                      Import history
                     </Button>
                   )}
                 </>
               )}
               {canManageLinks && companyId && !employee && (
-                <Button variant="secondary" size="sm" onClick={openLinksModal}>
+                <Button variant="secondary" onClick={openLinksModal}>
                   <Link2 className="h-4 w-4" />
                   Employee links
                 </Button>
               )}
               {canEdit && (
-                <Button size="sm" onClick={openNewModal} disabled={!activeStores.length}>
+                <Button onClick={openNewModal} disabled={!activeStores.length}>
                   <Plus className="h-4 w-4" />
-                  New cash entry
+                  Add cash entry
                 </Button>
               )}
             </div>
@@ -689,21 +682,12 @@ export function CashReports({
         />
       )}
 
-      {!title && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Input
-            type="month"
-            value={month}
-            onChange={(e) => e.target.value && setMonth(e.target.value)}
-            className="h-9 w-40 text-sm"
-            aria-label="Filter cash reports by month"
-          />
-          {canEdit && (
-            <Button size="sm" onClick={openNewModal} disabled={!activeStores.length}>
-              <Plus className="h-4 w-4" />
-              New cash entry
-            </Button>
-          )}
+      {!title && canEdit && (
+        <div className="flex justify-end">
+          <Button onClick={openNewModal} disabled={!activeStores.length}>
+            <Plus className="h-4 w-4" />
+            Add cash entry
+          </Button>
         </div>
       )}
 
@@ -712,211 +696,179 @@ export function CashReports({
       {loading && !data ? (
         <>
           <KpiSkeletonStrip count={4} />
-          <Card>
-            <CardHeader title="Daily cash & verification" />
-            <TableSkeleton rows={6} columns={7} />
-          </Card>
+          <div className="rounded-xl border border-border bg-card shadow-neu">
+            <TableSkeleton rows={6} columns={8} />
+          </div>
         </>
       ) : (
         <>
           <div className="ui-kpi-grid grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
-              label="Total cash in month"
+              label="Total cash"
               value={formatCents(summary.totalCashCents)}
-              hint={`${reports.length} store-day report${reports.length === 1 ? "" : "s"}`}
+              hint={`${reports.length} records`}
               active={statusFilter === "all"}
               onClick={() => setStatusFilter("all")}
             />
             <StatCard
-              label="Pending employee entry"
+              label="Pending entry"
               value={summary.pendingCount}
-              hint={`${formatCents(summary.pendingCashCents)} awaiting submission`}
+              hint={formatCents(summary.pendingCashCents)}
               tone={summary.pendingCount > 0 ? "warning" : "default"}
               active={statusFilter === "PENDING"}
               onClick={() => setStatusFilter((curr) => (curr === "PENDING" ? "all" : "PENDING"))}
             />
             <StatCard
-              label="Awaiting verification"
+              label="Submitted"
               value={summary.submittedCount}
-              hint={`${formatCents(summary.submittedCashCents)} ready to review`}
-              tone={summary.submittedCount > 0 ? "default" : "default"}
+              hint={formatCents(summary.submittedCashCents)}
               active={statusFilter === "SUBMITTED"}
               onClick={() => setStatusFilter((curr) => (curr === "SUBMITTED" ? "all" : "SUBMITTED"))}
             />
             <StatCard
               label="Verified & picked up"
               value={summary.settledCount}
-              hint={`${formatCents(summary.settledCashCents)} settled`}
+              hint={formatCents(summary.settledCashCents)}
               tone="success"
               active={statusFilter === "VERIFIED_OR_PICKED_UP"}
               onClick={() => setStatusFilter((curr) => (curr === "VERIFIED_OR_PICKED_UP" ? "all" : "VERIFIED_OR_PICKED_UP"))}
             />
           </div>
 
-          <Card>
-            <CardHeader
-              title="Daily cash & verification"
-              action={
-                <div className="flex flex-wrap items-center gap-2">
-                  {(data?.stores.length ?? 0) > 1 && (
-                    <Select
-                      value={storeFilter}
-                      onChange={(e) => setStoreFilter(e.target.value)}
-                      className="h-9 w-52 text-sm"
-                      aria-label="Filter by store"
-                    >
-                      <option value="">All stores ({data?.stores.length ?? 0})</option>
-                      {(data?.stores ?? []).map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </div>
-              }
-            />
-            <LoadingBar active={loading} />
-            {!filteredReports.length ? (
-              <EmptyState
-                title={reports.length ? "No matching cash records" : `No cash reports for ${month}`}
-                description={
-                  reports.length
-                    ? "Try clearing the store or KPI status filter."
-                    : canImportPos
-                      ? "Import a POS register export to calculate Cash tenders and notify store employees, or record an entry manually."
-                      : "Pending store cash tasks from POS imports or manual entries will appear here."
-                }
-                action={
-                  reports.length ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
+          <LoadingBar active={loading} />
+
+          <Table
+            toolbar={
+              <FilterBar active={hasFilters} onClear={clearFilters}>
+                <FilterSearch
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Search stores or notes"
+                  ariaLabel="Search cash records"
+                />
+                <FilterDivider />
+                <OptionalPeriodPicker
+                  variant="pill"
+                  year={period.year}
+                  month={period.month}
+                  from={period.from}
+                  to={period.to}
+                  onChange={setPeriod}
+                />
+                {((data?.stores.length ?? 0) > 1 || statusFilter !== "all") && (
+                  <>
+                    <FilterDivider />
+                    <FilterPanel
+                      active={Boolean(storeFilter || statusFilter !== "all")}
+                      onClear={() => {
                         setStoreFilter("");
                         setStatusFilter("all");
                       }}
                     >
-                      Reset filters
-                    </Button>
-                  ) : undefined
-                }
-              />
-            ) : (
-              <>
-                <div className="hidden md:block">
-                  <Table>
-                    <thead>
-                      <tr>
-                        <Th>Date</Th>
-                        <Th>Store</Th>
-                        <Th className="text-right">Cash</Th>
-                        <Th className="text-right">Expenses / Out</Th>
-                        <Th className="text-right">Balance</Th>
-                        <Th className="text-center">Receipts</Th>
-                        <Th>Status</Th>
-                        <Th>Updated by</Th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredReports.map((r) => {
-                        const outCents = r.adnanCents + r.employeeCents + r.expenseCents;
-                        const statusInfo = STATUS_META[r.verificationStatus] ?? STATUS_META.PENDING;
-                        return (
-                          <tr
-                            key={r.id}
-                            className="cursor-pointer transition-colors hover:bg-muted/40"
-                            onClick={() => openReportModal(r)}
-                          >
-                            <Td className="tabular-nums font-medium">{formatDate(r.date)}</Td>
-                            <Td>
-                              <div className="font-medium text-foreground">{r.store.name}</div>
-                              {r.posTransactionCount > 0 && (
-                                <div className="text-xs text-muted-foreground">
-                                  POS: {r.posTransactionCount} cash txn{r.posTransactionCount === 1 ? "" : "s"}
-                                </div>
-                              )}
-                            </Td>
-                            <Td className="text-right tabular-nums">
-                              <Money cents={r.cashCents} />
-                            </Td>
-                            <Td className="text-right tabular-nums text-muted-foreground">
-                              <Money cents={outCents} />
-                            </Td>
-                            <Td className="text-right tabular-nums font-medium">
-                              <Money cents={balance(r)} />
-                            </Td>
-                            <Td className="text-center">
-                              {r.receipts.length > 0 ? (
-                                <Badge tone="blue">{r.receipts.length} file{r.receipts.length === 1 ? "" : "s"}</Badge>
-                              ) : (
-                                <span className="text-xs text-muted-foreground">—</span>
-                              )}
-                            </Td>
-                            <Td>
-                              <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
-                            </Td>
-                            <Td className="text-xs text-muted-foreground">{r.updatedBy}</Td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </Table>
-                </div>
-
-                <div className="divide-y divide-border md:hidden">
-                  {filteredReports.map((r) => {
-                    const outCents = r.adnanCents + r.employeeCents + r.expenseCents;
-                    const statusInfo = STATUS_META[r.verificationStatus] ?? STATUS_META.PENDING;
-                    return (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => openReportModal(r)}
-                        className="flex w-full flex-col gap-2 px-4 py-3.5 text-left transition-colors hover:bg-muted/40"
+                      {(data?.stores.length ?? 0) > 1 && (
+                        <Select
+                          value={storeFilter}
+                          onChange={(e) => setStoreFilter(e.target.value)}
+                          className="h-10 w-auto text-sm"
+                          aria-label="Filter by store"
+                        >
+                          <option value="">All stores ({data?.stores.length ?? 0})</option>
+                          {(data?.stores ?? []).map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                      <Select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+                        className="h-10 w-auto text-sm"
+                        aria-label="Filter by status"
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <p className="text-sm font-medium text-foreground">{r.store.name}</p>
-                            <p className="text-xs text-muted-foreground tabular-nums">{formatDate(r.date)}</p>
-                          </div>
-                          <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
-                        </div>
-                        <div className="grid grid-cols-3 gap-2 text-xs">
-                          <div>
-                            <span className="text-muted-foreground">Cash</span>
-                            <p className="font-medium tabular-nums">{formatCents(r.cashCents)}</p>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground">Out / Exp</span>
-                            <p className="font-medium tabular-nums">{formatCents(outCents)}</p>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground">Balance</span>
-                            <p className="font-medium tabular-nums">{formatCents(balance(r))}</p>
-                          </div>
-                        </div>
-                        {r.receipts.length > 0 && (
-                          <div className="flex items-center gap-1.5 text-xs text-primary">
-                            <Receipt className="h-3.5 w-3.5" />
-                            <span>{r.receipts.length} receipt{r.receipts.length === 1 ? "" : "s"} attached</span>
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
+                        <option value="all">All statuses</option>
+                        <option value="PENDING">Pending</option>
+                        <option value="SUBMITTED">Submitted</option>
+                        <option value="VERIFIED_OR_PICKED_UP">Verified &amp; picked up</option>
+                      </Select>
+                    </FilterPanel>
+                  </>
+                )}
+              </FilterBar>
+            }
+            empty={
+              filteredReports.length === 0 ? (
+                <EmptyState
+                  title={reports.length ? "No matching cash records" : "No cash records for this period"}
+                  action={
+                    hasFilters ? (
+                      <Button variant="secondary" onClick={clearFilters}>
+                        Clear filters
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : undefined
+            }
+          >
+            <thead>
+              <tr>
+                <Th>Store</Th>
+                <Th>Date</Th>
+                <Th align="right">Cash</Th>
+                <Th align="right">Adnan</Th>
+                <Th align="right">Employee</Th>
+                <Th align="right">Expenses</Th>
+                <Th align="right">Balance</Th>
+                <Th align="right">Receipts</Th>
+                <Th>Status</Th>
+                <Th>Updated by</Th>
+              </tr>
+            </thead>
+            {filteredReports.length > 0 && (
+              <tbody>
+                {filteredReports.map((r) => (
+                  <tr
+                    key={r.id}
+                    className="cursor-pointer transition-colors hover:bg-muted/40"
+                    onClick={() => openReportModal(r)}
+                  >
+                    <Td className="font-medium text-foreground">{r.store.name}</Td>
+                    <Td className="whitespace-nowrap tabular-nums">{formatDate(r.date)}</Td>
+                    <Td align="right">
+                      <Money cents={r.cashCents} />
+                    </Td>
+                    <Td align="right" className="text-muted-foreground">
+                      <Money cents={r.adnanCents} />
+                    </Td>
+                    <Td align="right" className="text-muted-foreground">
+                      <Money cents={r.employeeCents} />
+                    </Td>
+                    <Td align="right" className="text-muted-foreground">
+                      <Money cents={r.expenseCents} />
+                    </Td>
+                    <Td align="right" className="font-medium">
+                      <Money cents={balance(r)} />
+                    </Td>
+                    <Td align="right" className="tabular-nums text-muted-foreground">
+                      {r.receipts.length > 0 ? r.receipts.length : "—"}
+                    </Td>
+                    <Td>
+                      <StatusBadge status={r.verificationStatus} />
+                    </Td>
+                    <Td className="text-xs text-muted-foreground">{r.updatedBy}</Td>
+                  </tr>
+                ))}
+              </tbody>
             )}
-          </Card>
+          </Table>
         </>
       )}
 
-      {/* Cash entry & receipt verification modal */}
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title={editing ? `${editing.store.name} · ${formatDate(editing.date)}` : "New cash entry"}
+        title={editing ? `${editing.store.name} · ${formatDate(editing.date)}` : "Add cash entry"}
         width="xl"
       >
         <div className="space-y-4">
@@ -924,19 +876,15 @@ export function CashReports({
 
           {editing && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={STATUS_META[editing.verificationStatus].tone}>
-                  {STATUS_META[editing.verificationStatus].label}
-                </Badge>
+              <div className="flex flex-wrap items-center gap-3">
+                <StatusBadge status={editing.verificationStatus} />
                 {editing.posExpectedCents !== null && (
-                  <span className="text-muted-foreground">
-                    POS expected: <strong className="text-foreground tabular-nums">{formatCents(editing.posExpectedCents)}</strong> ({editing.posTransactionCount} txns)
+                  <span className="text-muted-foreground tabular-nums">
+                    POS cash: <strong className="text-foreground">{formatCents(editing.posExpectedCents)}</strong> ({editing.posTransactionCount} txns)
                   </span>
                 )}
               </div>
-              {editing.verifiedBy && (
-                <span className="text-muted-foreground">Verified by {editing.verifiedBy}</span>
-              )}
+              {editing.verifiedBy && <span className="text-muted-foreground">Verified by {editing.verifiedBy}</span>}
               {!editing.verifiedBy && editing.submittedBy && (
                 <span className="text-muted-foreground">Submitted by {editing.submittedBy}</span>
               )}
@@ -977,8 +925,8 @@ export function CashReports({
               </Field>
             ))}
             <div className="flex flex-col justify-end rounded-lg border border-border bg-muted/20 px-3 py-2">
-              <span className="text-xs text-muted-foreground">Remaining net cash balance</span>
-              <span className={cn("mt-1 text-base font-semibold tabular-nums", editingBalance < 0 ? "text-danger" : "text-foreground")}>
+              <span className="text-xs text-muted-foreground">Expected balance</span>
+              <span className={cn("mt-1 text-base font-medium tabular-nums", editingBalance < 0 ? "text-danger" : "text-foreground")}>
                 {formatCents(editingBalance)}
               </span>
             </div>
@@ -986,29 +934,27 @@ export function CashReports({
 
           <Field
             label="Notes"
-            hint="Required if recording purchases/expenses, withdrawals, loans, or count variance."
+            hint="Required for withdrawals, expenses, loans, or count variance."
           >
             <Textarea
               rows={2}
               value={form.notes}
               disabled={(!canEdit || Boolean(editingLocked)) && !canPickup}
               onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              placeholder="Explain cash purchases, safe drop, or reopen reason..."
             />
           </Field>
 
-          {/* Purchase & deposit receipts section */}
           {editing && !employee && (
             <div className="space-y-2.5 rounded-xl border border-border bg-muted/20 p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                   <Receipt className="h-4 w-4 text-primary" />
-                  <span>Purchase & cash receipts ({editing.receipts.length})</span>
+                  <span>Receipts ({editing.receipts.length})</span>
                 </div>
-                <span className="text-xs text-muted-foreground">PDF, PNG, or JPEG up to 10 MB</span>
+                <span className="text-xs text-muted-foreground">PDF, PNG, or JPEG</span>
               </div>
 
-              {editing.receipts.length > 0 ? (
+              {editing.receipts.length > 0 && (
                 <div className="space-y-1.5">
                   {editing.receipts.map((rec) => (
                     <div
@@ -1018,14 +964,14 @@ export function CashReports({
                       <div className="flex min-w-0 items-center gap-2">
                         <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
                             <FileName name={rec.fileName} className="max-w-[180px]" />
-                            {rec.label && <Badge tone="neutral">{rec.label}</Badge>}
+                            {rec.label && <span className="text-muted-foreground">{rec.label}</span>}
                             {rec.amountCents !== null && (
                               <span className="font-medium tabular-nums text-foreground">{formatCents(rec.amountCents)}</span>
                             )}
                           </div>
-                          <p className="text-muted-foreground">Uploaded by {rec.uploadedBy}</p>
+                          <p className="text-muted-foreground">{rec.uploadedBy}</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-1">
@@ -1053,15 +999,13 @@ export function CashReports({
                     </div>
                   ))}
                 </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">No receipts uploaded for this date yet.</p>
               )}
 
               {canEdit && (!editingLocked || canPickup) && (
                 <div className="grid gap-2 pt-1 sm:grid-cols-[1fr_7rem_1fr_auto]">
                   <Input
                     type="text"
-                    placeholder="Label (e.g. Store supplies)"
+                    placeholder="Label"
                     value={receiptLabel}
                     disabled={receiptBusy}
                     onChange={(e) => setReceiptLabel(e.target.value)}
@@ -1069,44 +1013,38 @@ export function CashReports({
                   <Input
                     type="text"
                     inputMode="decimal"
-                    placeholder="Amount $"
+                    placeholder="Amount"
                     value={receiptAmount}
                     disabled={receiptBusy}
                     onChange={(e) => setReceiptAmount(e.target.value)}
                   />
-                  <input
+                  <Input
                     type="file"
                     accept=".pdf,.png,.jpg,.jpeg"
                     disabled={receiptBusy}
                     onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
-                    className="block w-full cursor-pointer rounded-lg border border-border bg-input px-2.5 py-2 text-xs text-foreground file:mr-2 file:rounded file:border-0 file:bg-muted file:px-2 file:py-1 file:text-xs"
                   />
                   <Button
                     variant="secondary"
-                    size="sm"
                     disabled={!receiptFile || receiptBusy}
                     onClick={() => void uploadReceipt()}
+                    loading={receiptBusy}
+                    loadingLabel="Uploading..."
                   >
-                    {receiptBusy ? "Uploading..." : "Attach"}
+                    Attach
                   </Button>
                 </div>
               )}
             </div>
           )}
 
-          {!editing && !employee && canEdit && (
-            <p className="text-xs text-muted-foreground">
-              Save or submit this entry first to attach purchase or deposit receipts.
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
             <div className="flex flex-wrap gap-2">
               {canPickup && editing && !editingLocked && (
                 <>
                   <Button variant="secondary" disabled={saving} onClick={() => void saveReport("verify")}>
                     <ClipboardCheck className="h-4 w-4" />
-                    Verify cash
+                    Verify
                   </Button>
                   <Button variant="secondary" disabled={saving} onClick={() => void saveReport("pickup")}>
                     <CheckCircle2 className="h-4 w-4" />
@@ -1132,8 +1070,8 @@ export function CashReports({
                 Cancel
               </Button>
               {canEdit && !editingLocked && (
-                <Button disabled={saving} onClick={() => void saveReport("submit")}>
-                  {saving ? "Saving..." : "Submit record"}
+                <Button disabled={saving} loading={saving} loadingLabel="Saving..." onClick={() => void saveReport("submit")}>
+                  Save report
                 </Button>
               )}
             </div>
@@ -1147,29 +1085,33 @@ export function CashReports({
           onClose={() => setImportOpen(false)}
           companyId={companyId}
           onImported={(periodFrom) => {
-            const targetMonth = periodFrom && /^\d{4}-\d{2}/.test(periodFrom) ? periodFrom.slice(0, 7) : month;
-            if (targetMonth !== month) setMonth(targetMonth);
-            void load(targetMonth);
+            if (periodFrom && /^\d{4}-\d{2}/.test(periodFrom)) {
+              const [y, m] = periodFrom.slice(0, 7).split("-").map(Number);
+              const nextPeriod: OptionalPeriodValue = { year: y, month: m };
+              setPeriod(nextPeriod);
+              void load(nextPeriod);
+            } else {
+              void load(period);
+            }
           }}
         />
       )}
 
-      {/* POS import history modal */}
-      <Modal open={historyOpen} onClose={() => setHistoryOpen(false)} title="POS cash import history" width="xl">
+      <Modal open={historyOpen} onClose={() => setHistoryOpen(false)} title="Import history" width="xl">
         <div className="space-y-3">
           {!data?.posImports?.length ? (
-            <p className="text-sm text-muted-foreground">No POS spreadsheets imported yet.</p>
+            <EmptyState title="No POS sheets imported" />
           ) : (
             <div className="max-h-96 overflow-auto rounded-lg border border-border">
-              <Table>
+              <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr>
                     <Th>File</Th>
                     <Th>Period</Th>
-                    <Th className="text-right">Cash rows</Th>
-                    <Th className="text-right">Skipped</Th>
-                    <Th className="text-right">Net Cash</Th>
-                    <Th className="text-right">Notified</Th>
+                    <Th align="right">Cash rows</Th>
+                    <Th align="right">Skipped</Th>
+                    <Th align="right">Net cash</Th>
+                    <Th align="right">Notified</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1182,30 +1124,26 @@ export function CashReports({
                       <Td className="text-xs tabular-nums">
                         {imp.periodFrom} – {imp.periodTo}
                       </Td>
-                      <Td className="text-right tabular-nums">{imp.processedCashRows}</Td>
-                      <Td className="text-right tabular-nums text-muted-foreground">{imp.skippedRows}</Td>
-                      <Td className="text-right tabular-nums font-medium">{formatCents(imp.totalCashCents)}</Td>
-                      <Td className="text-right tabular-nums">{imp.notificationsSent}</Td>
+                      <Td align="right">{imp.processedCashRows}</Td>
+                      <Td align="right" className="text-muted-foreground">{imp.skippedRows}</Td>
+                      <Td align="right" className="font-medium">{formatCents(imp.totalCashCents)}</Td>
+                      <Td align="right">{imp.notificationsSent}</Td>
                     </tr>
                   ))}
                 </tbody>
-              </Table>
+              </table>
             </div>
           )}
         </div>
       </Modal>
 
-      {/* Legacy employee portal link modal */}
-      <Modal open={linksOpen} onClose={() => setLinksOpen(false)} title="Employee self-service links" width="lg">
+      <Modal open={linksOpen} onClose={() => setLinksOpen(false)} title="Employee links" width="lg">
         <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Issue ongoing store portal links for employees without an app account. Employees with user accounts can log in directly and submit receipts here.
-          </p>
           {latestIssued && (
             <Alert tone="success">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="font-medium">Portal link ready for {latestIssued.employeeName}</p>
+                  <p className="font-medium">{latestIssued.employeeName}</p>
                   <p className="mt-1 truncate text-xs font-mono">{latestIssued.url}</p>
                 </div>
                 <Button size="sm" variant="secondary" onClick={() => void copyUrl(latestIssued.url)}>
@@ -1220,12 +1158,12 @@ export function CashReports({
             <EmptyState title="No active employees found" />
           ) : (
             <div className="max-h-96 overflow-auto rounded-lg border border-border">
-              <Table>
+              <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr>
                     <Th>Employee</Th>
                     <Th>Stores</Th>
-                    <Th className="text-right">Action</Th>
+                    <Th align="right">Action</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1236,7 +1174,7 @@ export function CashReports({
                         <div className="text-xs text-muted-foreground">{emp.email ?? emp.employeeNumber}</div>
                       </Td>
                       <Td className="text-xs text-muted-foreground">{emp.storeNames.join(", ") || "Unassigned"}</Td>
-                      <Td className="text-right">
+                      <Td align="right">
                         <Button
                           size="sm"
                           variant="secondary"
@@ -1249,7 +1187,7 @@ export function CashReports({
                     </tr>
                   ))}
                 </tbody>
-              </Table>
+              </table>
             </div>
           )}
         </div>

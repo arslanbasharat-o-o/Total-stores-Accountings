@@ -4,7 +4,11 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
-- Import POS register spreadsheets into **Cash management**, filter to processed `Cash` tenders (netting returns and excluding non-cash or failed/voided rows), notify assigned store employees of pending cash, support purchase/deposit receipt uploads on cash entries, and add cash verification states (`Pending`, `Submitted`, `Verified`, `Picked up`).
+- Replace the basic month input on **Cash management** with the shared calendar filter (`OptionalPeriodPicker`: `This month`, `Last month`, custom date range, and `All periods`), apply the **Employee portal** tabbed layout from PR #68, and update Next.js (`16.5.1`), ESLint 9 (`eslint-config-next` `16.5.1`), CodeQL actions (`4.39.6`), and dependencies.
+
+## [1.5.12] - 2026-12-18
+
+- Replace the **Cash management** month input with the shared `OptionalPeriodPicker` calendar filter, refine the employee portal header and tabs layout, upgrade Next.js to `16.5.1`, ESLint to `9.x`, CodeQL actions to `4.39.6`, and apply pending dependency updates.
 
 ## [1.5.11] - 2026-12-18
 
