@@ -31,6 +31,8 @@ import {
   DropdownMenuSeparator,
   Field,
   Input,
+  KpiSkeletonStrip,
+  LoadingBar,
   LoadingBlock,
   Modal,
   Money,
@@ -42,6 +44,7 @@ import {
   StatusBadge,
   TabNav,
   Table,
+  TableSkeleton,
   Td,
   Th,
   Textarea,
@@ -880,8 +883,10 @@ function PayablesPageInner() {
             </Alert>
           )}
 
-          {data && (
-            <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
+          {loading && !data ? (
+            <KpiSkeletonStrip count={5} />
+          ) : data ? (
+            <div className="ui-kpi-grid mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
               <StatCard
                 label={`Total ${pageTitle.toLowerCase()}`}
                 value={<Money cents={data.totals.total} />}
@@ -929,13 +934,14 @@ function PayablesPageInner() {
                 }}
               />
             </div>
-          )}
+          ) : null}
 
       <Card className="overflow-hidden">
+        <LoadingBar active={loading && Boolean(data)} />
         {loading && !data ? (
-          <LoadingBlock />
+          <TableSkeleton rows={7} columns={7} />
         ) : (
-          <>
+          <div className={loading ? "opacity-65 transition-opacity duration-150" : "ui-fade-up"}>
             <DataTable
               ariaLabel={pageTitle}
               tableKey={resolvedTabKey === "RENT" ? "payables.rent" : "payables.utilities"}
@@ -1021,7 +1027,7 @@ function PayablesPageInner() {
               }
             />
             {data && <Pagination page={data.page} pageCount={data.pageCount} total={data.total} onPage={setPage} />}
-          </>
+          </div>
         )}
       </Card>
         </>

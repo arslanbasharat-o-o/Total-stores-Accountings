@@ -22,6 +22,8 @@ import {
   EmptyState,
   Field,
   Input,
+  KpiSkeletonStrip,
+  LoadingBar,
   LoadingBlock,
   Modal,
   Money,
@@ -33,6 +35,7 @@ import {
   StatusBadge,
   TabNav,
   Table,
+  TableSkeleton,
   Td,
   Textarea,
   Th,
@@ -286,8 +289,10 @@ export default function ReconciliationPage() {
       {error && <Alert tone="error" className="mb-4">{error}</Alert>}
       {runResult && <Alert tone="success" className="mb-4">{runResult}</Alert>}
 
-      {data && (
-        <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+      {loading && !data ? (
+        <KpiSkeletonStrip count={4} />
+      ) : data ? (
+        <div className="ui-kpi-grid mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
           <StatCard
             label="Suggested matches"
             value={suggested.length}
@@ -321,7 +326,7 @@ export default function ReconciliationPage() {
             onClick={() => setTab("unmatched")}
           />
         </div>
-      )}
+      ) : null}
 
       <div className="mb-5">
         <TabNav
@@ -379,8 +384,11 @@ export default function ReconciliationPage() {
         </FilterBar>
       </div>
 
+      <LoadingBar active={loading && Boolean(data)} />
       {loading && !data ? (
-        <LoadingBlock />
+        <Card className="overflow-hidden">
+          <TableSkeleton rows={6} columns={6} showToolbar={false} />
+        </Card>
       ) : !data ? null : tab === "matches" ? (
         <Card className="overflow-hidden">
           <CardHeader title="Payment matches" />

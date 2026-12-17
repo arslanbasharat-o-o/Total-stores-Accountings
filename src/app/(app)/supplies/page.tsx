@@ -23,6 +23,8 @@ import {
   EmptyState,
   Field,
   Input,
+  KpiSkeletonStrip,
+  LoadingBar,
   LoadingBlock,
   Modal,
   PageHeader,
@@ -31,6 +33,7 @@ import {
   StatCard,
   StatusBadge,
   Table,
+  TableSkeleton,
   Textarea,
   Td,
   Th,
@@ -561,10 +564,19 @@ export default function SuppliesPage() {
       />
       {error && <Alert tone="error" className="mb-4">{error}</Alert>}
       {loading && !data ? (
-        <LoadingBlock label="Loading store supplies…" />
+        <div className="space-y-6">
+          <KpiSkeletonStrip count={3} className="mb-0" />
+          <Card className="overflow-hidden">
+            <TableSkeleton rows={5} columns={6} showToolbar={false} />
+          </Card>
+          <Card className="overflow-hidden">
+            <TableSkeleton rows={5} columns={5} />
+          </Card>
+        </div>
       ) : data ? (
         <>
-          <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
+          <LoadingBar active={loading} />
+          <div className="ui-kpi-grid mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
             <StatCard
               label="Open orders"
               value={openOrders.length}

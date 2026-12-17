@@ -19,6 +19,7 @@ import {
   Card,
   CardHeader,
   EmptyState,
+  LoadingBar,
   LoadingBlock,
   Money,
   PageHeader,
@@ -27,6 +28,7 @@ import {
   StatusBadge,
   TabNav,
   Table,
+  TableSkeleton,
   Td,
   Th,
 } from "@/components/ui";
@@ -376,19 +378,32 @@ export default function ReportsPage() {
         </Button>
       </div>
 
-      {loading && !dataForTab(tab, { payables, aging, matrix, comparison, profile }) ? (
-        <LoadingBlock />
-      ) : tab === "payables" ? (
-        <PayablesTab data={payables} />
-      ) : tab === "aging" ? (
-        <AgingTab data={aging} />
-      ) : tab === "matrix" ? (
-        <MatrixTab data={matrix} />
-      ) : tab === "comparison" ? (
-        <ComparisonTab data={comparison} />
-      ) : (
-        <StoreTab data={profile} />
-      )}
+      <LoadingBar active={loading && Boolean(dataForTab(tab, { payables, aging, matrix, comparison, profile }))} />
+      <div key={tab} className="ui-page-enter">
+        {loading && !dataForTab(tab, { payables, aging, matrix, comparison, profile }) ? (
+          tab === "comparison" ? (
+            <Card className="overflow-hidden">
+              <TableSkeleton rows={5} columns={4} showToolbar={false} />
+            </Card>
+          ) : (
+            <LoadingBlock
+              showHeader={false}
+              kpiCount={tab === "aging" ? 6 : tab === "store" ? 4 : 5}
+              rows={6}
+            />
+          )
+        ) : tab === "payables" ? (
+          <PayablesTab data={payables} />
+        ) : tab === "aging" ? (
+          <AgingTab data={aging} />
+        ) : tab === "matrix" ? (
+          <MatrixTab data={matrix} />
+        ) : tab === "comparison" ? (
+          <ComparisonTab data={comparison} />
+        ) : (
+          <StoreTab data={profile} />
+        )}
+      </div>
     </div>
   );
 }

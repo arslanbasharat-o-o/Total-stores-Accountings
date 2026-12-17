@@ -26,7 +26,8 @@ import {
   Alert,
   Card,
   CardHeader,
-  LoadingBlock,
+  DashboardSkeleton,
+  LoadingBar,
   Money,
   PageHeader,
   StatusBadge,
@@ -295,7 +296,7 @@ function AccountingDashboard() {
     if (refreshKey > 0) void load();
   }, [refreshKey, load]);
 
-  if (loading && !data) return <LoadingBlock label="Loading dashboard…" />;
+  if (loading && !data) return <DashboardSkeleton label="Loading dashboard…" />;
   if (!companyId) return <Alert tone="warning">This account is not linked to a company.</Alert>;
   if (!data) {
     return (
@@ -396,7 +397,9 @@ function AccountingDashboard() {
 
       {error && <Alert tone="error" className="mb-5">{error}</Alert>}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <LoadingBar active={loading && Boolean(data)} />
+
+      <div className={`ui-kpi-grid grid gap-4 transition-opacity duration-150 sm:grid-cols-2 xl:grid-cols-4 ${loading && data ? "opacity-70" : ""}`}>
         <SummaryCard
           href={buildPayablesHref()}
           label="Expenses this period"
@@ -453,7 +456,9 @@ function AccountingDashboard() {
       {data.categorySummaries && data.categorySummaries.length > 0 && (
         <div className="mt-6">
           <h2 className="mb-3 text-sm font-medium text-foreground">Pending by category</h2>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <LoadingBar active={loading && Boolean(data)} />
+
+      <div className={`ui-kpi-grid grid gap-4 transition-opacity duration-150 sm:grid-cols-2 xl:grid-cols-4 ${loading && data ? "opacity-70" : ""}`}>
             {data.categorySummaries.map((category) => {
               const isSalaries = category.code.toUpperCase() === "SALARIES";
               const sal = isSalaries ? data.salarySummary : undefined;

@@ -30,6 +30,8 @@ import {
   EmptyState,
   Field,
   Input,
+  KpiSkeletonStrip,
+  LoadingBar,
   LoadingBlock,
   Modal,
   Money,
@@ -40,6 +42,7 @@ import {
   StatCard,
   StatusBadge,
   Table,
+  TableSkeleton,
   TabNav,
   Td,
   Textarea,
@@ -550,8 +553,10 @@ export default function PaymentsPage() {
 
       {activeView === "to-pay" ? (
         <>
-          {openBillsData && (
-            <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+          {loading && !openBillsData ? (
+            <KpiSkeletonStrip count={4} />
+          ) : openBillsData ? (
+            <div className="ui-kpi-grid mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
               <StatCard
                 label="Expenses in view"
                 value={openBillsData.total}
@@ -579,15 +584,16 @@ export default function PaymentsPage() {
                 onClick={() => setPayableStatus((c) => (c === "OVERDUE" ? "" : "OVERDUE"))}
               />
             </div>
-          )}
+          ) : null}
 
           <Card className="overflow-hidden">
+            <LoadingBar active={loading && Boolean(openBillsData)} />
             <CardHeader
               title="Expenses to pay"
               action={<span className="text-xs font-medium text-muted-foreground tabular-nums">{openBills.length} shown</span>}
             />
             {loading && !openBillsData ? (
-              <LoadingBlock />
+              <TableSkeleton rows={6} columns={7} />
             ) : (
               <Table
                 empty={
@@ -707,8 +713,10 @@ export default function PaymentsPage() {
         </>
       ) : (
         <>
-          {data && (
-            <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+          {loading && !data ? (
+            <KpiSkeletonStrip count={4} />
+          ) : data ? (
+            <div className="ui-kpi-grid mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
               <StatCard
                 label="Payments in view"
                 value={data.total}
@@ -742,11 +750,12 @@ export default function PaymentsPage() {
                 }}
               />
             </div>
-          )}
+          ) : null}
 
           <Card className="overflow-hidden">
+            <LoadingBar active={loading && Boolean(data)} />
             {loading && !data ? (
-              <LoadingBlock />
+              <TableSkeleton rows={6} columns={8} />
             ) : (
               <>
                 <DataTable

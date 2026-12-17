@@ -14,7 +14,7 @@ export { TabNav } from "@/components/ui/tabs";
 export { RowActions } from "@/components/ui/row-actions";
 export { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 export { DatePicker } from "@/components/ui/calendar";
-export { LoadingBlock } from "@/components/ui/skeleton";
+export { Skeleton, KpiSkeletonStrip, TableSkeleton, LoadingBar, DashboardSkeleton, LoadingBlock } from "@/components/ui/skeleton";
 export { toast } from "@/components/ui/sonner";
 export { DataTable } from "@/components/ui/data-table";
 export { FileName } from "@/components/ui/file-name";

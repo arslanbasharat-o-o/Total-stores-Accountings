@@ -28,7 +28,8 @@ import {
   Field,
   FileName,
   Input,
-  LoadingBlock,
+  KpiSkeletonStrip,
+  LoadingBar,
   Modal,
   Money,
   PageHeader,
@@ -38,6 +39,7 @@ import {
   StatCard,
   StatusBadge,
   Table,
+  TableSkeleton,
   Td,
   Textarea,
   Th,
@@ -509,8 +511,10 @@ export default function BankStatementsPage() {
         </FilterBar>
       </div>
 
-      {summary && (
-        <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
+      {loading && !data ? (
+        <KpiSkeletonStrip count={5} />
+      ) : summary ? (
+        <div className="ui-kpi-grid mb-6 grid grid-cols-2 gap-4 lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
           <StatCard
             label="Statements"
             value={summary.statements}
@@ -536,13 +540,14 @@ export default function BankStatementsPage() {
           />
           <StatCard label="Accounts" value={summary.accounts} href="/bank-accounts" />
         </div>
-      )}
+      ) : null}
 
       <div className="grid gap-4">
         <Card id="uploaded-statements-card" className="overflow-hidden">
+          <LoadingBar active={loading && Boolean(data)} />
           <CardHeader title="Uploaded statements" />
           {loading && !data ? (
-            <LoadingBlock />
+            <TableSkeleton rows={5} columns={8} showToolbar={false} />
           ) : filteredStatements.length === 0 ? (
             <EmptyState
               title={hasFilters && (data?.statements.length ?? 0) > 0 ? "No statements match these filters" : "No statements uploaded"}
@@ -801,7 +806,9 @@ export default function BankStatementsPage() {
         }
       >
         {detailLoading ? (
-          <LoadingBlock label="Loading transactions…" />
+          <div className="rounded-xl border border-border overflow-hidden">
+            <TableSkeleton rows={4} columns={4} showToolbar={false} />
+          </div>
         ) : detailError ? (
           <Alert tone="error">{detailError}</Alert>
         ) : detail ? (

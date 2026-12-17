@@ -7,7 +7,7 @@ import { centsToMajorString, formatCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
 import { Copy, Link2, Plus, RefreshCw } from "lucide-react";
 import { FILTER_PILL_CONTROL_CLASS, FilterBar, FilterDivider } from "@/components/filter-panel";
-import { Alert, Button, Card, DataTable, Field, Input, LoadingBlock, Modal, PageHeader, Select, StatCard, StatusBadge, Textarea, toast } from "@/components/ui";
+import { Alert, Button, Card, DataTable, Field, Input, LoadingBar, Modal, PageHeader, Select, StatCard, StatusBadge, TableSkeleton, Textarea, toast } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
 type Report = { id: string; storeId: string; store: { name: string }; date: string; cashCents: number; adnanCents: number; employeeCents: number; expenseCents: number; countedCents: number | null; notes: string; pickedUpAt: string | null; pickedUpBy: string | null; updatedBy: string; version: number };
@@ -171,8 +171,13 @@ export function CashReports({ endpoint, companyId, title, canEdit = true, canPic
         onClick={() => setStatus((cur) => (cur === "picked" ? "" : "picked"))}
       />
     </div>
-    {loading ? <LoadingBlock /> : (
+    {loading && !data ? (
       <Card className="overflow-hidden">
+        <TableSkeleton rows={6} columns={8} />
+      </Card>
+    ) : (
+      <Card className="overflow-hidden">
+        <LoadingBar active={loading} />
         <DataTable
           tableKey="cash"
           ariaLabel="Cash reports"
@@ -276,7 +281,9 @@ export function CashReports({ endpoint, companyId, title, canEdit = true, canPic
           Issue or refresh monthly portal links for cash submission and employee self-onboarding. New links replace any unused link for that employee.
         </p>
         {linksLoading ? (
-          <LoadingBlock label="Loading employees…" />
+          <div className="rounded-lg border border-border overflow-hidden">
+            <TableSkeleton rows={4} columns={3} showToolbar={false} />
+          </div>
         ) : portalEmployees.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">No active employees in scope.</p>
         ) : (

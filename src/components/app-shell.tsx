@@ -207,6 +207,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = React.useState<NotificationItem[]>([]);
   const [unreadNotifications, setUnreadNotifications] = React.useState(0);
   const router = useRouter();
+  const pathname = usePathname();
   const sidebarExpanded = sidebarHovered || sidebarFocused;
   const canViewNotifications =
     hasPermission(user, PERMISSIONS.NOTIFICATION_VIEW) &&
@@ -439,7 +440,9 @@ function Shell({ children }: { children: React.ReactNode }) {
           </header>
 
           <main className="mx-auto w-full max-w-none min-w-0 flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8">
-            {children}
+            <div key={pathname} className="ui-page-enter">
+              {children}
+            </div>
           </main>
 
         </div>
