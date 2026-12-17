@@ -13,6 +13,7 @@ import { PERMISSIONS } from "@/lib/constants";
 import { EMAIL_ERROR, OPTIONAL_EMAIL_HINT, isValidEmail } from "@/lib/validation";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
+import { StoreEmployeesHoverCell, type StoreActiveEmployeeItem } from "@/components/store-assignments-cell";
 import { normalizeUSState, stateCode, US_STATES } from "@/lib/us-states";
 import {
   Alert,
@@ -54,6 +55,7 @@ interface StoreRow {
   closingDate: string | null;
   notes: string | null;
   _count: { employees: number; payables: number };
+  activeEmployees?: StoreActiveEmployeeItem[];
 }
 
 interface StoreFormState {
@@ -451,7 +453,13 @@ export default function StoresPage() {
       accessorFn: (r) => r._count.employees,
       header: "Employees",
       meta: { align: "right" },
-      cell: ({ row }) => row.original._count.employees,
+      cell: ({ row }) => (
+        <StoreEmployeesHoverCell
+          count={row.original._count.employees}
+          employees={row.original.activeEmployees ?? []}
+          storeName={row.original.name}
+        />
+      ),
     },
     {
       id: "payables",

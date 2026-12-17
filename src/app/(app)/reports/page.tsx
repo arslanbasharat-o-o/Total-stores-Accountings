@@ -422,7 +422,7 @@ function PayablesTab({ data }: { data: PayablesReport | null; }) {
   if (!data) return <EmptyState title="Report data is not available" />;
   return (
     <>
-      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
+      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5">
         <StatCard label="Expenses" value={data.summary.count} />
         <StatCard label="Total" value={<Money cents={data.summary.total} />} />
         <StatCard label="Recorded paid" value={<Money cents={data.summary.paid} />} />
@@ -550,7 +550,7 @@ function MatrixTab({ data }: { data: MatrixReport | null; }) {
   if (!data) return <EmptyState title="Expense data is not available" />;
   return (
     <>
-      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
+      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5">
         <StatCard label="Period" value={data.period.label} />
         <StatCard label="Total expenses" value={<Money cents={data.grand.total} />} />
         <StatCard label="Recorded paid" value={<Money cents={data.grand.paid} />} />

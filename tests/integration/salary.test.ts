@@ -626,4 +626,40 @@ describe("Salary import — creates salary obligations", () => {
     expect(savedSalary.netSalaryCents).toBe(salary.netSalaryCents - 50_000);
     expect(savedBill).toMatchObject({ totalAmountCents: salary.netSalaryCents - 50_000, paidCents: salary.netSalaryCents, adjustmentCents: -50_000 });
   }, 15_000);
+
+  it("does not double-deduct approved chargebacks when an employee has multiple stores in one term", async () => {
+    const employee = await seedEmployee();
+    await prisma.employeeStoreAssignment.create({
+      data: {
+        employeeId: employee.id,
+        storeId: fixture.storeB.id,
+        effectiveFrom: new Date("2026-01-01"),
+        allocationPercent: 100,
+      },
+    });
+    await prisma.employeeChargeback.create({
+      data: {
+        companyId: fixture.companyId,
+        employeeId: employee.id,
+        amountCents: 20_000,
+        chargebackDate: new Date("2026-12-05"),
+        deductionYear: 2026,
+        deductionMonth: 12,
+        reason: "Drawer shortage",
+        status: "APPROVED",
+      },
+    });
+
+    const first = await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [{ employeeId: employee.id, storeId: fixture.storeA.id, periodYear: 2026, periodMonth: 12, periodIndex: 1 }],
+    });
+    const second = await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [{ employeeId: employee.id, storeId: fixture.storeB.id, periodYear: 2026, periodMonth: 12, periodIndex: 1 }],
+    });
+
+    expect(first.records[0].netSalaryCents).toBe(165_000); // 175_000 - 10_000 half-month chargeback
+    expect(second.records[0].netSalaryCents).toBe(175_000); // chargeback already applied for this term
+  });
 });

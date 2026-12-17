@@ -1528,28 +1528,51 @@ export async function createManualSalaries(
 
   // Approved employee chargebacks must always reduce pay, even if a form or
   // imported sheet omitted them. Only the shortfall is applied to avoid double counting.
-  const approved = await prisma.employeeChargeback.groupBy({
-    by: ["employeeId", "deductionYear", "deductionMonth"],
-    where: {
-      companyId: input.companyId,
-      status: "APPROVED",
-      OR: normalized.map((row) => ({
-        employeeId: row.employee.id,
-        deductionYear: row.periodYear,
-        deductionMonth: row.periodMonth,
-      })),
-    },
-    _sum: { amountCents: true },
-  });
+  const [approved, existingChargebacks] = await Promise.all([
+    prisma.employeeChargeback.groupBy({
+      by: ["employeeId", "deductionYear", "deductionMonth"],
+      where: {
+        companyId: input.companyId,
+        status: "APPROVED",
+        OR: normalized.map((row) => ({
+          employeeId: row.employee.id,
+          deductionYear: row.periodYear,
+          deductionMonth: row.periodMonth,
+        })),
+      },
+      _sum: { amountCents: true },
+    }),
+    prisma.salaryRecord.groupBy({
+      by: ["employeeId", "periodYear", "periodMonth", "periodIndex"],
+      where: {
+        status: { not: "CANCELLED" },
+        OR: normalized.map((row) => ({
+          employeeId: row.employee.id,
+          periodYear: row.periodYear,
+          periodMonth: row.periodMonth,
+          periodIndex: row.periodIndex,
+        })),
+      },
+      _sum: { chargebackCents: true },
+    }),
+  ]);
   const approvedByEmployee = new Map(
     approved.map((row) => [`${row.employeeId}:${row.deductionYear}:${row.deductionMonth}`, row._sum.amountCents ?? 0]),
   );
+  const appliedByEmployeeTerm = new Map(
+    existingChargebacks.map((row) => [
+      `${row.employeeId}:${row.periodYear}:${row.periodMonth}:${row.periodIndex}`,
+      row._sum.chargebackCents ?? 0,
+    ]),
+  );
   for (const row of normalized) {
+    const termKey = `${row.employee.id}:${row.periodYear}:${row.periodMonth}:${row.periodIndex}`;
     const approvedMonthlyCents = approvedByEmployee.get(`${row.employee.id}:${row.periodYear}:${row.periodMonth}`) ?? 0;
-    const approvedCents = fixedSalaryForPeriod(approvedMonthlyCents, row.periodIndex);
-    if (approvedCents > (row.chargebackCents ?? 0)) {
-      const extra = approvedCents - (row.chargebackCents ?? 0);
-      row.chargebackCents = approvedCents;
+    const alreadyAppliedCents = appliedByEmployeeTerm.get(termKey) ?? 0;
+    const remainingTermCap = Math.max(0, fixedSalaryForPeriod(approvedMonthlyCents, row.periodIndex) - alreadyAppliedCents);
+    if (remainingTermCap > (row.chargebackCents ?? 0)) {
+      const extra = remainingTermCap - (row.chargebackCents ?? 0);
+      row.chargebackCents = remainingTermCap;
       row.netSalaryCents -= extra;
       if (row.netSalaryCents < 0) {
         throw new ApiError(
@@ -1559,6 +1582,7 @@ export async function createManualSalaries(
         );
       }
     }
+    appliedByEmployeeTerm.set(termKey, alreadyAppliedCents + (row.chargebackCents ?? 0));
   }
 
   const seenKeys = new Set<string>();

@@ -63,7 +63,7 @@ export function StatCard({
   return (
     <Card className="min-w-0 p-4 sm:p-5">
       <p className="text-xs font-medium leading-none text-muted-foreground">{label}</p>
-      <p className={cn("mt-2 truncate font-sans text-xl font-medium leading-none tabular-nums sm:text-[28px]", tones[tone])}>
+      <p className={cn("mt-2 truncate font-sans text-xl font-medium leading-none tabular-nums sm:text-2xl", tones[tone])}>
         {value}
       </p>
       {hint && <p className="readable-copy mt-2 text-xs leading-[1.4] text-muted-foreground">{hint}</p>}

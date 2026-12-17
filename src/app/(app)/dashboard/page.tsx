@@ -73,6 +73,15 @@ interface DashboardData {
     pendingCount: number;
     awaitingAmountCount: number;
   }[];
+  salarySummary?: {
+    term1: { count: number; totalCents: number; paidCents: number; pendingCents: number };
+    term2: { count: number; totalCents: number; paidCents: number; pendingCents: number };
+    legacy: { count: number; totalCents: number; paidCents: number; pendingCents: number };
+    count: number;
+    totalCents: number;
+    paidCents: number;
+    pendingCents: number;
+  };
   charts: {
     monthly: { label: string; total: number; paid: number; verified: number }[];
     categorySeries: { name: string; total: number }[];
@@ -445,22 +454,38 @@ function AccountingDashboard() {
         <div className="mt-6">
           <h2 className="mb-3 text-sm font-medium text-foreground">Pending by category</h2>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {data.categorySummaries.map((category) => (
-              <SummaryCard
-                key={category.categoryId}
-                href={category.code.toUpperCase() === "SALARIES" ? buildPendingSalaryHref() : buildPayablesHref({ categoryId: category.categoryId })}
-                label={category.name}
-                amount={category.pendingCents}
-                tone={category.pendingCents > 0 || category.awaitingAmountCount > 0 ? "warning" : "default"}
-                detail={
-                  category.totalCount === 0
-                    ? "No records in period"
-                    : category.pendingCount > 0
-                      ? `${category.pendingCount} pending of ${category.totalCount} · Total ${formatCents(category.totalCents)}`
-                      : `All ${category.totalCount} paid · Total ${formatCents(category.totalCents)}`
-                }
-              />
-            ))}
+            {data.categorySummaries.map((category) => {
+              const isSalaries = category.code.toUpperCase() === "SALARIES";
+              const sal = isSalaries ? data.salarySummary : undefined;
+              const hasHalfTerms = Boolean(sal && (sal.term1.count > 0 || sal.term2.count > 0));
+              return (
+                <SummaryCard
+                  key={category.categoryId}
+                  href={isSalaries ? buildPendingSalaryHref() : buildPayablesHref({ categoryId: category.categoryId })}
+                  label={category.name}
+                  amount={category.pendingCents}
+                  tone={category.pendingCents > 0 || category.awaitingAmountCount > 0 ? "warning" : "default"}
+                  detail={
+                    category.totalCount === 0 ? (
+                      "No records in period"
+                    ) : (
+                      <>
+                        <span>
+                          {category.pendingCount > 0
+                            ? `${category.pendingCount} pending of ${category.totalCount} · Total ${formatCents(category.totalCents)}`
+                            : `All ${category.totalCount} paid · Total ${formatCents(category.totalCents)}`}
+                        </span>
+                        {hasHalfTerms && sal && (
+                          <span className="mt-1 block text-muted-foreground tabular-nums">
+                            1–15 {formatCents(sal.term1.totalCents)} · 16–end {formatCents(sal.term2.totalCents)}
+                          </span>
+                        )}
+                      </>
+                    )
+                  }
+                />
+              );
+            })}
           </div>
         </div>
       )}

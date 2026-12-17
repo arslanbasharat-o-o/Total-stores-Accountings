@@ -7,7 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 
 export const FILTER_PILL_CONTROL_CLASS =
-  "h-8 rounded-full border-0 bg-transparent px-2.5 text-xs font-medium shadow-none hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/20 sm:text-sm";
+  "h-8 rounded-full border-0 bg-transparent px-2.5 text-xs font-medium shadow-none hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/20 sm:text-xs";
 
 export function FilterBar({
   children,
@@ -25,7 +25,7 @@ export function FilterBar({
       role="group"
       aria-label="Filters"
       className={cn(
-        "inline-flex max-w-full flex-wrap items-center gap-1 rounded-2xl border border-border bg-card px-2 py-1 shadow-neu sm:rounded-full",
+        "inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-border bg-card px-2 py-1 shadow-neu sm:rounded-full",
         className,
       )}
     >
@@ -73,7 +73,7 @@ export function FilterSearch({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         aria-label={ariaLabel}
-        className="h-8 w-44 rounded-full border-0 bg-transparent pl-8 pr-2 text-xs shadow-none focus:bg-muted/40 focus:ring-0 sm:w-52 sm:text-sm"
+        className="h-8 w-44 rounded-full border-0 bg-transparent pl-8 pr-2 text-xs shadow-none focus:bg-muted/40 focus:ring-0 sm:w-48 sm:text-xs"
       />
     </div>
   );
@@ -97,7 +97,7 @@ export function FilterPanel({
           <button
             type="button"
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm",
+              "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20 data-[state=open]:bg-muted/70",
               active && "bg-primary/10 text-primary hover:bg-primary/15",
             )}
           >
