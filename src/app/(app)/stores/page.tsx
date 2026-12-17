@@ -30,6 +30,7 @@ import {
   PageHeader,
   RowActions,
   Select,
+  StatCard,
   StatusBadge,
   Textarea,
   toast,
@@ -554,11 +555,46 @@ export default function StoresPage() {
       {error && <Alert tone="error" className="mb-4">{error}</Alert>}
       {success && <Alert tone="success" className="mb-4">{success}</Alert>}
 
+      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+        <StatCard
+          label="Total stores"
+          value={rows.length}
+          active={!statusFilter && !missingIdOnly}
+          onClick={() => {
+            setStatusFilter("");
+            setMissingIdOnly(false);
+          }}
+        />
+        <StatCard
+          label="Active"
+          value={rows.filter((r) => r.status === "ACTIVE").length}
+          tone="success"
+          active={statusFilter === "ACTIVE" && !missingIdOnly}
+          onClick={() => {
+            setMissingIdOnly(false);
+            setStatusFilter((cur) => (cur === "ACTIVE" ? "" : "ACTIVE"));
+          }}
+        />
+        <StatCard
+          label="Missing Store ID"
+          value={rows.filter((r) => !r.storeNumber).length}
+          tone={rows.some((r) => !r.storeNumber) ? "warning" : "default"}
+          active={missingIdOnly}
+          onClick={() => setMissingIdOnly((cur) => !cur)}
+        />
+        <StatCard
+          label="Active employees"
+          value={rows.reduce((sum, r) => sum + r._count.employees, 0)}
+          href="/employees"
+        />
+      </div>
+
       <Card className="overflow-hidden">
         {loading && rows.length === 0 ? (
           <LoadingBlock />
         ) : (
           <DataTable
+            tableKey="stores"
             ariaLabel="Stores"
             data={filtered}
             columns={columns}

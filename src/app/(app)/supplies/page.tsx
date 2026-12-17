@@ -148,6 +148,7 @@ export default function SuppliesPage() {
   const [state, setState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
   const [search, setSearch] = React.useState("");
+  const [orderStatusFilter, setOrderStatusFilter] = React.useState<"" | "SUBMITTED" | "FULFILLED">("");
   const [day, setDay] = React.useState(() => toDateInput(new Date()));
   const [dialog, setDialog] = React.useState<"order" | "item" | null>(null);
   const [review, setReview] = React.useState<{ id: string; status: "FULFILLED" | "CANCELLED" } | null>(null);
@@ -203,12 +204,13 @@ export default function SuppliesPage() {
   const visible = (id: string) => (!storeId || id === storeId) && (!state || states.get(id) === state);
   const searchValue = search.trim().toLowerCase();
   const matchesSearch = (text: string) => !searchValue || text.toLowerCase().includes(searchValue);
-  const orders =
+  const allVisibleOrders =
     data?.orders.filter(
       (order) =>
         visible(order.storeId) &&
         matchesSearch(`${order.store.name} ${order.lines.map((line) => `${line.item.name} ${line.item.description}`).join(" ")}`),
     ) ?? [];
+  const orders = orderStatusFilter ? allVisibleOrders.filter((order) => order.status === orderStatusFilter) : allVisibleOrders;
   const report =
     data?.report.filter(
       (row) => visible(row.storeId) && matchesSearch(`${row.storeName} ${row.itemName}`),
@@ -217,9 +219,9 @@ export default function SuppliesPage() {
     data?.items.filter((entry) => matchesSearch(`${entry.name} ${entry.description}`)) ?? [];
   const activeItems = data?.items.filter((entry) => entry.active) ?? [];
 
-  const openOrders = orders.filter((order) => order.status === "SUBMITTED");
+  const openOrders = allVisibleOrders.filter((order) => order.status === "SUBMITTED");
   const fulfilledThisMonthCount = data?.fulfilledThisMonthCount ?? 0;
-  const hasFilters = Boolean(state || storeId || search || day !== today);
+  const hasFilters = Boolean(state || storeId || search || orderStatusFilter || day !== today);
   const lines = selectedItemIds.map((itemId) => ({ itemId }));
 
   const itemMetrics = new Map((data?.itemMetrics ?? []).map((metric) => [metric.itemId, metric]));
@@ -228,6 +230,7 @@ export default function SuppliesPage() {
     setState("");
     setStoreId("");
     setSearch("");
+    setOrderStatusFilter("");
     setDay(today);
   };
 
@@ -561,20 +564,36 @@ export default function SuppliesPage() {
         <LoadingBlock label="Loading store supplies…" />
       ) : data ? (
         <>
-          <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
             <StatCard
               label="Open orders"
               value={openOrders.length}
+              active={orderStatusFilter === "SUBMITTED"}
+              onClick={() => {
+                setOrderStatusFilter((c) => (c === "SUBMITTED" ? "" : "SUBMITTED"));
+                document.getElementById("supply-orders-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
             />
             <StatCard
               label="Fulfilled this month"
               value={fulfilledThisMonthCount}
               tone={fulfilledThisMonthCount ? "success" : "default"}
+              active={orderStatusFilter === "FULFILLED"}
+              onClick={() => {
+                setOrderStatusFilter((c) => (c === "FULFILLED" ? "" : "FULFILLED"));
+                document.getElementById("supply-orders-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
             />
-            <StatCard label="Active catalog items" value={activeItems.length} />
+            <StatCard
+              label="Active catalog items"
+              value={activeItems.length}
+              onClick={() => {
+                document.getElementById("supply-catalog-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+            />
           </div>
 
-          <Card className="mb-6 overflow-hidden">
+          <Card id="supply-catalog-card" className="mb-6 overflow-hidden">
             <CardHeader title="Supply catalog" />
             {catalogItems.length === 0 ? (
               <EmptyState
@@ -611,7 +630,7 @@ export default function SuppliesPage() {
                     return (
                       <tr key={entry.id} className="hover:bg-muted/30">
                         <Td className="font-medium text-foreground">{entry.name}</Td>
-                        <Td className="max-w-md whitespace-normal text-xs text-muted-foreground">{entry.description}</Td>
+                        <Td className="max-w-md whitespace-normal text-xs text-muted-foreground">{entry.description || "—"}</Td>
                         <Td>
                           <StatusBadge status={entry.active ? "ACTIVE" : "INACTIVE"} label={entry.active ? "Active" : "Archived"} />
                         </Td>
@@ -659,7 +678,7 @@ export default function SuppliesPage() {
             )}
           </Card>
 
-          <Card className="mb-6 overflow-hidden">
+          <Card id="supply-orders-card" className="mb-6 overflow-hidden">
             <DataTable
               ariaLabel="Store orders"
               data={orders}

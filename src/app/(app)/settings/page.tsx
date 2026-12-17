@@ -264,9 +264,11 @@ export default function SettingsPage() {
             <div className="divide-y divide-border">
               <div className="space-y-3 p-4">
                 <p className="text-xs font-medium text-muted-foreground">Expenses & approvals</p>
-                <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
+                <div className="grid gap-3 sm:grid-cols-2 sm:items-start">
                   {numberField("payable.defaultDueDays", "Default expense due days", 0, 365)}
-                  {toggle("approvals.paymentsRequired", "Require approval for payments")}
+                  <div className="sm:pt-6">
+                    {toggle("approvals.paymentsRequired", "Require approval for payments")}
+                  </div>
                 </div>
               </div>
 

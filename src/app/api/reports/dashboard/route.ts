@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, searchParams, intParam, ApiError } from "@/lib/api";
+import { hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { currentPeriod, resolveDateBounds } from "@/lib/dates";
 import { getDashboardData } from "@/server/services/reports";
@@ -7,7 +8,10 @@ import { getDashboardData } from "@/server/services/reports";
 export const runtime = "nodejs";
 
 export const GET = withApi(async (req: NextRequest) => {
-  const user = await requireApiUser(PERMISSIONS.REPORT_VIEW);
+  const user = await requireApiUser();
+  if (!hasPermission(user, PERMISSIONS.DASHBOARD_VIEW) && !hasPermission(user, PERMISSIONS.REPORT_VIEW)) {
+    throw new ApiError(403, "You do not have permission to view dashboard data", "forbidden");
+  }
   const params = searchParams(req);
   if (!params.companyId) throw new ApiError(400, "companyId is required", "invalid");
   const now = currentPeriod();

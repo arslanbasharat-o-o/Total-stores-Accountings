@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
-import { accessibleStoreFilter, canAccessStore, hasPermission, type AuthUser } from "@/lib/auth/access";
+import { accessibleStoreFilter, canAccessStore, canViewColumn, hasCategoryPermission, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { dueDateFor, periodEnd, periodLabel, periodStart } from "@/lib/dates";
 import { derivePayableStatus } from "@/lib/status";
@@ -242,6 +242,20 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
   const requestedCategory = filters.categoryId
     ? await prisma.expenseCategory.findUnique({ where: { id: filters.categoryId }, select: { id: true, code: true, name: true } })
     : null;
+  if (
+    requestedCategory &&
+    !filters.openOnly &&
+    !hasCategoryPermission(user, requestedCategory.code, "view") &&
+    !hasPermission(user, "payment.view")
+  ) {
+    throw new ApiError(403, `You do not have permission to view ${requestedCategory.name}`, "forbidden");
+  }
+  let categoryFilter: Prisma.PayableWhereInput = filters.categoryId ? { categoryId: filters.categoryId } : {};
+  if (!filters.categoryId && !hasPermission(user, "payable.view") && !hasPermission(user, "payment.view")) {
+    const allowedCats = await prisma.expenseCategory.findMany({ select: { id: true, code: true } });
+    const ids = allowedCats.filter((c) => hasCategoryPermission(user, c.code, "view")).map((c) => c.id);
+    categoryFilter = { categoryId: { in: ids.length ? ids : ["__none__"] } };
+  }
   const requestedPeriods =
     !filters.openOnly && !filters.readyToPayOnly && requestedCategory?.code && MONTHLY_DRAFT_CATEGORY_CODES.has(requestedCategory.code)
       ? requestedBillingPeriods(filters)
@@ -250,7 +264,7 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
     companyId: filters.companyId,
     cancelledAt: null,
     store: storeScope(user, filters.storeId, filters.storeState),
-    ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
+    ...categoryFilter,
     // A fully reversed payment has no paid balance, but it still represents an
     // open obligation that must return to Expenses to pay.
     ...(filters.openOnly ? { paymentStatus: { in: ["UNPAID" as const, "PARTIALLY_PAID" as const, "REVERSED" as const] } } : {}),
@@ -312,7 +326,18 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
   const mapped = all.map((p) => {
     const storePayee = payeeMap.get(p.storeId) ?? null;
     const code = p.category.code;
-    const fields = payeeFields(code, storePayee, p.vendor?.name ?? null, p.employee?.name ?? null, p.notes);
+    const rawFields = payeeFields(code, storePayee, p.vendor?.name ?? null, p.employee?.name ?? null, p.notes);
+    const tblKey = code === "RENT" ? "payables.rent" : "payables.utilities";
+    const fields = {
+      ...rawFields,
+      landlordInfo: canViewColumn(user, tblKey, "Landlord contact") ? rawFields.landlordInfo : null,
+      landlordBank: canViewColumn(user, tblKey, "Landlord bank") ? rawFields.landlordBank : null,
+      landlordBankName: canViewColumn(user, tblKey, "Landlord bank") ? rawFields.landlordBankName : null,
+      landlordBankAccount: canViewColumn(user, tblKey, "Landlord bank account") ? rawFields.landlordBankAccount : null,
+      landlordBankRouting: canViewColumn(user, tblKey, "Routing") ? rawFields.landlordBankRouting : null,
+      payeeAccount: canViewColumn(user, tblKey, "Account #") && canViewColumn(user, tblKey, "Bank / Account") ? rawFields.payeeAccount : null,
+      payeeOtherInfo: canViewColumn(user, tblKey, "Login / Info") && canViewColumn(user, tblKey, "Other info") ? rawFields.payeeOtherInfo : null,
+    };
 
     return {
       id: p.id,
@@ -396,8 +421,8 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
   today.setHours(0, 0, 0, 0);
   const statusFiltered = filters.status === "UPCOMING"
     ? rows.filter(row => row.outstandingCents > 0 && row.dueDate >= today)
-    : filters.status === "UNPAID" && requestedCategory?.code === "RENT"
-    ? rows.filter(row => row.outstandingCents > 0)
+    : filters.status === "UNPAID"
+    ? rows.filter(row => row.outstandingCents > 0 && row.status !== "CANCELLED")
     : filters.status
     ? rows.filter((row) => row.status === filters.status || row.paymentStatus === filters.status || row.bankStatus === filters.status)
     : rows;
@@ -459,6 +484,9 @@ export async function getPayableDetail(user: AuthUser, payableId: string) {
   });
   if (!payable) throw new ApiError(404, "Payable not found", "not_found");
   assertCompanyAccess(user, payable.companyId);
+  if (!hasCategoryPermission(user, payable.category.code, "view") && !hasPermission(user, "payment.view")) {
+    throw new ApiError(403, "You do not have permission to view this expense", "forbidden");
+  }
   if (!canAccessStore(user, payable.storeId)) {
     throw new ApiError(403, "You do not have access to this store", "store_forbidden");
   }

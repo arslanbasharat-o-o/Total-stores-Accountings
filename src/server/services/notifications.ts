@@ -1,7 +1,7 @@
-import { accessibleStoreFilter, type AuthUser } from "@/lib/auth/access";
+import { accessibleStoreFilter, hasAnyPayablePermission, hasCategoryPermission, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
-import { PERMISSIONS } from "@/lib/constants";
+import { PERMISSIONS, ROLE_KEYS } from "@/lib/constants";
 import { formatCents } from "@/lib/money";
 import { daysBetween, toDateInput } from "@/lib/dates";
 import { getNumberArraySetting } from "@/lib/settings";
@@ -27,10 +27,12 @@ export async function notifyPaymentNotInBank(input: {
     where: {
       isActive: true,
       AND: [
+        { role: { key: { not: ROLE_KEYS.EMPLOYEE } } },
         {
           OR: [
             { role: { key: "SUPER_ADMIN" } },
-            { role: { permissions: { some: { permission: { key: PERMISSIONS.NOTIFICATION_VIEW } } } } },
+            { role: { permissions: { some: { permission: { key: PERMISSIONS.RECONCILIATION_VIEW } } } } },
+            { role: { permissions: { some: { permission: { key: PERMISSIONS.PAYMENT_VIEW } } } } },
           ],
         },
         {
@@ -78,26 +80,56 @@ export async function notifyPaymentNotInBank(input: {
   }
 }
 
+function canSeeReconciliationAlert(user: AuthUser): boolean {
+  if (user.roleKey === ROLE_KEYS.SUPER_ADMIN) return true;
+  if (user.roleKey === ROLE_KEYS.EMPLOYEE) {
+    return hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW);
+  }
+  return hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) || hasPermission(user, PERMISSIONS.PAYMENT_VIEW);
+}
+
+function canSeePayableAlert(user: AuthUser, categoryCode?: string | null): boolean {
+  if (user.roleKey === ROLE_KEYS.SUPER_ADMIN) return true;
+  if (user.roleKey === ROLE_KEYS.EMPLOYEE && !hasAnyPayablePermission(user, "view")) {
+    return false;
+  }
+  return hasCategoryPermission(user, categoryCode, "view");
+}
+
 export async function listUserNotifications(user: AuthUser) {
   const where = { userId: user.id, resolvedAt: null };
-  const [items, unreadCount] = await Promise.all([
-    prisma.notification.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      take: 25,
-      select: {
-        id: true,
-        type: true,
-        severity: true,
-        title: true,
-        message: true,
-        link: true,
-        readAt: true,
-        createdAt: true,
-      },
-    }),
-    prisma.notification.count({ where: { ...where, readAt: null } }),
-  ]);
+  const rows = await prisma.notification.findMany({
+    where,
+    orderBy: { createdAt: "desc" },
+    take: 60,
+    select: {
+      id: true,
+      type: true,
+      severity: true,
+      title: true,
+      message: true,
+      link: true,
+      readAt: true,
+      createdAt: true,
+      payable: { select: { category: { select: { code: true } } } },
+    },
+  });
+  const items = rows
+    .filter((row) => {
+      if (row.type === "RECONCILIATION_MISMATCH") {
+        return canSeeReconciliationAlert(user);
+      }
+      if (row.type === "UPCOMING_PAYMENT" || row.type === "OVERDUE_PAYABLE") {
+        return canSeePayableAlert(user, row.payable?.category?.code ?? null);
+      }
+      return user.roleKey !== ROLE_KEYS.EMPLOYEE;
+    })
+    .slice(0, 25)
+    .map(({ payable: _payable, ...rest }) => {
+      void _payable;
+      return rest;
+    });
+  const unreadCount = items.filter((item) => !item.readAt).length;
   return { items, unreadCount };
 }
 
@@ -120,6 +152,18 @@ export async function syncPayableNotifications(user: AuthUser) {
   ]);
   if (!leadDays.length && !overdueDays.length) return;
 
+  if (!hasAnyPayablePermission(user, "view") || user.roleKey === ROLE_KEYS.EMPLOYEE) {
+    await prisma.notification.updateMany({
+      where: {
+        userId: user.id,
+        resolvedAt: null,
+        dedupeKey: { startsWith: `${PAYABLE_ALERT_PREFIX}:${user.id}:` },
+      },
+      data: { readAt: new Date(), resolvedAt: new Date() },
+    });
+    return;
+  }
+
   const companyScope = user.roleKey === "SUPER_ADMIN"
     ? {}
     : { companyId: { in: user.companyIds.length ? user.companyIds : ["__none__"] } };
@@ -138,6 +182,7 @@ export async function syncPayableNotifications(user: AuthUser) {
       dueDate: true,
       totalAmountCents: true,
       paidCents: true,
+      category: { select: { code: true } },
       store: { select: { name: true } },
     },
   });
@@ -145,6 +190,7 @@ export async function syncPayableNotifications(user: AuthUser) {
   const now = new Date();
   const activeDedupeKeys = new Set<string>();
   for (const payable of payables) {
+    if (!canSeePayableAlert(user, payable.category.code)) continue;
     const outstanding = outstandingCents(payable);
     const daysUntilDue = daysBetween(now, payable.dueDate);
     const dueThreshold = daysUntilDue >= 0 ? futureThreshold(daysUntilDue, leadDays) : null;

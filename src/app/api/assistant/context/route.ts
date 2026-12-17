@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ApiError, requireApiUser, searchParams, withApi } from "@/lib/api";
-import { canAccessCompany, hasPermission } from "@/lib/auth/access";
+import { canAccessCompany, hasAnyPayablePermission, hasPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { listEmployees, listStores, listVendors } from "@/server/services/masterData";
 import { listManagedUsers } from "@/server/services/users";
@@ -52,7 +52,7 @@ export const GET = withApi(async (req: NextRequest) => {
     const employees = await listEmployees(user, { companyId, status: "ACTIVE" });
     for (const emp of employees.slice(0, 12)) pushUnique(emp.name, "Employee");
   }
-  if (hasPermission(user, PERMISSIONS.PAYABLE_VIEW)) {
+  if (hasAnyPayablePermission(user, "view")) {
     const vendors = await listVendors(user, { companyId, activeOnly: true });
     for (const vendor of vendors.slice(0, 10)) pushUnique(vendor.name, "Vendor");
   }

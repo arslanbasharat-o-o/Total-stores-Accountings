@@ -35,7 +35,7 @@ function StoreDots({ count }: { count: number }) {
       {Array.from({ length: visible }, (_, i) => (
         <span key={i} className="size-2 rounded-full bg-primary" />
       ))}
-      {count > 4 && <span className="ml-0.5 text-[10px] font-semibold text-primary">+{count - 4}</span>}
+      {count > 4 && <span className="ml-0.5 text-xs font-semibold text-primary">+{count - 4}</span>}
     </span>
   );
 }
@@ -68,7 +68,7 @@ export function EmployeeStoreCell({
   history: StoreAssignmentHistoryEntry[];
   allStores?: SimpleStoreOption[];
   selectedStoreId?: string;
-  mode?: "single" | "multi";
+  mode?: "single" | "multi" | "both";
   editable?: boolean;
   lockedReason?: string;
   ariaLabel: string;
@@ -76,14 +76,30 @@ export function EmployeeStoreCell({
   onSaveMultiple?: (storeIds: string[]) => Promise<void> | void;
 }) {
   const [open, setOpen] = React.useState(false);
+  const [editOpen, setEditOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const [panelMode, setPanelMode] = React.useState<"single" | "multi">(() =>
+    mode === "multi" || (mode === "both" && !editable) ? "multi" : "single",
+  );
+  const currentStoreKey = currentStores.map((s) => s.id).join("|");
+  const [singleDraft, setSingleDraft] = React.useState<string>(() => selectedStoreId ?? "");
   const [multiDraft, setMultiDraft] = React.useState<string[]>(() => currentStores.map((s) => s.id));
   const closeTimer = React.useRef<number | null>(null);
-  const pinnedOpen = React.useRef(false);
+  const canEditAny = Boolean(allStores && allStores.length > 0 && (editable || (mode === "both" && Boolean(onSaveMultiple))));
 
   React.useEffect(() => {
-    setMultiDraft(currentStores.map((s) => s.id));
-  }, [currentStores]);
+    if (!open || !editOpen) {
+      setMultiDraft(currentStoreKey ? currentStoreKey.split("|") : []);
+      setSingleDraft(selectedStoreId ?? "");
+    }
+  }, [currentStoreKey, selectedStoreId, open, editOpen]);
+
+  React.useEffect(() => {
+    if (mode === "multi") setPanelMode("multi");
+    else if (mode === "single") setPanelMode("single");
+    else if (!editable && onSaveMultiple) setPanelMode("multi");
+    else if (!open) setPanelMode("single");
+  }, [mode, editable, onSaveMultiple, open]);
 
   React.useEffect(() => {
     return () => {
@@ -104,11 +120,28 @@ export function EmployeeStoreCell({
   };
 
   const scheduleClose = () => {
-    if (pinnedOpen.current || busy) return;
+    if (editOpen || busy) return;
     clearTimer();
     closeTimer.current = window.setTimeout(() => {
       setOpen(false);
     }, 160);
+  };
+
+  const openEditor = () => {
+    clearTimer();
+    if (canEditAny) {
+      setMultiDraft(currentStoreKey ? currentStoreKey.split("|") : []);
+      setSingleDraft(selectedStoreId ?? "");
+      setEditOpen(true);
+    }
+    setOpen(true);
+  };
+
+  const closeEditor = () => {
+    if (busy) return;
+    clearTimer();
+    setEditOpen(false);
+    setOpen(false);
   };
 
   const activeCount = currentStores.length;
@@ -128,17 +161,16 @@ export function EmployeeStoreCell({
     }
   }
 
-  const handleSinglePick = async (storeId: string) => {
-    if (!onSelectSingle || busy) return;
-    if (storeId === selectedStoreId) {
-      pinnedOpen.current = false;
-      setOpen(false);
+  const handleSingleSave = async () => {
+    if (!onSelectSingle || busy || !singleDraft) return;
+    if (singleDraft === selectedStoreId) {
+      closeEditor();
       return;
     }
     setBusy(true);
     try {
-      await onSelectSingle(storeId);
-      pinnedOpen.current = false;
+      await onSelectSingle(singleDraft);
+      setEditOpen(false);
       setOpen(false);
     } finally {
       setBusy(false);
@@ -150,7 +182,7 @@ export function EmployeeStoreCell({
     setBusy(true);
     try {
       await onSaveMultiple(nextIds);
-      pinnedOpen.current = false;
+      setEditOpen(false);
       setOpen(false);
     } finally {
       setBusy(false);
@@ -163,8 +195,13 @@ export function EmployeeStoreCell({
     <Popover
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) pinnedOpen.current = false;
-        setOpen(nextOpen);
+        if (!nextOpen) {
+          if (editOpen || busy) return;
+          setEditOpen(false);
+          setOpen(false);
+          return;
+        }
+        setOpen(true);
       }}
     >
       <PopoverTrigger asChild>
@@ -172,22 +209,37 @@ export function EmployeeStoreCell({
           type="button"
           onMouseEnter={openHover}
           onMouseLeave={scheduleClose}
-          onClick={() => {
-            clearTimer();
-            pinnedOpen.current = !open;
-            setOpen((prev) => !prev);
+          onDoubleClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            openEditor();
           }}
+          onClick={(event) => {
+            clearTimer();
+            if (canEditAny && typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)")?.matches) {
+              event.preventDefault();
+              openEditor();
+              return;
+            }
+            if (canEditAny && !editOpen) {
+              // Hover opens preview; double-click enters locked edit mode.
+              setOpen(true);
+            }
+          }}
+          title={canEditAny ? "Hover to inspect · Double-click to edit stores" : undefined}
           aria-label={`${ariaLabel} (${dotDescription})`}
           className={cn(
             "-mx-1.5 inline-flex min-h-8 max-w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            editable ? "hover:bg-muted/80" : "hover:bg-muted/50",
+            canEditAny ? "hover:bg-muted/80" : "hover:bg-muted/50",
           )}
         >
           <StoreDots count={activeCount} />
           <span className={cn("truncate", activeCount === 0 ? "text-muted-foreground" : "text-foreground")}>
             {label}
           </span>
-          {editable && <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />}
+          {canEditAny && (
+            <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+          )}
         </button>
       </PopoverTrigger>
 
@@ -195,7 +247,25 @@ export function EmployeeStoreCell({
         align="start"
         onMouseEnter={openHover}
         onMouseLeave={scheduleClose}
-        onOpenAutoFocus={(event) => event.preventDefault()}
+        onPointerDownOutside={(event) => {
+          if (editOpen || busy) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (editOpen || busy) event.preventDefault();
+        }}
+        onFocusOutside={(event) => {
+          if (editOpen || busy) event.preventDefault();
+        }}
+        onEscapeKeyDown={(event) => {
+          if (busy) {
+            event.preventDefault();
+            return;
+          }
+          if (editOpen) closeEditor();
+        }}
+        onOpenAutoFocus={(event) => {
+          if (!editOpen) event.preventDefault();
+        }}
         className="w-80 max-w-[calc(100vw-2rem)] p-3"
       >
         <div className="space-y-3">
@@ -219,7 +289,7 @@ export function EmployeeStoreCell({
                         <span className="truncate">{store.name}</span>
                       </span>
                       {activeEntry && (
-                        <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                           {formatHistoryDates(activeEntry.effectiveFrom, null)}
                         </span>
                       )}
@@ -230,38 +300,71 @@ export function EmployeeStoreCell({
             )}
           </div>
 
-          <div className="border-t border-border pt-2.5">
-            <p className="mb-1.5 text-xs font-medium text-foreground">Store history</p>
-            {pastHistory.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No previous store assignments</p>
-            ) : (
-              <ul className="max-h-32 space-y-1 overflow-y-auto pr-1">
+          {pastHistory.length > 0 && (
+            <div className="border-t border-border pt-2.5">
+              <p className="mb-1.5 text-xs font-medium text-foreground">Store history</p>
+              <ul className="max-h-28 space-y-1 overflow-y-auto pr-1">
                 {pastHistory.map((entry, idx) => (
                   <li key={entry.id ?? `${entry.storeId}-${idx}`} className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span className="truncate text-foreground/85">{entry.storeName}</span>
-                    <span className="shrink-0 text-[11px] tabular-nums">
+                    <span className="shrink-0 text-xs tabular-nums">
                       {formatHistoryDates(entry.effectiveFrom, entry.effectiveTo)}
                     </span>
                   </li>
                 ))}
               </ul>
-            )}
-          </div>
+            </div>
+          )}
 
-          {editable && allStores && allStores.length > 0 && (
+          {canEditAny && !editOpen && (
+            <p className="border-t border-border pt-2 text-xs text-muted-foreground">
+              Double-click store cell to assign or change stores.
+            </p>
+          )}
+
+          {canEditAny && editOpen && allStores && (
             <div className="border-t border-border pt-2.5">
-              {mode === "single" ? (
+              {mode === "both" && editable && Boolean(onSaveMultiple) && (
+                <div className="mb-2 grid grid-cols-2 gap-1 rounded-lg bg-muted p-1" role="tablist" aria-label="Store edit mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={panelMode === "single"}
+                    onClick={() => setPanelMode("single")}
+                    className={cn(
+                      "rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                      panelMode === "single" ? "bg-card text-foreground shadow-neu" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    Salary store
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={panelMode === "multi"}
+                    onClick={() => setPanelMode("multi")}
+                    className={cn(
+                      "rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                      panelMode === "multi" ? "bg-card text-foreground shadow-neu" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    Assign stores
+                  </button>
+                </div>
+              )}
+
+              {(mode === "single" || (mode === "both" && panelMode === "single" && editable)) ? (
                 <>
                   <p className="mb-1.5 text-xs font-medium text-foreground">Select store for this salary</p>
                   <div className="max-h-44 space-y-0.5 overflow-y-auto pr-1">
                     {allStores.map((store) => {
-                      const isSelected = store.id === selectedStoreId;
+                      const isSelected = store.id === singleDraft;
                       return (
                         <button
                           key={store.id}
                           type="button"
                           disabled={busy}
-                          onClick={() => void handleSinglePick(store.id)}
+                          onClick={() => setSingleDraft(store.id)}
                           className={cn(
                             "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             isSelected ? "bg-primary/10 font-medium text-primary" : "text-foreground hover:bg-muted",
@@ -273,8 +376,26 @@ export function EmployeeStoreCell({
                       );
                     })}
                   </div>
+                  <div className="mt-2.5 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={closeEditor}
+                      className="inline-flex h-8 items-center rounded-md border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || !singleDraft}
+                      onClick={() => void handleSingleSave()}
+                      className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-neu hover:opacity-90 disabled:opacity-50"
+                    >
+                      {busy ? "Saving…" : "Save store"}
+                    </button>
+                  </div>
                 </>
-              ) : (
+              ) : onSaveMultiple ? (
                 <>
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <p className="text-xs font-medium text-foreground">Assign current stores</p>
@@ -283,9 +404,9 @@ export function EmployeeStoreCell({
                         type="button"
                         disabled={busy}
                         onClick={() => setMultiDraft([])}
-                        className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                        className="text-xs font-medium text-muted-foreground hover:text-foreground"
                       >
-                        No generic store
+                        Clear
                       </button>
                     )}
                   </div>
@@ -308,30 +429,43 @@ export function EmployeeStoreCell({
                                   : current.filter((id) => id !== store.id),
                               );
                             }}
-                            className="size-3.5 rounded border-border accent-primary"
+                            className="size-3.5 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           />
                           <span className="truncate">{store.name}</span>
                         </label>
                       );
                     })}
                   </div>
-                  <div className="mt-2 flex justify-end gap-1.5">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleMultiSave(multiDraft)}
-                      className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-neu hover:opacity-90 disabled:opacity-50"
-                    >
-                      {busy ? "Saving…" : "Save stores"}
-                    </button>
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {multiDraft.length} {multiDraft.length === 1 ? "store" : "stores"}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={closeEditor}
+                        className="inline-flex h-8 items-center rounded-md border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleMultiSave(multiDraft)}
+                        className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-neu hover:opacity-90 disabled:opacity-50"
+                      >
+                        {busy ? "Saving…" : "Save stores"}
+                      </button>
+                    </div>
                   </div>
                 </>
-              )}
+              ) : null}
             </div>
           )}
 
           {!editable && lockedReason && (
-            <p className="border-t border-border pt-2 text-[11px] text-muted-foreground">{lockedReason}</p>
+            <p className="border-t border-border pt-2 text-xs text-muted-foreground">{lockedReason}</p>
           )}
         </div>
       </PopoverContent>

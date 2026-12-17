@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
-import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function TabNav({
@@ -59,8 +58,8 @@ export function TabNav({
   }, [active, persistKey, tabs]);
 
   return (
-    <TabsPrimitive.Root value={active} onValueChange={onChange}>
-      <TabsPrimitive.List className="flex flex-wrap gap-1 border-b border-border pb-px">
+    <TabsPrimitive.Root value={active} onValueChange={onChange} className="min-w-0 max-w-full">
+      <TabsPrimitive.List className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto border-b border-border whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tabs.map((tab) => {
           const isActive = active === tab.key;
           return (
@@ -68,14 +67,11 @@ export function TabNav({
               key={tab.key}
               value={tab.key}
               className={cn(
-                "relative -mb-px rounded-t-md border-b-2 border-transparent px-3 py-2 text-sm font-medium outline-none transition-colors duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring",
-                isActive ? "border-primary text-foreground" : "text-muted-foreground hover:text-foreground",
+                "relative shrink-0 rounded-t-md px-3 py-2 text-sm font-medium outline-none transition-[color,transform] duration-150 ease-out active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:origin-center after:transition-[transform,background-color] after:duration-150 after:ease-out",
+                isActive ? "text-foreground after:scale-x-100 after:bg-primary" : "text-muted-foreground hover:text-foreground after:scale-x-0 after:bg-transparent",
               )}
             >
               <span className="relative z-10 inline-flex items-center">
-                <span className="mr-1.5 flex size-3.5 items-center justify-center" aria-hidden="true">
-                  {isActive && <Check className="size-3.5 text-primary" strokeWidth={2} />}
-                </span>
                 {tab.label}
                 {tab.count !== undefined && (
                   <span className="ml-2 text-xs text-muted-foreground tabular-nums">

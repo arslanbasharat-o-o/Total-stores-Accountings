@@ -3,6 +3,8 @@
 import { useColumnOrder, orderRows } from "./column-order";
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { canViewColumn } from "@/lib/auth/access";
+import { useOptionalApp } from "@/components/providers";
 import { formatCents } from "@/lib/money";
 import { Button } from "@/components/ui/button";
 import { ColumnVisibilityMenu } from "@/components/ui/column-visibility-menu";
@@ -188,27 +190,61 @@ export function Table({
   className,
   scrollClassName,
   toolbar,
+  empty,
+  columnVisibility,
+  tableKey,
 }: {
   children: React.ReactNode;
   className?: string;
   scrollClassName?: string;
   toolbar?: React.ReactNode;
+  empty?: React.ReactNode;
+  columnVisibility?: boolean;
+  tableKey?: string;
 }) {
+  const app = useOptionalApp();
+  const user = app?.user ?? null;
   const tableId = React.useId();
   const columnLabels = tableHeaderLabels(children);
   const layout = useColumnOrder(columnLabels);
   const signature = columnLabels.join("\u001f");
   const [visibility, setVisibility] = React.useState<{ signature: string; hidden: Set<number> }>({ signature: "", hidden: new Set() });
-  const hidden = visibility.signature === signature ? visibility.hidden : new Set<number>();
+  const hidden = React.useMemo(
+    () => (visibility.signature === signature ? visibility.hidden : new Set<number>()),
+    [visibility, signature],
+  );
+  const disallowedIndices = React.useMemo(() => {
+    const blocked = new Set<number>();
+    if (!tableKey || !user) return blocked;
+    columnLabels.forEach((label, index) => {
+      if (label && !canViewColumn(user, tableKey, label)) blocked.add(index);
+    });
+    return blocked;
+  }, [columnLabels, tableKey, user]);
+  const effectiveHidden = React.useMemo(() => {
+    if (!disallowedIndices.size) return hidden;
+    return new Set([...hidden, ...disallowedIndices]);
+  }, [hidden, disallowedIndices]);
   const selector = `table[data-column-visibility-id="${tableId}"]`;
-  const hiddenRules = [...hidden].map((index) => {
+  const hiddenRules = [...effectiveHidden].map((index) => {
     const column = layout.order.indexOf(index) + 1;
     return `${selector} > thead tr > :nth-child(${column}):not([colspan]), ${selector} > tbody tr > :nth-child(${column}):not([colspan]), ${selector} > tfoot tr > :nth-child(${column}):not([colspan]) { display: none !important; }`;
   }).join("\n");
 
+  const visibleMenuColumns = columnLabels
+    .map((label, index) => ({
+      id: String(index),
+      label,
+      visible: !hidden.has(index),
+      blocked: disallowedIndices.has(index),
+    }))
+    .filter((entry) => !entry.blocked);
+
+  const showColumnMenu = (columnVisibility ?? Boolean(toolbar)) && visibleMenuColumns.length > 0;
+
   return (
     <div>
-      {(toolbar || columnLabels.length > 0) && (
+      {(toolbar || showColumnMenu) && (
         <div
           className={cn(
             "flex flex-wrap items-center gap-3 border-b border-border px-5 py-3",
@@ -216,13 +252,9 @@ export function Table({
           )}
         >
           {toolbar && <div className="flex flex-wrap items-center gap-2">{toolbar}</div>}
-          {columnLabels.length > 0 && (
+          {showColumnMenu && (
             <ColumnVisibilityMenu
-              columns={columnLabels.map((label, index) => ({
-                id: String(index),
-                label,
-                visible: !hidden.has(index),
-              }))}
+              columns={visibleMenuColumns.map(({ id, label, visible }) => ({ id, label, visible }))}
               onChange={(id, visible) => {
                 const index = Number(id);
                 setVisibility((current) => {
@@ -240,6 +272,7 @@ export function Table({
       <div className={cn("overflow-x-auto", scrollClassName)}>
         <table data-column-visibility-id={tableId} className={cn("w-full min-w-[900px] border-collapse text-left text-sm", className)}>{orderRows(children, layout)}</table>
       </div>
+      {empty}
     </div>
   );
 }

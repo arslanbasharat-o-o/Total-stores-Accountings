@@ -13,7 +13,7 @@ import { formatDate, MONTH_NAMES, toDateInput } from "@/lib/dates";
 import { formatStoreAddress, verifyStoreAddressFields } from "@/lib/address";
 import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { statusStyle } from "@/lib/status";
-import { hasPermission } from "@/lib/auth/access";
+import { hasCategoryPermission, hasPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
 import { SpreadsheetImportButton } from "@/components/imports/spreadsheet-import-button";
 import { BillSchedulesPanel } from "@/components/bills/bill-schedules-panel";
@@ -167,8 +167,6 @@ function PayablesPageInner() {
   const [rentView, setRentView] = React.useState<"upcoming" | "all" | "unpaid" | "paid">("all");
   const [activeTab, setActiveTab] = React.useState<string>("all");
 
-  const canCreate = hasPermission(user, PERMISSIONS.PAYABLE_CREATE);
-  const canEdit = hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
   const canDelete = hasPermission(user, PERMISSIONS.PAYABLE_DELETE);
   const canPay = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
   const canViewSchedules = hasPermission(user, PERMISSIONS.RECURRING_VIEW);
@@ -183,11 +181,25 @@ function PayablesPageInner() {
   }, [categories]);
 
   const urlCategoryCode = searchParams.get("category")?.toUpperCase() ?? "";
+  const urlCategoryIdParam = searchParams.get("categoryId") ?? "";
   const missingCategory = Boolean(urlCategoryCode && categories.length && !coreCategoryMap.has(urlCategoryCode));
-  const effectiveCategoryId = categoryId || (urlCategoryCode ? coreCategoryMap.get(urlCategoryCode)?.id ?? "" : "");
+  const resolvedDefaultCategoryId = React.useMemo(() => {
+    for (const code of ["RENT", "ELECTRICITY", "INTERNET", "SALARIES"] as const) {
+      const cat = coreCategoryMap.get(code);
+      if (cat && hasCategoryPermission(user, code, "view")) return cat.id;
+    }
+    return categories.find((c) => hasCategoryPermission(user, c.code, "view"))?.id ?? categories[0]?.id ?? "";
+  }, [coreCategoryMap, categories, user]);
+  const urlBoundCategoryId = urlCategoryCode
+    ? coreCategoryMap.get(urlCategoryCode)?.id ?? ""
+    : urlCategoryIdParam || resolvedDefaultCategoryId;
+  const effectiveCategoryId = categoryId || urlBoundCategoryId;
+  const syncedSearchRef = React.useRef<string | null>(null);
+  const loadedCategoryRef = React.useRef<string>("");
 
   React.useEffect(() => {
     if (!categories.length) return;
+    const rawSearch = searchParams.toString();
     const tab = searchParams.get("tab");
     const catCode = searchParams.get("category")?.toUpperCase();
     const cat = searchParams.get("categoryId");
@@ -202,23 +214,27 @@ function PayablesPageInner() {
     const y = Number(searchParams.get("year"));
     const m = Number(searchParams.get("month"));
 
+    let nextCategoryId = "";
     if (tab === "schedules") {
       setActiveTab("schedules");
     } else if (catCode) {
       setActiveTab("all");
-      const matched = coreCategoryMap.get(catCode);
-      if (matched) setCategoryId(matched.id);
+      nextCategoryId = coreCategoryMap.get(catCode)?.id ?? "";
+      setCategoryId(nextCategoryId);
     } else if (cat) {
       setActiveTab("all");
+      nextCategoryId = cat;
       setCategoryId(cat);
     } else {
       setActiveTab("all");
-      // Default to Rent when landing on /payables with no category filter.
-      setCategoryId(coreCategoryMap.get("RENT")?.id ?? "");
+      nextCategoryId = resolvedDefaultCategoryId;
+      setCategoryId(nextCategoryId);
+    }
+    if (loadedCategoryRef.current && loadedCategoryRef.current !== nextCategoryId) {
+      setData(null);
     }
     setStatus(st ?? "");
     setRentView(st === "UPCOMING" ? "upcoming" : st === "PAID" ? "paid" : st === "UNPAID" ? "unpaid" : "all");
-    setFiltersReady(true);
     setSearch(q ?? "");
     setStoreState(ss ?? "");
     setStoreId(sid ?? "");
@@ -234,10 +250,16 @@ function PayablesPageInner() {
       setYear(Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : monthly && !searchParams.has("all") ? new Date().getFullYear() : "");
       setMonth(Number.isInteger(m) && m >= 1 && m <= 12 ? m : monthly && !searchParams.has("all") ? new Date().getMonth() + 1 : "");
     }
-  }, [searchParams, coreCategoryMap, categories.length]);
+    syncedSearchRef.current = rawSearch;
+    setFiltersReady(true);
+  }, [searchParams, coreCategoryMap, categories.length, resolvedDefaultCategoryId]);
 
   React.useEffect(() => {
     if (!companyId || !filtersReady || missingCategory || categories.length === 0) return;
+    if (syncedSearchRef.current !== searchParams.toString()) return;
+    if (urlCategoryCode && coreCategoryMap.get(urlCategoryCode)?.id && effectiveCategoryId !== coreCategoryMap.get(urlCategoryCode)?.id) {
+      return;
+    }
     const params = new URLSearchParams();
     if (activeTab === "schedules" && canViewSchedules) {
       params.set("tab", "schedules");
@@ -280,6 +302,7 @@ function PayablesPageInner() {
     month,
     page,
     search,
+    searchParams,
     status,
     storeId,
     storeState,
@@ -307,10 +330,6 @@ function PayablesPageInner() {
     const request = ++requestId.current;
     setLoading(true);
     try {
-      if ((canCreate || canEdit) && effectiveCategoryId && effectiveCategoryId === coreCategoryMap.get("RENT")?.id) {
-        const period = dateFrom ? new Date(dateFrom + "T12:00:00") : new Date();
-        await api.post("/api/payables/monthly-rent", { companyId, year: year || period.getFullYear(), month: month || period.getMonth() + 1 });
-      }
       const q = queryString({
         companyId,
         storeState,
@@ -327,6 +346,7 @@ function PayablesPageInner() {
       });
       const res = await api.get<ListResponse>(`/api/payables${q}`);
       if (request !== requestId.current) return;
+      loadedCategoryRef.current = effectiveCategoryId;
       setData(res);
       if (page > Math.max(1, res.pageCount)) {
         setPage(Math.max(1, res.pageCount));
@@ -337,7 +357,7 @@ function PayablesPageInner() {
     } finally {
       if (request === requestId.current) setLoading(false);
     }
-  }, [filtersReady, missingCategory, activeTab, canCreate, canEdit, coreCategoryMap, companyId, categories.length, storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo, page]);
+  }, [filtersReady, missingCategory, activeTab, companyId, categories.length, storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo, page]);
 
   React.useEffect(() => {
     void load();
@@ -354,7 +374,10 @@ function PayablesPageInner() {
 
   const resolvedTabKey = React.useMemo(() => {
     if (activeTab === "schedules" && canViewSchedules) return "schedules";
-    if (!effectiveCategoryId && coreCategoryMap.size === 0) return "RENT";
+    if (!effectiveCategoryId && coreCategoryMap.size === 0) {
+      if (urlCategoryCode && CORE_CATEGORY_CODES.has(urlCategoryCode)) return urlCategoryCode;
+      return "RENT";
+    }
     for (const code of ["RENT", "ELECTRICITY", "INTERNET", "SALARIES"] as const) {
       if (coreCategoryMap.get(code)?.id === effectiveCategoryId) return code;
     }
@@ -363,7 +386,7 @@ function PayablesPageInner() {
       if (category) return categoryTabKey(category);
     }
     return "ALL";
-  }, [activeTab, canViewSchedules, categories, effectiveCategoryId, coreCategoryMap]);
+  }, [activeTab, canViewSchedules, categories, effectiveCategoryId, coreCategoryMap, urlCategoryCode]);
 
   if (!companyId) return <LoadingBlock />;
 
@@ -376,7 +399,9 @@ function PayablesPageInner() {
   const categoryFilterId = currentCategoryCode && CORE_CATEGORY_CODES.has(currentCategoryCode)
     ? ""
     : effectiveCategoryId;
-  const filterableCategories = categories.filter((category) => !category.code || !CORE_CATEGORY_CODES.has(category.code));
+  const filterableCategories = categories.filter(
+    (category) => (!category.code || !CORE_CATEGORY_CODES.has(category.code)) && hasCategoryPermission(user, category.code, "view"),
+  );
   const pageTitle =
     resolvedTabKey === "RENT"
       ? "Rent"
@@ -398,8 +423,10 @@ function PayablesPageInner() {
         : resolvedTabKey === "INTERNET"
           ? "Add Internet"
           : "Add expense";
-  const canCreateHere = canCreate && !["SALARIES", "schedules"].includes(resolvedTabKey);
   const activeCategoryCode = categories.find((entry) => entry.id === effectiveCategoryId)?.code ?? resolvedTabKey;
+  const canCreate = hasCategoryPermission(user, activeCategoryCode, "create");
+  const canEdit = hasCategoryPermission(user, activeCategoryCode, "edit");
+  const canCreateHere = canCreate && !["SALARIES", "schedules"].includes(resolvedTabKey);
 
   const hasFilters = Boolean(categoryFilterId || search || storeState || storeId || status || year || month || dateFrom || dateTo);
   const clearFilters = () => {
@@ -528,7 +555,7 @@ function PayablesPageInner() {
           displayValue={row.original.hasAmount ? formatCents(row.original.totalAmountCents) : <span className="text-xs text-muted-foreground">Set amount</span>}
           ariaLabel={`Amount for ${row.original.storeName}`}
           align="right"
-          disabled={!canEdit || row.original.status === "CANCELLED" || row.original.verifiedCents > 0}
+          disabled={!hasCategoryPermission(user, row.original.categoryCode, "edit") || row.original.status === "CANCELLED" || row.original.verifiedCents > 0}
           onSave={(value) => savePayableAmount(row.original, value)}
           inputMode="decimal"
           placeholder="0.00"
@@ -576,7 +603,7 @@ function PayablesPageInner() {
                 Record payment
               </DropdownMenuItem>
             )}
-            {canEdit && row.original.verifiedCents === 0 && row.original.status !== "CANCELLED" && (
+            {hasCategoryPermission(user, row.original.categoryCode, "edit") && row.original.verifiedCents === 0 && row.original.status !== "CANCELLED" && (
               <DropdownMenuItem onSelect={() => setDetailTarget({ id: row.original.id, mode: "edit" })}>
                 Edit expense
               </DropdownMenuItem>
@@ -813,10 +840,14 @@ function PayablesPageInner() {
                 )
               )}
               {canCreateHere && <SpreadsheetImportButton entity="payables" companyId={companyId} onDone={load} />}
-              {canCreateHere && <Button onClick={() => setCreateOpen(true)}>{createLabel}</Button>}
               {canManageCategories && (
                 <Button variant="secondary" onClick={() => setCreateCategoryOpen(true)}>
                   <Plus className="size-4" strokeWidth={1.5} /> Add category
+                </Button>
+              )}
+              {canCreateHere && (
+                <Button onClick={() => setCreateOpen(true)}>
+                  <Plus className="size-4" strokeWidth={1.5} /> {createLabel}
                 </Button>
               )}
             </div>
@@ -850,12 +881,53 @@ function PayablesPageInner() {
           )}
 
           {data && (
-            <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5">
-              <StatCard label={`Total ${pageTitle.toLowerCase()}`} value={<Money cents={data.totals.total} />} />
-              <StatCard label="Recorded paid" value={<Money cents={data.totals.paid} />} />
-              <StatCard label="Confirmed in bank" value={<Money cents={data.totals.verified} />} tone="success" />
-              <StatCard label="Waiting for bank" value={<Money cents={data.totals.awaiting} />} tone="warning" />
-              <StatCard label="Remaining" value={<Money cents={data.totals.outstanding} />} />
+            <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
+              <StatCard
+                label={`Total ${pageTitle.toLowerCase()}`}
+                value={<Money cents={data.totals.total} />}
+                active={!status}
+                onClick={() => { setStatus(""); setRentView("all"); }}
+              />
+              <StatCard
+                label="Recorded paid"
+                value={<Money cents={data.totals.paid} />}
+                active={status === "PAID"}
+                onClick={() => {
+                  const next = status === "PAID" ? "" : "PAID";
+                  setStatus(next);
+                  setRentView(next ? "paid" : "all");
+                }}
+              />
+              <StatCard
+                label="Confirmed in bank"
+                value={<Money cents={data.totals.verified} />}
+                tone="success"
+                active={status === "BANK_VERIFIED"}
+                onClick={() => {
+                  setStatus((c) => (c === "BANK_VERIFIED" ? "" : "BANK_VERIFIED"));
+                  setRentView("all");
+                }}
+              />
+              <StatCard
+                label="Waiting for bank"
+                value={<Money cents={data.totals.awaiting} />}
+                tone="warning"
+                active={status === "AWAITING_BANK_CLEARANCE"}
+                onClick={() => {
+                  setStatus((c) => (c === "AWAITING_BANK_CLEARANCE" ? "" : "AWAITING_BANK_CLEARANCE"));
+                  setRentView("all");
+                }}
+              />
+              <StatCard
+                label="Remaining"
+                value={<Money cents={data.totals.outstanding} />}
+                active={status === "UNPAID"}
+                onClick={() => {
+                  const next = status === "UNPAID" ? "" : "UNPAID";
+                  setStatus(next);
+                  setRentView(next ? "unpaid" : "all");
+                }}
+              />
             </div>
           )}
 
@@ -866,6 +938,7 @@ function PayablesPageInner() {
           <>
             <DataTable
               ariaLabel={pageTitle}
+              tableKey={resolvedTabKey === "RENT" ? "payables.rent" : "payables.utilities"}
               data={data?.rows ?? []}
               columns={tableColumns}
               stickyHeader
@@ -1112,6 +1185,8 @@ function CreatePayableModal({
   defaultCategoryId?: string;
   categoryCode?: string;
 }) {
+  const { user } = useApp();
+  const canReadStoreDetails = hasPermission(user, PERMISSIONS.STORE_DETAILS_MANAGE);
   const now = React.useMemo(() => new Date(), []);
   const [form, setForm] = React.useState({
     storeId: "",
@@ -1148,7 +1223,7 @@ function CreatePayableModal({
   const update = (key: keyof typeof form, value: string | number) => setForm((f) => ({ ...f, [key]: value }));
 
   React.useEffect(() => {
-    if (!open || !form.storeId) {
+    if (!open || !form.storeId || !canReadStoreDetails) {
       setStoreDetails(null);
       return;
     }
@@ -1168,7 +1243,7 @@ function CreatePayableModal({
     return () => {
       active = false;
     };
-  }, [open, form.storeId, categoryCode]);
+  }, [open, form.storeId, categoryCode, canReadStoreDetails]);
 
   const selectedStore = stores.find((s) => s.id === form.storeId);
   const selectedAddressCheck = selectedStore ? verifyStoreAddressFields(selectedStore) : null;

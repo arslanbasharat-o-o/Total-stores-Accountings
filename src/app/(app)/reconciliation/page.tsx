@@ -128,8 +128,13 @@ export default function ReconciliationPage() {
   }, [tab, bankAccountId, search, matchStatus]);
 
   React.useEffect(() => {
-    const accountId = new URLSearchParams(window.location.search).get("bankAccountId");
+    const params = new URLSearchParams(window.location.search);
+    const accountId = params.get("bankAccountId");
+    const urlTab = params.get("tab");
+    const urlStatus = params.get("status");
     if (accountId) setBankAccountId(accountId);
+    if (urlTab === "matches" || urlTab === "unmatched" || urlTab === "exceptions") setTab(urlTab);
+    if (urlStatus) setMatchStatus(urlStatus);
   }, []);
 
   const canRun = hasPermission(user, PERMISSIONS.RECONCILIATION_RUN);
@@ -283,14 +288,42 @@ export default function ReconciliationPage() {
 
       {data && (
         <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-          <StatCard label="Suggested matches" value={suggested.length} tone="warning" />
-          <StatCard label="Confirmed matches" value={confirmed.length} tone="success" />
-          <StatCard label="Unmatched bank entries" value={filteredUnmatched.length} />
-          <StatCard label="Unmatched amount" value={<Money cents={unmatchedValue} />} />
+          <StatCard
+            label="Suggested matches"
+            value={suggested.length}
+            tone="warning"
+            active={tab === "matches" && matchStatus === "SUGGESTED"}
+            onClick={() => {
+              setTab("matches");
+              setMatchStatus((c) => (c === "SUGGESTED" ? "" : "SUGGESTED"));
+            }}
+          />
+          <StatCard
+            label="Confirmed matches"
+            value={confirmed.length}
+            tone="success"
+            active={tab === "matches" && matchStatus === "CONFIRMED"}
+            onClick={() => {
+              setTab("matches");
+              setMatchStatus((c) => (c === "CONFIRMED" ? "" : "CONFIRMED"));
+            }}
+          />
+          <StatCard
+            label="Unmatched bank entries"
+            value={filteredUnmatched.length}
+            active={tab === "unmatched"}
+            onClick={() => setTab("unmatched")}
+          />
+          <StatCard
+            label="Unmatched amount"
+            value={<Money cents={unmatchedValue} />}
+            active={tab === "unmatched"}
+            onClick={() => setTab("unmatched")}
+          />
         </div>
       )}
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-5">
         <TabNav
           tabs={[
             { key: "matches", label: "Matches", count: filteredMatches.length },
@@ -301,6 +334,9 @@ export default function ReconciliationPage() {
           onChange={setTab}
           persistKey="reconciliation.tab"
         />
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <FilterBar active={hasFilters} onClear={clearFilters}>
           <FilterSearch
             value={search}
@@ -312,7 +348,7 @@ export default function ReconciliationPage() {
           <Select
             value={bankAccountId}
             onChange={(e) => setBankAccountId(e.target.value)}
-            className="h-8 rounded-full border-0 bg-transparent px-2.5 text-xs font-medium shadow-none hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/20 sm:text-sm w-auto max-w-52"
+            className="h-8 w-auto max-w-52 rounded-full border-0 bg-transparent px-2.5 text-xs font-medium shadow-none hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/20 sm:text-xs"
             aria-label="Filter matches by bank account"
           >
             <option value="">All bank accounts</option>

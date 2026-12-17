@@ -13,6 +13,8 @@ import {
 } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { canViewColumn } from "@/lib/auth/access";
+import { useOptionalApp } from "@/components/providers";
 import { EmptyState } from "@/components/ui/primitives";
 import { ColumnVisibilityMenu } from "@/components/ui/column-visibility-menu";
 
@@ -20,6 +22,7 @@ interface DataTableProps<TData> {
   ariaLabel: string;
   data: TData[];
   columns: ColumnDef<TData, unknown>[];
+  tableKey?: string;
   emptyTitle?: string;
   emptyDescription?: string;
   emptyAction?: React.ReactNode;
@@ -32,6 +35,7 @@ export function DataTable<TData>({
   ariaLabel,
   data,
   columns,
+  tableKey,
   emptyTitle = "No records found",
   emptyDescription,
   emptyAction,
@@ -39,15 +43,26 @@ export function DataTable<TData>({
   stickyHeader = false,
   stickyFirstColumn = false,
 }: DataTableProps<TData>) {
+  const app = useOptionalApp();
+  const user = app?.user ?? null;
+  const permittedColumns = React.useMemo(() => {
+    if (!tableKey || !user) return columns;
+    return columns.filter((col) => {
+      const label = typeof col.header === "string" ? col.header : col.id ?? "";
+      if (!label || col.id === "select") return true;
+      return canViewColumn(user, tableKey, label);
+    });
+  }, [columns, tableKey, user]);
+
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
 
-  const ids = columns.map((col, i) => col.id ?? ("accessorKey" in col ? String(col.accessorKey).replaceAll(".", "_") : typeof col.header === "string" ? col.header : String(i)));
+  const ids = permittedColumns.map((col, i) => col.id ?? ("accessorKey" in col ? String(col.accessorKey).replaceAll(".", "_") : typeof col.header === "string" ? col.header : String(i)));
   const { order, header: dragHeader } = useColumnOrder(ids);
   const columnOrder = order.map(i => ids[i]);
   const table = useReactTable({
     data,
-    columns,
+    columns: permittedColumns,
     state: { sorting, columnVisibility, columnOrder },
     onSortingChange: setSorting,
     onColumnVisibilityChange: setColumnVisibility,
@@ -133,37 +148,36 @@ export function DataTable<TData>({
                 </tr>
               ))}
             </thead>
-            <tbody>
-              {table.getRowModel().rows.length === 0 ? (
-                <tr>
-                  <td colSpan={Math.max(1, table.getVisibleLeafColumns().length)} className="p-0">
-                    <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
-                  </td>
-                </tr>
-              ) : table.getRowModel().rows.map((row) => (
-                <tr key={row.id} className="transition-colors duration-100 hover:bg-muted/40">
-                  {row.getVisibleCells().map((cell, cellIndex) => {
-                    const meta = cell.column.columnDef.meta as { align?: "left" | "right" | "center"; width?: string } | undefined;
-                    return (
-                      <td
-                        key={cell.id}
-                        className={cn(
-                          "border-b border-r border-border/70 px-4 py-2.5 align-middle text-card-foreground last:border-r-0",
-                          meta?.align === "right" && "text-right tabular-nums",
-                          meta?.align === "center" && "text-center",
-                          stickyFirstColumn && cellIndex === 0 && "sticky left-0 z-10 bg-card shadow-[1px_0_0_hsl(var(--border))]",
-                        )}
-                        style={meta?.width ? { width: meta.width } : undefined}
-                      >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
+            {table.getRowModel().rows.length > 0 && (
+              <tbody>
+                {table.getRowModel().rows.map((row) => (
+                  <tr key={row.id} className="transition-colors duration-100 hover:bg-muted/40">
+                    {row.getVisibleCells().map((cell, cellIndex) => {
+                      const meta = cell.column.columnDef.meta as { align?: "left" | "right" | "center"; width?: string } | undefined;
+                      return (
+                        <td
+                          key={cell.id}
+                          className={cn(
+                            "border-b border-r border-border/70 px-4 py-2.5 align-middle text-card-foreground last:border-r-0",
+                            meta?.align === "right" && "text-right tabular-nums",
+                            meta?.align === "center" && "text-center",
+                            stickyFirstColumn && cellIndex === 0 && "sticky left-0 z-10 bg-card shadow-[1px_0_0_hsl(var(--border))]",
+                          )}
+                          style={meta?.width ? { width: meta.width } : undefined}
+                        >
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            )}
           </table>
         </div>
+        {table.getRowModel().rows.length === 0 && (
+          <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
+        )}
     </div>
   );
 }

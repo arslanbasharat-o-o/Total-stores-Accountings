@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
-import { hasPermission, type AuthUser } from "@/lib/auth/access";
+import { hasCashPermission, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { privateEmployeeFields, safeEmployeeAudit } from "@/server/services/masterData";
@@ -68,7 +68,9 @@ function linkEmployee(employee: {
 }
 
 export async function createEmployeeProfileLink(user: AuthUser, employeeId: string) {
-  if (!hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE)) throw new ApiError(403, "You do not have permission to create employee links", "forbidden");
+  if (!hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE) && !hasCashPermission(user, "create") && !hasCashPermission(user, "pickup")) {
+    throw new ApiError(403, "You do not have permission to create employee links", "forbidden");
+  }
   const employee = await prisma.employee.findUnique({
     where: { id: employeeId },
     include: { store: { select: { id: true, companyId: true } }, storeAssignments: { select: { storeId: true } } },

@@ -17,8 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { cn, initials } from "@/lib/utils";
-import { hasPermission } from "@/lib/auth/access";
-import { PERMISSIONS } from "@/lib/constants";
+import { hasAnyPayablePermission, hasPermission } from "@/lib/auth/access";
+import { PERMISSIONS, ROLE_KEYS } from "@/lib/constants";
 import { ACCOUNT_NAV_ITEM, APP_NAVIGATION_SECTIONS } from "@/lib/navigation";
 import { api } from "@/lib/client";
 import { AppProviders, useApp } from "@/components/providers";
@@ -72,7 +72,9 @@ function SidebarNavLinks({
         aria-label="Application pages"
       >
         {APP_NAVIGATION_SECTIONS.map((section) => {
-          const items = section.items.filter((item) => !item.permission || hasPermission(user, item.permission));
+          const items = section.items.filter((item) =>
+            item.isAllowed ? item.isAllowed(user) : !item.permission || hasPermission(user, item.permission),
+          );
           if (!items.length) return null;
           return (
             <div key={section.title} className={cn("mb-1.5 border-t border-sidebar-border pt-1.5 first:border-0", section.title === "System" && "mt-auto")}>
@@ -206,7 +208,13 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [unreadNotifications, setUnreadNotifications] = React.useState(0);
   const router = useRouter();
   const sidebarExpanded = sidebarHovered || sidebarFocused;
-  const canViewNotifications = hasPermission(user, PERMISSIONS.NOTIFICATION_VIEW);
+  const canViewNotifications =
+    hasPermission(user, PERMISSIONS.NOTIFICATION_VIEW) &&
+    (user?.roleKey === ROLE_KEYS.SUPER_ADMIN ||
+      (user?.roleKey !== ROLE_KEYS.EMPLOYEE &&
+        (hasAnyPayablePermission(user, "view") ||
+          hasPermission(user, PERMISSIONS.RECONCILIATION_VIEW) ||
+          hasPermission(user, PERMISSIONS.PAYMENT_VIEW))));
 
   const loadNotifications = React.useCallback(async () => {
     if (!canViewNotifications) return;

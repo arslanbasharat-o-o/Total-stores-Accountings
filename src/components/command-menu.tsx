@@ -46,7 +46,9 @@ export function CommandMenu({
     router.push(href);
   };
 
-  const pages = NAV_COMMANDS.filter((item) => !item.permission || hasPermission(user, item.permission));
+  const pages = NAV_COMMANDS.filter((item) =>
+    item.isAllowed ? item.isAllowed(user) : !item.permission || hasPermission(user, item.permission),
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

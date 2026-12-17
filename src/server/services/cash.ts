@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
-import { accessibleStoreFilter, hasPermission, type AuthUser } from "@/lib/auth/access";
+import { accessibleStoreFilter, hasCashPermission, type AuthUser } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { findValidLink } from "./employee-profile-links";
@@ -9,12 +9,12 @@ import { parseAmountToCents } from "@/lib/money";
 import { parseDateOnly, toDateInput } from "@/lib/dates";
 
 type Actor = { user: AuthUser } | { token: string };
-async function scope(actor: Actor, companyId?: string, permission: string = PERMISSIONS.PAYMENT_VIEW) {
+async function scope(actor: Actor, companyId?: string, action: "view" | "create" | "pickup" = "view") {
   if ("user" in actor) {
-    if (!hasPermission(actor.user, permission)) throw new ApiError(403, "You do not have access to this cash action", "forbidden");
+    if (!hasCashPermission(actor.user, action)) throw new ApiError(403, "You do not have access to this cash action", "forbidden");
     if (!companyId) throw new ApiError(400, "Choose a workspace", "invalid");
     assertCompanyAccess(actor.user, companyId);
-    return { stores: await prisma.store.findMany({ where: { companyId, ...accessibleStoreFilter(actor.user) }, select: { id: true, name: true, status: true } }), email: actor.user.email, userId: actor.user.id, employee: false };
+    return { stores: await prisma.store.findMany({ where: { companyId, ...accessibleStoreFilter(actor.user) }, select: { id: true, name: true, status: true } }), email: actor.user.email, userId: actor.user.id, employee: actor.user.roleKey === "EMPLOYEE" };
   }
   const link = await findValidLink(prisma, actor.token);
   const assignments = await prisma.employeeStoreAssignment.findMany({ where: { employeeId: link.employeeId, effectiveFrom: { lte: new Date() }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] }, select: { storeId: true } });
@@ -33,7 +33,7 @@ export async function getCash(actor: Actor, companyId?: string, month = toDateIn
 export async function saveCash(actor: Actor, input: Record<string, unknown>) {
   const pickup = input.action === "pickup" || input.action === "reopen";
   if (pickup && "token" in actor) throw new ApiError(403, "Only administrators can change pickup status", "forbidden");
-  const access = await scope(actor, typeof input.companyId === "string" ? input.companyId : undefined, pickup ? PERMISSIONS.PAYMENT_APPROVE : PERMISSIONS.PAYMENT_CREATE);
+  const access = await scope(actor, typeof input.companyId === "string" ? input.companyId : undefined, pickup ? "pickup" : "create");
   if (typeof input.storeId !== "string" || !access.stores.some(s => s.id === input.storeId && s.status === "ACTIVE")) throw new ApiError(403, "Choose an assigned active store", "forbidden");
   if ("user" in actor) assertStoreAccess(actor.user, input.storeId);
   if (typeof input.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new ApiError(400, "Choose a valid date", "invalid");

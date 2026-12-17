@@ -868,7 +868,7 @@ export function HomeAssistant({ onOpenChange }: { onOpenChange?: (open: boolean)
         aria-controls={`${uid}-panel`}
         aria-label={open ? "Close Get help" : "Get help"}
         onClick={() => setOpen((prev) => !prev)}
-        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex h-11 items-center gap-2 rounded-full border border-border bg-secondary px-4 text-sm font-medium text-secondary-foreground shadow-float transition-[transform,background-color,opacity] duration-150 hover:opacity-95 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:bottom-[calc(1.5rem+env(safe-area-inset-bottom))] sm:right-6"
+        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex h-10 items-center gap-2 rounded-full border border-border bg-secondary px-3.5 text-sm font-medium text-secondary-foreground shadow-float transition-[transform,background-color,opacity] duration-150 hover:opacity-95 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:bottom-[calc(1.5rem+env(safe-area-inset-bottom))] sm:right-6 sm:h-11 sm:px-4"
       >
         {open ? (
           <>

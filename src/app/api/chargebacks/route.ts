@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { withApi, requireApiUser, readJson, searchParams, intParam, ApiError } from "@/lib/api";
+import { hasSalaryPermission } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { createChargeback, listChargebacks } from "@/server/services/chargebacks";
 
@@ -21,7 +22,10 @@ export const GET = withApi(async (req: NextRequest) => {
 });
 
 export const POST = withApi(async (req: NextRequest) => {
-  const user = await requireApiUser(PERMISSIONS.SALARY_IMPORT);
+  const user = await requireApiUser();
+  if (!hasSalaryPermission(user, "chargeback")) {
+    throw new ApiError(403, "You do not have permission to create chargebacks", "forbidden");
+  }
   const body = await readJson<Record<string, unknown>>(req);
   return NextResponse.json({ data: await createChargeback(user, body) }, { status: 201 });
 });

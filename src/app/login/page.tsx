@@ -25,7 +25,7 @@ export default function LoginPage() {
         password,
         remember,
       });
-      router.push(result.mustChangePassword ? "/profile" : "/dashboard");
+      router.push(result.mustChangePassword ? "/profile" : "/");
       toast.success("Signed in");
       router.refresh();
     } catch (err) {
