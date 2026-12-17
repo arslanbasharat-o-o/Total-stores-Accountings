@@ -45,7 +45,7 @@ interface DraftSalaryRow {
     assignedStores?: { id: string; name: string }[];
     storeHistory?: StoreAssignmentHistoryItem[];
   };
-  store: { id: string; name: string };
+  store: { id: string; name: string } | null;
   payable: null;
 }
 
@@ -319,12 +319,60 @@ export async function listSalaryRecords(
   // replaced by a zero draft when the user filters to Unpaid.
   const existingKeys = new Set(existingPeriodRecords.map((record) => `${record.employeeId}:${record.storeId}:${record.periodYear}:${record.periodMonth}:${record.periodIndex}`));
   const legacyMonthlyKeys = new Set(existingPeriodRecords.filter((record) => record.periodIndex === 0).map((record) => `${record.employeeId}:${record.storeId}:${record.periodYear}:${record.periodMonth}`));
+  const existingPeriodKeys = new Set(existingPeriodRecords.map((record) => `${record.employeeId}:${record.periodYear}:${record.periodMonth}:${record.periodIndex}`));
+  const legacyEmployeeMonthKeys = new Set(existingPeriodRecords.filter((record) => record.periodIndex === 0).map((record) => `${record.employeeId}:${record.periodYear}:${record.periodMonth}`));
   const draftRows: DraftSalaryRow[] = [];
   for (const employee of employees) {
     for (const period of requestedPeriods) {
       const employeeStarted = employee.employmentStartDate <= period.end;
       const employeeEnded = employee.employmentEndDate ? employee.employmentEndDate < period.start : false;
       if (!employeeStarted || employeeEnded) continue;
+
+      const activeById = new Map<string, { id: string; name: string }>();
+      if (employee.store) activeById.set(employee.store.id, { id: employee.store.id, name: employee.store.name });
+      for (const a of employee.storeAssignments) {
+        if (!a.effectiveTo) activeById.set(a.store.id, { id: a.store.id, name: a.store.name });
+      }
+      const storeHistory: StoreAssignmentHistoryItem[] = employee.storeAssignments.map((a) => ({
+        id: a.id,
+        storeId: a.storeId,
+        storeName: a.store.name,
+        effectiveFrom: a.effectiveFrom,
+        effectiveTo: a.effectiveTo,
+        isCurrent: a.effectiveTo === null,
+      }));
+      const buildDraftRow = (draftId: string, store: { id: string; name: string } | null): DraftSalaryRow => ({
+        id: draftId,
+        isDraft: true,
+        employeeId: employee.id,
+        storeId: store?.id ?? "",
+        periodYear: period.year,
+        periodMonth: period.month,
+        periodIndex: period.periodIndex,
+        workingHours: null,
+        regularCents: null,
+        overtimeCents: null,
+        bonusCents: null,
+        commissionCents: null,
+        chargebackCents: null,
+        deductionsCents: null,
+        netSalaryCents: 0,
+        dueDate: period.dueDate,
+        status: "PENDING",
+        notes: null,
+        employee: {
+          id: employee.id,
+          name: employee.name,
+          status: employee.status,
+          salaryType: employee.salaryType,
+          fixedSalaryCents: employee.fixedSalaryCents,
+          hourlyRateCents: employee.hourlyRateCents,
+          assignedStores: [...activeById.values()],
+          storeHistory,
+        },
+        store,
+        payable: null,
+      });
 
       const candidateStores = new Map<string, (typeof draftStores)[number]>();
       if (employee.store) {
@@ -336,10 +384,26 @@ export async function listSalaryRecords(
         const store = draftStoresById.get(assignment.store.id);
         if (assignmentActive && store) candidateStores.set(store.id, store);
       }
-      if (candidateStores.size === 0 && !employee.storeId && employee.state) {
-        for (const store of draftStores) {
-          if (store.state && store.state.toLowerCase() === employee.state.toLowerCase()) candidateStores.set(store.id, store);
+
+      if (candidateStores.size === 0 && !employee.storeId) {
+        if (statusFilter || filters.storeId || scopedStoreIds) continue;
+        const empState = employee.state ?? "";
+        if (filters.storeState === "__unassigned__" && empState) continue;
+        if (
+          filters.storeState &&
+          filters.storeState !== "__unassigned__" &&
+          !stateNamesForFilter(filters.storeState).some((state) => state.toLowerCase() === empState.toLowerCase())
+        ) {
+          continue;
         }
+        if (
+          existingPeriodKeys.has(`${employee.id}:${period.year}:${period.month}:${period.periodIndex}`) ||
+          legacyEmployeeMonthKeys.has(`${employee.id}:${period.year}:${period.month}`)
+        ) {
+          continue;
+        }
+        draftRows.push(buildDraftRow(`draft:${employee.id}:unassigned:${period.year}:${period.month}:${period.periodIndex}`, null));
+        continue;
       }
 
       for (const store of candidateStores.values()) {
@@ -350,51 +414,7 @@ export async function listSalaryRecords(
         if (filters.storeId && store.id !== filters.storeId) continue;
         if (filters.storeState === "__unassigned__" && store.state) continue;
         if (filters.storeState && filters.storeState !== "__unassigned__" && !stateNamesForFilter(filters.storeState).some((state) => state.toLowerCase() === (store.state ?? "").toLowerCase())) continue;
-        const activeById = new Map<string, { id: string; name: string }>();
-        if (employee.store) activeById.set(employee.store.id, { id: employee.store.id, name: employee.store.name });
-        for (const a of employee.storeAssignments) {
-          if (!a.effectiveTo) activeById.set(a.store.id, { id: a.store.id, name: a.store.name });
-        }
-        const storeHistory: StoreAssignmentHistoryItem[] = employee.storeAssignments.map((a) => ({
-          id: a.id,
-          storeId: a.storeId,
-          storeName: a.store.name,
-          effectiveFrom: a.effectiveFrom,
-          effectiveTo: a.effectiveTo,
-          isCurrent: a.effectiveTo === null,
-        }));
-        draftRows.push({
-          id: `draft:${key}`,
-          isDraft: true,
-          employeeId: employee.id,
-          storeId: store.id,
-          periodYear: period.year,
-          periodMonth: period.month,
-          periodIndex: period.periodIndex,
-          workingHours: null,
-          regularCents: null,
-          overtimeCents: null,
-          bonusCents: null,
-          commissionCents: null,
-          chargebackCents: null,
-          deductionsCents: null,
-          netSalaryCents: 0,
-          dueDate: period.dueDate,
-          status: "PENDING",
-          notes: null,
-          employee: {
-            id: employee.id,
-            name: employee.name,
-            status: employee.status,
-            salaryType: employee.salaryType,
-            fixedSalaryCents: employee.fixedSalaryCents,
-            hourlyRateCents: employee.hourlyRateCents,
-            assignedStores: [...activeById.values()],
-            storeHistory,
-          },
-          store: { id: store.id, name: store.name },
-          payable: null,
-        });
+        draftRows.push(buildDraftRow(`draft:${key}`, { id: store.id, name: store.name }));
       }
     }
   }
@@ -406,7 +426,7 @@ export async function listSalaryRecords(
       if (a.periodIndex !== b.periodIndex) return a.periodIndex - b.periodIndex;
       const employeeCompare = String(a.employee.name).localeCompare(String(b.employee.name));
       if (employeeCompare !== 0) return employeeCompare;
-      return String(a.store.name).localeCompare(String(b.store.name));
+      return String(a.store?.name ?? "").localeCompare(String(b.store?.name ?? ""));
     })
     .slice(0, 2000);
 

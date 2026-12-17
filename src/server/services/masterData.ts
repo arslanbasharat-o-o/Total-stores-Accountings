@@ -593,8 +593,8 @@ export async function listEmployees(user: AuthUser, filters: { companyId: string
     const states = stateNamesForFilter(filters.state);
     and.push({
       OR: [
-        { state: filters.state },
-        { store: { state: filters.state } },
+        { state: { in: states } },
+        { store: { state: { in: states } } },
         { storeAssignments: { some: { store: { state: { in: states } } } } },
       ],
     });

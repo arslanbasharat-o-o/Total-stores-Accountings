@@ -59,7 +59,7 @@ interface SalaryRecord extends EditableSalaryRecord {
     assignedStores?: { id: string; name: string }[];
     storeHistory?: StoreAssignmentHistoryEntry[];
   };
-  store: { id: string; name: string; };
+  store: { id: string; name: string; } | null;
   payable: { id: string; paymentStatus: string; bankStatus: string; totalAmountCents: number; paidCents: number; verifiedCents: number; } | null;
 }
 
@@ -262,8 +262,8 @@ export default function SalariesPage() {
 
   const effectiveRowStore = (row: SalaryRecord) => {
     const overrideId = row.isDraft ? draftStoreOverrides[row.id] : undefined;
-    if (!overrideId) return row.store;
-    return stores.find((s) => s.id === overrideId) ?? row.store;
+    if (!overrideId) return row.store ?? null;
+    return stores.find((s) => s.id === overrideId) ?? row.store ?? null;
   };
 
   const salaryRowSelectable = (row: SalaryRecord) =>
@@ -286,6 +286,9 @@ export default function SalariesPage() {
       }
       if (row.isDraft) {
         const chosenStore = effectiveRowStore(row);
+        if (!chosenStore?.id) {
+          throw new Error("Choose a store for this salary first.");
+        }
         await api.post("/api/salaries", {
           companyId,
           employeeId: row.employee.id,
@@ -570,7 +573,9 @@ export default function SalariesPage() {
                 const currentStoresForCell =
                   row.employee.assignedStores && row.employee.assignedStores.length > 0
                     ? row.employee.assignedStores
-                    : [chosenStore];
+                    : chosenStore
+                      ? [chosenStore]
+                      : [];
                 return (
                   <tr key={row.id} className="hover:bg-muted/40">
                     {canPay && (
@@ -593,11 +598,11 @@ export default function SalariesPage() {
                     </Td>
                     <Td className="whitespace-nowrap">
                       <EmployeeStoreCell
-                        displayLabel={chosenStore.name}
+                        displayLabel={chosenStore ? chosenStore.name : "Unassigned"}
                         currentStores={currentStoresForCell}
                         history={row.employee.storeHistory ?? []}
                         allStores={stores}
-                        selectedStoreId={chosenStore.id}
+                        selectedStoreId={chosenStore?.id}
                         mode={canManageEmployees ? "both" : "single"}
                         editable={salaryStoreEditable(row)}
                         lockedReason={row.payable && row.payable.paidCents > 0 ? "Paid salary records stay on their original store." : undefined}

@@ -4,6 +4,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Display `Unassigned` (`No store assigned`) when an employee has no store allotted, keep one unassigned draft row per salary period instead of repeating across every store in a state, and support multi-store assignment across **Salaries** and **Add employee**.
 - Filter alerts by user permissions and role so employees and restricted custom roles only receive notifications they can act on, prevent stale-category flicker on **Expenses** (`Rent`, `Electricity`, `Internet`), permit category-scoped lookup reads on `/api/stores`, `/api/bank-accounts`, and `/api/settings/defaults`, and open **Stores** / **Salaries** store pickers on double-click while keeping them open until **Save store** / **Save stores** completes.
 
 - Add custom roles, per-category/per-action permissions (`Rent`, `Electricity`, `Internet`, `Salaries`, `Cash`), optional per-user overrides, and table column-level visibility permissions in **Users & access**.
@@ -124,6 +125,12 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Copy Next.js static assets and resolve uploaded file paths cleanly in the Docker standalone image.
 - Enhance uploaded salary and entity spreadsheets with OpenAI resolution, address matching, automatic period alignment, hourly rate detection in regular pay, and automatic creation of missing stores and employees during confirmed imports.
 - Handle blank merged cells, formula cells, trailing blank columns, and invalid workbook errors cleanly in Excel spreadsheet previews.
+
+## [1.5.9] - 2026-12-17
+
+### Changed
+
+- Display `Unassigned` (`No store assigned`) when an employee has no store allotted, keep one unassigned draft row per salary period instead of repeating across every store in a state, and support multi-store assignment across **Salaries** and **Add employee**.
 
 ## [1.5.8] - 2026-12-17
 

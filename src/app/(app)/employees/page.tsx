@@ -743,7 +743,7 @@ export default function EmployeesPage() {
                   <span>
                     {form.storeIds.length === 0
                       ? editing
-                        ? "No generic store (state-based)"
+                        ? "Unassigned (state-based)"
                         : "Select at least one store"
                       : `${form.storeIds.length} ${form.storeIds.length === 1 ? "store" : "stores"} selected`}
                   </span>

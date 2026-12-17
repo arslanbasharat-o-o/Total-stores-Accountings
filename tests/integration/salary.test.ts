@@ -662,4 +662,34 @@ describe("Salary import — creates salary obligations", () => {
     expect(first.records[0].netSalaryCents).toBe(165_000); // 175_000 - 10_000 half-month chargeback
     expect(second.records[0].netSalaryCents).toBe(175_000); // chargeback already applied for this term
   });
+
+  it("keeps one unassigned draft row per period for state-only employees without multiplying across stores", async () => {
+    await prisma.store.updateMany({
+      where: { id: { in: [fixture.storeA.id, fixture.storeB.id] } },
+      data: { state: "AZ" },
+    });
+    const unassigned = await prisma.employee.create({
+      data: {
+        employeeNumber: "EMP-UNASSIGNED-1",
+        name: "State Employee",
+        companyId: fixture.companyId,
+        state: "AZ",
+        storeId: null,
+        employmentStartDate: new Date(2024, 0, 1),
+        salaryType: "FIXED",
+        fixedSalaryCents: 200_000,
+      },
+    });
+
+    const drafts = await listSalaryRecords(adminAuth, {
+      companyId: fixture.companyId,
+      year: 2027,
+      month: 2,
+    });
+
+    const empDrafts = drafts.filter((row) => row.employeeId === unassigned.id);
+    expect(empDrafts).toHaveLength(2);
+    expect(empDrafts.map((row) => row.periodIndex).sort()).toEqual([1, 2]);
+    expect(empDrafts.every((row) => row.isDraft && row.storeId === "" && row.store === null)).toBe(true);
+  });
 });

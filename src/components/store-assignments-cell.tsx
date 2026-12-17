@@ -148,7 +148,7 @@ export function EmployeeStoreCell({
   const label =
     displayLabel ??
     (activeCount === 0
-      ? "No generic store"
+      ? "Unassigned"
       : activeCount === 1
         ? currentStores[0].name
         : `${currentStores[0].name} +${activeCount - 1}`);
@@ -189,7 +189,7 @@ export function EmployeeStoreCell({
     }
   };
 
-  const dotDescription = activeCount === 0 ? "No generic store" : `${activeCount} ${activeCount === 1 ? "store" : "stores"}`;
+  const dotDescription = activeCount === 0 ? "Unassigned" : `${activeCount} ${activeCount === 1 ? "store" : "stores"}`;
 
   return (
     <Popover
@@ -277,7 +277,7 @@ export function EmployeeStoreCell({
               <StoreDots count={activeCount} />
             </div>
             {activeCount === 0 ? (
-              <p className="text-xs text-muted-foreground">No generic store assigned</p>
+              <p className="text-xs text-muted-foreground">No store assigned</p>
             ) : (
               <ul className="space-y-1">
                 {currentStores.map((store) => {
