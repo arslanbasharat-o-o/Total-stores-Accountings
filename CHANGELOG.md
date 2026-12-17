@@ -4,6 +4,12 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Import POS register spreadsheets into **Cash management**, filter to processed `Cash` tenders (netting returns and excluding non-cash or failed/voided rows), notify assigned store employees of pending cash, support purchase/deposit receipt uploads on cash entries, and add cash verification states (`Pending`, `Submitted`, `Verified`, `Picked up`).
+
+## [1.5.11] - 2026-12-18
+
+- Import POS register sheets in **Cash management** (Processed Cash tenders only), notify store employees of pending daily cash, accept PDF/PNG/JPEG purchase receipts on cash records, and verify/pick up submitted cash.
+
 - Replace generic nested loading boxes with structure-matched skeleton screens (`DashboardSkeleton`, `KpiSkeletonStrip`, `TableSkeleton`), add hairline refresh bars (`LoadingBar`) so filter/KPI updates stay visible instead of wiping tables, and add GPU-composited page, modal, popover, and KPI stagger motion across every workspace route.
 
 - Display `Unassigned` (`No store assigned`) when an employee has no store allotted, keep one unassigned draft row per salary period instead of repeating across every store in a state, and support multi-store assignment across **Salaries** and **Add employee**.

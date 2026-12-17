@@ -12,6 +12,7 @@ export default function CashPage() {
   }
   const canEdit = hasCashPermission(user, "create");
   const canPickup = hasCashPermission(user, "pickup");
+  const canImportPos = user.roleKey !== ROLE_KEYS.EMPLOYEE && (canPickup || canEdit);
   const canManageLinks =
     user.roleKey !== ROLE_KEYS.EMPLOYEE &&
     (hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE) || canEdit || canPickup);
@@ -25,6 +26,7 @@ export default function CashPage() {
       canEdit={canEdit}
       canPickup={canPickup}
       canManageLinks={canManageLinks}
+      canImportPos={canImportPos}
     />
   ) : (
     <PageHeader title="Cash management" />

@@ -1,4 +1,4 @@
-import { accessibleStoreFilter, hasAnyPayablePermission, hasCategoryPermission, hasPermission, type AuthUser } from "@/lib/auth/access";
+import { accessibleStoreFilter, hasAnyPayablePermission, hasCashPermission, hasCategoryPermission, hasPermission, type AuthUser } from "@/lib/auth/access";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { PERMISSIONS, ROLE_KEYS } from "@/lib/constants";
@@ -9,6 +9,35 @@ import { outstandingCents } from "@/server/services/payables";
 
 const PAYMENT_NOT_IN_BANK_PREFIX = "marked-paid-not-in-bank";
 const PAYABLE_ALERT_PREFIX = "payable-alert";
+const CASH_PENDING_PREFIX = "cash-pending";
+
+async function upsertScopedNotification(data: {
+  dedupeKey: string;
+  userId: string;
+  storeId: string | null;
+  payableId: string | null;
+  type: "RECONCILIATION_MISMATCH" | "CASH_PENDING";
+  severity: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+  title: string;
+  message: string;
+  link: string;
+}) {
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${data.dedupeKey}, 0)) IS NOT NULL AS locked`;
+    const existing = await tx.notification.findFirst({ where: { dedupeKey: data.dedupeKey } });
+    if (!existing) {
+      await tx.notification.create({ data });
+      return;
+    }
+    await tx.notification.update({
+      where: { id: existing.id },
+      data: {
+        ...data,
+        ...(existing.resolvedAt ? { readAt: null, resolvedAt: null, createdAt: new Date() } : {}),
+      },
+    });
+  });
+}
 
 export async function notifyPaymentNotInBank(input: {
   companyId: string;
@@ -60,24 +89,99 @@ export async function notifyPaymentNotInBank(input: {
       message: `Payment ${date} for ${formatCents(input.amountCents)} has not been found in a statement covering its date. Review it before treating it as bank verified.`,
       link: "/reconciliation",
     };
-    await prisma.$transaction(async (tx) => {
-      // Serialize repeated reconciliation runs for this user/payment without
-      // requiring a destructive unique-index change during schema deployment.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${dedupeKey}, 0)) IS NOT NULL AS locked`;
-      const existing = await tx.notification.findFirst({ where: { dedupeKey } });
-      if (!existing) {
-        await tx.notification.create({ data });
-        return;
-      }
-      await tx.notification.update({
-        where: { id: existing.id },
-        data: {
-          ...data,
-          ...(existing.resolvedAt ? { readAt: null, resolvedAt: null, createdAt: new Date() } : {}),
-        },
-      });
+    await upsertScopedNotification({
+      userId: recipient.id,
+      storeId: storeIds[0],
+      payableId: input.payableId || null,
+      dedupeKey,
+      type: "RECONCILIATION_MISMATCH",
+      severity: "HIGH",
+      title: "Marked paid, but not found in bank",
+      message: `Payment ${date} for ${formatCents(input.amountCents)} has not been found in a statement covering its date. Review it before treating it as bank verified.`,
+      link: "/reconciliation",
     });
   }
+}
+
+export async function notifyCashPendingForStore(input: {
+  cashReportId: string;
+  storeId: string;
+  storeName: string;
+  date: string;
+  expectedCashCents: number;
+  transactionCount: number;
+  excludeUserId?: string | null;
+}) {
+  const employeesAtStore = await prisma.employee.findMany({
+    where: {
+      status: "ACTIVE",
+      userId: { not: null },
+      OR: [
+        { storeId: input.storeId },
+        { storeAssignments: { some: { storeId: input.storeId, effectiveTo: null } } },
+      ],
+    },
+    select: { userId: true },
+  });
+  const linkedUserIds = employeesAtStore.map((e) => e.userId).filter((id): id is string => Boolean(id));
+
+  const recipients = await prisma.user.findMany({
+    where: {
+      isActive: true,
+      ...(input.excludeUserId ? { id: { not: input.excludeUserId } } : {}),
+      OR: [
+        {
+          id: { in: linkedUserIds.length ? linkedUserIds : ["__none__"] },
+          OR: [
+            { role: { key: ROLE_KEYS.EMPLOYEE } },
+            { role: { permissions: { some: { permission: { key: PERMISSIONS.CASH_VIEW } } } } },
+          ],
+        },
+        {
+          storeAssignments: { some: { storeId: input.storeId } },
+          role: {
+            OR: [
+              { key: ROLE_KEYS.EMPLOYEE },
+              { permissions: { some: { permission: { key: PERMISSIONS.CASH_CREATE } } } },
+            ],
+          },
+        },
+        {
+          managedStores: { some: { id: input.storeId } },
+          role: { permissions: { some: { permission: { key: PERMISSIONS.CASH_VIEW } } } },
+        },
+      ],
+    },
+    select: { id: true },
+  });
+
+  const uniqueRecipientIds = [...new Set(recipients.map((r) => r.id))];
+  const month = input.date.slice(0, 7);
+  for (const userId of uniqueRecipientIds) {
+    await upsertScopedNotification({
+      dedupeKey: `${CASH_PENDING_PREFIX}:${input.cashReportId}:${userId}`,
+      userId,
+      storeId: input.storeId,
+      payableId: null,
+      type: "CASH_PENDING",
+      severity: input.expectedCashCents > 0 ? "HIGH" : "MEDIUM",
+      title: `Cash verification pending — ${input.storeName}`,
+      message: `${input.date}: POS cash total ${formatCents(input.expectedCashCents)} (${input.transactionCount} transaction${input.transactionCount === 1 ? "" : "s"}) is pending your cash record and purchase receipts.`,
+      link: `/cash?month=${encodeURIComponent(month)}&storeId=${encodeURIComponent(input.storeId)}&date=${encodeURIComponent(input.date)}`,
+    });
+  }
+  return uniqueRecipientIds.length;
+}
+
+export async function resolveCashPendingNotifications(cashReportId: string) {
+  const now = new Date();
+  await prisma.notification.updateMany({
+    where: {
+      dedupeKey: { startsWith: `${CASH_PENDING_PREFIX}:${cashReportId}:` },
+      resolvedAt: null,
+    },
+    data: { readAt: now, resolvedAt: now },
+  });
 }
 
 function canSeeReconciliationAlert(user: AuthUser): boolean {
@@ -116,6 +220,9 @@ export async function listUserNotifications(user: AuthUser) {
   });
   const items = rows
     .filter((row) => {
+      if (row.type === "CASH_PENDING") {
+        return hasCashPermission(user, "view");
+      }
       if (row.type === "RECONCILIATION_MISMATCH") {
         return canSeeReconciliationAlert(user);
       }
