@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { parseSpreadsheet } from "@/server/import/tabular";
-import { recordPayment } from "@/server/services/payments";
+import { approvePayment, recordPayment } from "@/server/services/payments";
+import { createEmployee, updateEmployee } from "@/server/services/masterData";
 import {
   confirmSalaryImport,
   createManualSalaries,
@@ -691,5 +692,125 @@ describe("Salary import — creates salary obligations", () => {
     expect(empDrafts).toHaveLength(2);
     expect(empDrafts.map((row) => row.periodIndex).sort()).toEqual([1, 2]);
     expect(empDrafts.every((row) => row.isDraft && row.storeId === "" && row.store === null)).toBe(true);
+  });
+
+  it("stores primary and secondary employee payment methods while rejecting duplicates", async () => {
+    const created = await createEmployee(adminAuth, {
+      companyId: fixture.companyId,
+      employeeNumber: "EMP-DUAL-1",
+      name: "Dual Method Employee",
+      storeId: fixture.storeA.id,
+      employmentStartDate: new Date(2025, 0, 1),
+      salaryType: "HOURLY",
+      hourlyRateCents: 10_000,
+      paymentMethod: "ZELLE",
+      secondaryPaymentMethod: "CASH",
+    });
+
+    const createdRecord = await prisma.employee.findUniqueOrThrow({ where: { id: created.id } });
+    expect(createdRecord.paymentMethod).toBe("ZELLE");
+    expect(createdRecord.secondaryPaymentMethod).toBe("CASH");
+
+    await expect(
+      updateEmployee(adminAuth, created.id, {
+        paymentMethod: "ZELLE",
+        secondaryPaymentMethod: "ZELLE",
+      }),
+    ).rejects.toThrow("Primary and secondary payment methods must be different");
+  });
+
+  it("creates, updates, and pays split Cash + Bank/Zelle salary obligations separately", async () => {
+    const employee = await prisma.employee.create({
+      data: {
+        employeeNumber: "EMP-SPLIT-1",
+        name: "Split Worker",
+        companyId: fixture.companyId,
+        storeId: fixture.storeA.id,
+        employmentStartDate: new Date(2024, 0, 1),
+        salaryType: "HOURLY",
+        hourlyRateCents: 10_000,
+        paymentMethod: "ZELLE",
+        secondaryPaymentMethod: "CASH",
+      },
+    });
+
+    const created = await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [{
+        employeeId: employee.id,
+        storeId: fixture.storeA.id,
+        periodYear: 2026,
+        periodMonth: 12,
+        periodIndex: 1,
+        workingHours: 15,
+        netSalaryCents: 200_000,
+        cashSplitCents: 100_000,
+        bankSplitCents: 100_000,
+        bankSplitMethod: "ZELLE",
+      }],
+    });
+
+    const salaryId = created.records[0].id;
+    let listed = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2026, month: 12, periodIndex: 1 });
+    let row = listed.find((r) => r.id === salaryId)!;
+    expect(row.cashSplitCents).toBe(100_000);
+    expect(row.bankSplitCents).toBe(100_000);
+    expect(row.bankSplitMethod).toBe("ZELLE");
+    expect(row.payables).toHaveLength(2);
+    expect(row.payables.map((p) => [p.preferredMethod, p.totalAmountCents])).toEqual([
+      ["CASH", 100_000],
+      ["ZELLE", 100_000],
+    ]);
+
+    await updateManualSalary(adminAuth, salaryId, {
+      netSalaryCents: 200_000,
+      cashSplitCents: 80_000,
+      bankSplitCents: 120_000,
+      bankSplitMethod: "ACH",
+    });
+
+    listed = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2026, month: 12, periodIndex: 1 });
+    row = listed.find((r) => r.id === salaryId)!;
+    expect(row.payables.map((p) => [p.preferredMethod, p.totalAmountCents])).toEqual([
+      ["CASH", 80_000],
+      ["ACH", 120_000],
+    ]);
+
+    const cashPayable = row.payables.find((p) => p.preferredMethod === "CASH")!;
+    const bankPayable = row.payables.find((p) => p.preferredMethod === "ACH")!;
+
+    const cashPayment = await recordPayment(adminAuth, {
+      payableIds: [cashPayable.id],
+      paymentDate: new Date(2026, 11, 16),
+      method: "CASH",
+      allocations: [{ payableId: cashPayable.id, amountCents: 80_000 }],
+    });
+    await approvePayment(adminAuth, cashPayment.id);
+
+    const afterCash = await prisma.salaryRecord.findUniqueOrThrow({ where: { id: salaryId } });
+    expect(afterCash.status).toBe("PENDING");
+
+    await expect(
+      updateManualSalary(adminAuth, salaryId, {
+        cashSplitCents: 100_000,
+        bankSplitCents: 100_000,
+        bankSplitMethod: "ACH",
+      }),
+    ).rejects.toThrow("Paid or bank-confirmed salary splits cannot be changed");
+
+    const bankPayment = await recordPayment(adminAuth, {
+      payableIds: [bankPayable.id],
+      paymentDate: new Date(2026, 11, 16),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+      allocations: [{ payableId: bankPayable.id, amountCents: 120_000 }],
+    });
+    await approvePayment(adminAuth, bankPayment.id);
+
+    const afterBoth = await prisma.salaryRecord.findUniqueOrThrow({ where: { id: salaryId } });
+    expect(afterBoth.status).toBe("PAID");
+
+    const paidOnly = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2026, month: 12, periodIndex: 1, status: "PAID" });
+    expect(paidOnly.some((r) => r.id === salaryId)).toBe(true);
   });
 });

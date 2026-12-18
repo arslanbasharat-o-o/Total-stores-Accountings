@@ -15,7 +15,7 @@ import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
 import { formatDate, MONTH_NAMES, toDateInput } from "@/lib/dates";
 import { salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
-import { PERMISSIONS } from "@/lib/constants";
+import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { hasPermission, hasSalaryPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
 import { OptionalPeriodPicker, PeriodPicker } from "@/components/period-picker";
@@ -49,9 +49,23 @@ import {
   toast,
 } from "@/components/ui";
 
+interface SalaryPayablePart {
+  id: string;
+  description?: string;
+  preferredMethod?: string | null;
+  paymentStatus: string;
+  bankStatus: string;
+  totalAmountCents: number;
+  paidCents: number;
+  verifiedCents: number;
+}
+
 interface SalaryRecord extends EditableSalaryRecord {
   isDraft?: boolean;
   status: string;
+  cashSplitCents?: number | null;
+  bankSplitCents?: number | null;
+  bankSplitMethod?: string | null;
   employee: {
     id: string;
     name: string;
@@ -59,11 +73,14 @@ interface SalaryRecord extends EditableSalaryRecord {
     salaryType: "FIXED" | "HOURLY";
     fixedSalaryCents: number | null;
     hourlyRateCents: number | null;
+    paymentMethod?: string | null;
+    secondaryPaymentMethod?: string | null;
     assignedStores?: { id: string; name: string }[];
     storeHistory?: StoreAssignmentHistoryEntry[];
   };
   store: { id: string; name: string; } | null;
-  payable: { id: string; paymentStatus: string; bankStatus: string; totalAmountCents: number; paidCents: number; verifiedCents: number; } | null;
+  payable: SalaryPayablePart | null;
+  payables?: SalaryPayablePart[];
 }
 
 interface SalaryImport {
@@ -269,8 +286,15 @@ export default function SalariesPage() {
     return stores.find((s) => s.id === overrideId) ?? row.store ?? null;
   };
 
+  const unpaidSalaryPayables = (row: SalaryRecord): SalaryPayablePart[] => {
+    const parts = row.payables && row.payables.length > 0 ? row.payables : row.payable ? [row.payable] : [];
+    return parts.filter(
+      (item) => item.paidCents < item.totalAmountCents && item.paymentStatus !== "REVERSED" && item.verifiedCents === 0,
+    );
+  };
+
   const salaryRowSelectable = (row: SalaryRecord) =>
-    canPay && !row.isDraft && Boolean(row.payable) && row.status !== "CANCELLED" && row.payable!.paidCents < row.payable!.totalAmountCents && row.payable!.verifiedCents === 0;
+    canPay && !row.isDraft && row.status !== "CANCELLED" && unpaidSalaryPayables(row).length > 0;
 
   const saveSalaryField = async (row: SalaryRecord, field: string, value: string) => {
     try {
@@ -367,11 +391,16 @@ export default function SalariesPage() {
 
   const openSalaryPayments = (salaryIds: string[]) => {
     const payableIds = (data?.records ?? [])
-      .filter((row) => salaryIds.includes(row.id) && salaryRowSelectable(row) && row.payable)
-      .map((row) => row.payable!.id);
+      .filter((row) => salaryIds.includes(row.id) && salaryRowSelectable(row))
+      .flatMap((row) => unpaidSalaryPayables(row).map((part) => part.id));
     if (!payableIds.length) return;
     setPayPayableIds(payableIds);
     setPayPayableId(payableIds[0]);
+  };
+
+  const openSinglePayablePayment = (payableId: string) => {
+    setPayPayableIds([payableId]);
+    setPayPayableId(payableId);
   };
 
   const selectableSalaryRows = (data?.records ?? []).filter(salaryRowSelectable);
@@ -559,7 +588,8 @@ export default function SalariesPage() {
             {data && data.records.length > 0 && (
               <tbody>
                 {data.records.map((row) => {
-                const unpaid = row.payable && row.payable.paidCents < row.payable.totalAmountCents && row.status !== "CANCELLED" && row.payable.paymentStatus !== "REVERSED" && row.payable.verifiedCents === 0;
+                const unpaidParts = row.status !== "CANCELLED" ? unpaidSalaryPayables(row) : [];
+                const unpaid = unpaidParts.length > 0;
                 const paymentStatus = row.status === "CANCELLED"
                   ? "CANCELLED"
                   : row.payable?.paymentStatus ?? (row.status === "PAID" ? "PAID" : "UNPAID");
@@ -637,7 +667,14 @@ export default function SalariesPage() {
                     <Td align="right">{amountCell("commissionCents", row.commissionCents)}</Td>
                     <Td align="right">{amountCell("chargebackCents", row.chargebackCents)}</Td>
                     <Td align="right">{amountCell("deductionsCents", row.deductionsCents)}</Td>
-                    <Td align="right" className="font-medium">{row.isDraft && row.netSalaryCents === 0 ? "—" : formatCents(row.netSalaryCents)}</Td>
+                    <Td align="right" className="font-medium">
+                      <div>{row.isDraft && row.netSalaryCents === 0 ? "—" : formatCents(row.netSalaryCents)}</div>
+                      {!row.isDraft && row.cashSplitCents && row.bankSplitCents ? (
+                        <div className="mt-0.5 whitespace-nowrap text-[11px] font-normal tabular-nums text-muted-foreground">
+                          {formatCents(row.cashSplitCents)} Cash · {formatCents(row.bankSplitCents)} {PAYMENT_METHOD_LABELS[row.bankSplitMethod ?? "ZELLE"] ?? row.bankSplitMethod ?? "Zelle"}
+                        </div>
+                      ) : null}
+                    </Td>
                     <Td className="whitespace-nowrap">
                       <InlineEdit
                         value={toDateInput(row.dueDate)}
@@ -662,9 +699,24 @@ export default function SalariesPage() {
                           <RowActions label={`Open actions for ${row.employee.name} salary`}>
                             <DropdownMenuLabel>Salary actions</DropdownMenuLabel>
                             <DropdownMenuSeparator />
-                            {canPay && unpaid && row.payable && (
-                              <DropdownMenuItem onSelect={() => openSalaryPayments([row.id])}>Record payment</DropdownMenuItem>
-                            )}
+                            {canPay && unpaidParts.length > 1 ? (
+                              unpaidParts.map((part) => {
+                                const methodLabel = part.preferredMethod
+                                  ? (PAYMENT_METHOD_LABELS[part.preferredMethod] ?? part.preferredMethod)
+                                  : "payment";
+                                return (
+                                  <DropdownMenuItem key={part.id} onSelect={() => openSinglePayablePayment(part.id)}>
+                                    Pay {methodLabel} ({formatCents(part.totalAmountCents - part.paidCents)})
+                                  </DropdownMenuItem>
+                                );
+                              })
+                            ) : canPay && unpaid && unpaidParts[0] ? (
+                              <DropdownMenuItem onSelect={() => openSinglePayablePayment(unpaidParts[0].id)}>
+                                {unpaidParts[0].preferredMethod
+                                  ? `Pay ${PAYMENT_METHOD_LABELS[unpaidParts[0].preferredMethod] ?? unpaidParts[0].preferredMethod} (${formatCents(unpaidParts[0].totalAmountCents - unpaidParts[0].paidCents)})`
+                                  : "Record payment"}
+                              </DropdownMenuItem>
+                            ) : null}
                             {editable && (
                               <DropdownMenuItem onSelect={() => {
                                 setEditRecord(row);

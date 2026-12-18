@@ -366,6 +366,7 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
       bankStatus: p.bankStatus,
       hasAmount: p.hasAmount,
       source: p.source,
+      preferredMethod: p.preferredMethod,
       duplicateSuspected: p.duplicateSuspected,
       status: derivePayableStatus(p),
       paymentCount: p._count.allocations,

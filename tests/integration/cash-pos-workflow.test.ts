@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { PERMISSIONS, ROLE_KEYS } from "@/lib/constants";
 import type { AuthUser } from "@/lib/auth/access";
-import { addCashReceipt, getCash, getCashReceiptFile, removeCashReceipt, saveCash } from "@/server/services/cash";
+import { addCashReceipt, getCash, getCashReceiptFile, removeCashReceipt, saveCash, saveCashOpening } from "@/server/services/cash";
 import { commitCashPosImport, extractCashTransactionsFromRows, matchPosStore, previewCashPosImport } from "@/server/services/cashPosImport";
 import { listUserNotifications } from "@/server/services/notifications";
 import { resetDb, seedBase, type BaseFixture } from "../helpers/fixtures";
@@ -197,6 +197,7 @@ describe("POS cash register import, employee notifications, receipts, and verifi
     const loadedReceipt = await getCashReceiptFile(f.users.admin.auth, empView.reports[0].id, receipt.id);
     expect(loadedReceipt.bytes.equals(fakePng)).toBe(true);
 
+    await saveCashOpening(f.users.admin.auth, { companyId: f.companyId, storeId: f.storeA.id, date: "2026-12-05", amount: "0.00", notes: "Confirmed opening", version: 0 });
     // Employee submits cash record with $45.00 expense.
     const submitted = await saveCash(
       { user: empAuthA },
@@ -208,6 +209,7 @@ describe("POS cash register import, employee notifications, receipts, and verifi
         adnan: "180.00",
         employee: "0.00",
         expense: "45.00",
+        entries: [{ id: "expense-line-1", type: "EXPENSE", amount: "45.00", memo: "Printer paper & parts", receiptId: receipt.id }],
         counted: "0.00",
         notes: "Paid $45.00 for printer supplies, $180.00 given to Adnan",
         version: empView.reports[0].version,

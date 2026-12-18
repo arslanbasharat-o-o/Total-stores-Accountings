@@ -315,6 +315,8 @@ model Company {
 
 model Store {
   cashReports CashReport[]
+  cashOpening CashOpeningBalance?
+  cashTransactions CashPosTransaction[]
   id           String      @id @default(cuid())
   companyId    String
   company      Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
@@ -534,6 +536,7 @@ model Employee {
   fixedSalaryCents    Int?
   hourlyRateCents     Int?
   paymentMethod       PaymentMethod?
+  secondaryPaymentMethod PaymentMethod?
   payrollRef          String?
   bankName            String?
   bankAccountLast4    String?
@@ -808,6 +811,9 @@ model Payable {
   employee            Employee?                 @relation(fields: [employeeId], references: [id], onDelete: SetNull)
   salaryRecordId      String?                   @unique
   salaryRecord        SalaryRecord?             @relation(fields: [salaryRecordId], references: [id], onDelete: SetNull)
+  splitSalaryRecordId String?
+  splitSalaryRecord   SalaryRecord?             @relation("SplitSalaryPayables", fields: [splitSalaryRecordId], references: [id], onDelete: SetNull)
+  preferredMethod     PaymentMethod?
   recurringTemplateId String?
   recurringTemplate   RecurringExpenseTemplate? @relation(fields: [recurringTemplateId], references: [id], onDelete: SetNull)
 
@@ -860,6 +866,7 @@ model Payable {
   @@index([storeId, categoryId, billingYear, billingMonth])
   @@index([paymentStatus, bankStatus])
   @@index([obligationStatus, dueDate])
+  @@index([splitSalaryRecordId])
 }
 
 model PayableAdjustment {
@@ -951,6 +958,9 @@ model SalaryRecord {
   chargebackCents        Int?
   deductionsCents        Int?
   netSalaryCents         Int
+  cashSplitCents         Int?
+  bankSplitCents         Int?
+  bankSplitMethod        PaymentMethod?
   dueDate                DateTime
   status                 SalaryRecordStatus @default(PENDING)
   importId               String?
@@ -959,7 +969,8 @@ model SalaryRecord {
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
 
-  payable Payable?
+  payable       Payable?
+  splitPayables Payable[] @relation("SplitSalaryPayables")
 
   @@unique([employeeId, storeId, periodYear, periodMonth, periodIndex])
   @@index([periodYear, periodMonth, periodIndex])
@@ -1446,6 +1457,8 @@ model CashReport {
   store               Store            @relation(fields: [storeId], references: [id], onDelete: Restrict)
   date                String
   cashCents           Int
+  entries             Json             @default("[]")
+  ledgerVersion       Int              @default(0)
   posExpectedCents    Int?
   posTransactionCount Int              @default(0)
   posImportId         String?
@@ -1472,4 +1485,32 @@ model CashReport {
   @@unique([storeId, date])
   @@index([date])
   @@index([posImportId])
+}
+
+model CashOpeningBalance {
+  storeId     String   @id
+  store       Store    @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  date        String
+  amountCents Int
+  notes       String
+  version     Int      @default(1)
+  updatedBy   String
+  updatedAt   DateTime @updatedAt
+}
+
+model CashPosTransaction {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  sourceKey       String
+  date            String
+  transactionId   String
+  amountCents     Int
+  transactionType String
+  fileName        String
+  createdAt       DateTime @default(now())
+
+  @@unique([storeId, sourceKey])
+  @@index([storeId, date])
+  @@index([storeId, transactionId])
 }

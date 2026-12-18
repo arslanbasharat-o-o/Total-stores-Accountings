@@ -32,6 +32,9 @@ interface DraftSalaryRow {
   chargebackCents: null;
   deductionsCents: null;
   netSalaryCents: number;
+  cashSplitCents: null;
+  bankSplitCents: null;
+  bankSplitMethod: null;
   dueDate: Date;
   status: "PENDING";
   notes: null;
@@ -42,11 +45,14 @@ interface DraftSalaryRow {
     salaryType: "FIXED" | "HOURLY";
     fixedSalaryCents: number | null;
     hourlyRateCents: number | null;
+    paymentMethod?: string | null;
+    secondaryPaymentMethod?: string | null;
     assignedStores?: { id: string; name: string }[];
     storeHistory?: StoreAssignmentHistoryItem[];
   };
   store: { id: string; name: string } | null;
   payable: null;
+  payables: [];
 }
 
 export async function listSalaryImports(
@@ -115,18 +121,29 @@ export async function listSalaryRecords(
         status: { not: "CANCELLED" },
         OR: [
           { payable: { is: { paymentStatus: { in: ["UNPAID", "PARTIALLY_PAID"] } } } },
+          { splitPayables: { some: { paymentStatus: { in: ["UNPAID", "PARTIALLY_PAID"] } } } },
           { payable: { is: null } },
         ],
       }
     : statusFilter === "PAID"
       ? {
           OR: [
-            { payable: { is: { paymentStatus: { in: ["PAID", "OVERPAID"] } } } },
+            {
+              AND: [
+                { payable: { is: { paymentStatus: { in: ["PAID", "OVERPAID"] } } } },
+                { splitPayables: { none: { paymentStatus: { in: ["UNPAID", "PARTIALLY_PAID", "REVERSED"] } } } },
+              ],
+            },
             { payable: { is: null }, status: "PAID" },
           ],
         }
       : statusFilter === "REVERSED"
-        ? { payable: { is: { paymentStatus: "REVERSED" } } }
+        ? {
+            OR: [
+              { payable: { is: { paymentStatus: "REVERSED" } } },
+              { splitPayables: { some: { paymentStatus: "REVERSED" } } },
+            ],
+          }
         : statusFilter === "CANCELLED"
           ? { status: "CANCELLED" }
           : {};
@@ -175,6 +192,8 @@ export async function listSalaryRecords(
           salaryType: true,
           fixedSalaryCents: true,
           hourlyRateCents: true,
+          paymentMethod: true,
+          secondaryPaymentMethod: true,
           store: { select: { id: true, name: true } },
           storeAssignments: {
             include: { store: { select: { id: true, name: true } } },
@@ -183,13 +202,41 @@ export async function listSalaryRecords(
         },
       },
       store: { select: { id: true, name: true } },
-      payable: { select: { id: true, paymentStatus: true, bankStatus: true, totalAmountCents: true, paidCents: true, verifiedCents: true, cashVerifiedCents: true } },
+      payable: {
+        select: {
+          id: true,
+          description: true,
+          preferredMethod: true,
+          cancelledAt: true,
+          paymentStatus: true,
+          bankStatus: true,
+          totalAmountCents: true,
+          paidCents: true,
+          verifiedCents: true,
+          cashVerifiedCents: true,
+        },
+      },
+      splitPayables: {
+        where: { cancelledAt: null },
+        select: {
+          id: true,
+          description: true,
+          preferredMethod: true,
+          paymentStatus: true,
+          bankStatus: true,
+          totalAmountCents: true,
+          paidCents: true,
+          verifiedCents: true,
+          cashVerifiedCents: true,
+        },
+        orderBy: { createdAt: "asc" },
+      },
     },
     orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { periodIndex: "asc" }, { employee: { name: "asc" } }],
     take: 2000,
   });
 
-  const mappedRecords = records.map(({ workingHours, workingHoursHundredths, employee, ...record }) => {
+  const mappedRecords = records.map(({ workingHours, workingHoursHundredths, employee, splitPayables, ...record }) => {
     const activeById = new Map<string, { id: string; name: string }>();
     if (employee.store) activeById.set(employee.store.id, employee.store);
     for (const assignment of employee.storeAssignments) {
@@ -206,8 +253,45 @@ export async function listSalaryRecords(
     const { store: _empStore, storeAssignments: _empAssignments, ...publicEmployee } = employee;
     void _empStore;
     void _empAssignments;
+    const payablesList = [
+      ...(record.payable && !record.payable.cancelledAt ? [record.payable] : []),
+      ...splitPayables,
+    ];
+    const payableSummary = payablesList.length > 1
+      ? (() => {
+          const totalAmountCents = payablesList.reduce((sum, item) => sum + item.totalAmountCents, 0);
+          const paidCents = payablesList.reduce((sum, item) => sum + item.paidCents, 0);
+          const verifiedCents = payablesList.reduce((sum, item) => sum + item.verifiedCents, 0);
+          const cashVerifiedCents = payablesList.reduce((sum, item) => sum + item.cashVerifiedCents, 0);
+          const paymentStatus = payablesList.some((item) => item.paymentStatus === "REVERSED")
+            ? "REVERSED"
+            : paidCents >= totalAmountCents && totalAmountCents > 0
+              ? (paidCents > totalAmountCents ? "OVERPAID" : "PAID")
+              : paidCents > 0
+                ? "PARTIALLY_PAID"
+                : "UNPAID";
+          const bankStatus = payablesList.every((item) => item.bankStatus === "RECONCILED")
+            ? "RECONCILED"
+            : payablesList.some((item) => item.bankStatus === "RECONCILED" || item.bankStatus === "PARTIALLY_RECONCILED")
+              ? "PARTIALLY_RECONCILED"
+              : "UNRECONCILED";
+          return {
+            id: payablesList[0].id,
+            description: payablesList[0].description,
+            preferredMethod: payablesList[0].preferredMethod,
+            paymentStatus,
+            bankStatus,
+            totalAmountCents,
+            paidCents,
+            verifiedCents,
+            cashVerifiedCents,
+          };
+        })()
+      : record.payable;
     return {
       ...record,
+      payable: payableSummary,
+      payables: payablesList,
       employee: {
         ...publicEmployee,
         assignedStores: [...activeById.values()],
@@ -357,6 +441,9 @@ export async function listSalaryRecords(
         chargebackCents: null,
         deductionsCents: null,
         netSalaryCents: 0,
+        cashSplitCents: null,
+        bankSplitCents: null,
+        bankSplitMethod: null,
         dueDate: period.dueDate,
         status: "PENDING",
         notes: null,
@@ -367,11 +454,14 @@ export async function listSalaryRecords(
           salaryType: employee.salaryType,
           fixedSalaryCents: employee.fixedSalaryCents,
           hourlyRateCents: employee.hourlyRateCents,
+          paymentMethod: employee.paymentMethod,
+          secondaryPaymentMethod: employee.secondaryPaymentMethod,
           assignedStores: [...activeById.values()],
           storeHistory,
         },
         store,
         payable: null,
+        payables: [],
       });
 
       const candidateStores = new Map<string, (typeof draftStores)[number]>();
@@ -457,6 +547,8 @@ export async function listSalaryRecords(
     chargebackCents: showChargeback ? row.chargebackCents : null,
     deductionsCents: showDeductions ? row.deductionsCents : null,
     netSalaryCents: showNet ? row.netSalaryCents : 0,
+    cashSplitCents: showNet ? row.cashSplitCents : null,
+    bankSplitCents: showNet ? row.bankSplitCents : null,
   }));
 }
 

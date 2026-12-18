@@ -45,6 +45,7 @@ function linkEmployee(employee: {
   address: string | null;
   salaryType: string;
   paymentMethod: string | null;
+  secondaryPaymentMethod: string | null;
   bankName: string | null;
   bankAccountLast4: string | null;
   zelleDetailsEncrypted?: string | null;
@@ -60,6 +61,7 @@ function linkEmployee(employee: {
     address: employee.address,
     salaryType: employee.salaryType,
     paymentMethod: employee.paymentMethod,
+    secondaryPaymentMethod: employee.secondaryPaymentMethod,
     bankName: employee.bankName,
     bankAccountLast4: employee.bankAccountLast4,
     hasZelleDetails: Boolean(employee.zelleDetailsEncrypted),
@@ -169,6 +171,15 @@ export async function submitEmployeeProfileLink(token: string, input: Record<str
       throw new ApiError(400, "Payment method is invalid", "invalid");
     }
     if (!paymentMethod) throw new ApiError(400, "Payment method is required", "required_payment_method");
+    const secondaryPaymentMethod = input.secondaryPaymentMethod === undefined
+      ? link.employee.secondaryPaymentMethod
+      : text(input.secondaryPaymentMethod, "Secondary payment method", 40);
+    if (secondaryPaymentMethod && !["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"].includes(secondaryPaymentMethod)) {
+      throw new ApiError(400, "Secondary payment method is invalid", "invalid");
+    }
+    if (secondaryPaymentMethod && secondaryPaymentMethod === paymentMethod) {
+      throw new ApiError(400, "Primary and secondary payment methods must be different", "invalid");
+    }
     const before = link.employee;
     const submittedBankName = Object.hasOwn(input, "bankName") ? text(input.bankName, "Bank name", 120) : before.bankName;
     const bankNameChanged = submittedBankName !== before.bankName;
@@ -189,11 +200,13 @@ export async function submitEmployeeProfileLink(token: string, input: Record<str
         salaryType: salaryType as never,
         ...(salaryType !== before.salaryType ? { fixedSalaryCents: null, hourlyRateCents: null } : {}),
         paymentMethod: paymentMethod as never,
+        secondaryPaymentMethod: secondaryPaymentMethod as never,
         bankName: submittedBankName,
         ...privateEmployeeFields(before.employeeNumber, input, before),
       },
     });
-    if (paymentMethod === "ACH" || paymentMethod === "WIRE") {
+    const selectedMethods = [paymentMethod, secondaryPaymentMethod].filter(Boolean);
+    if (selectedMethods.includes("ACH") || selectedMethods.includes("WIRE")) {
       if (!updated.bankName || !updated.bankAccountEncrypted || !updated.bankRoutingEncrypted) {
         throw new ApiError(400, "Enter the bank name, account number, and routing number for this payment method", "bank_details_required");
       }
@@ -201,7 +214,7 @@ export async function submitEmployeeProfileLink(token: string, input: Record<str
         throw new ApiError(400, "Upload a bank verification document before saving bank payments", "bank_proof_required");
       }
     }
-    if (paymentMethod === "ZELLE" && !updated.zelleDetailsEncrypted) {
+    if (selectedMethods.includes("ZELLE") && !updated.zelleDetailsEncrypted) {
       throw new ApiError(400, "Enter the employee’s Zelle email address or phone number", "zelle_details_required");
     }
     if (bankDetailsSubmitted) {

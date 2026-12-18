@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AuthUser } from "@/lib/auth/access";
 import { accessibleStoreFilter, hasCashPermission } from "@/lib/auth/access";
 import { ROLE_KEYS } from "@/lib/constants";
@@ -9,7 +10,7 @@ import { writeAudit } from "@/lib/audit";
 import { assertCompanyAccess, assertStoreAccess } from "@/server/access";
 import { parseSpreadsheet } from "@/server/import/tabular";
 import { notifyCashPendingForStore } from "@/server/services/notifications";
-import { cashBalance, effectiveCashStatus } from "@/server/services/cash";
+import { effectiveCashStatus } from "@/server/services/cash";
 
 interface StoreCandidate {
   id: string;
@@ -136,7 +137,10 @@ export function normalizeStoreMatchKey(value: string): string {
   let s = cleanText(value).toLowerCase();
   if (!s) return "";
   // Strip explicit suite / unit suffixes (e.g. ", Suite 100", "Ste C101", ", 1").
-  s = s.replace(/,\s*(?:(?:suite|ste|unit|bldg|apt|#)\s*[a-z0-9-]*|[a-z0-9-]+)\s*$/i, "");
+  s = s.replace(
+    /,\s*(?:(?:suite|ste|unit|bldg|apt|#)\s*[a-z0-9-]*|[a-z0-9-]+)\s*$/i,
+    "",
+  );
   s = s.replace(/\s+(?:suite|ste|unit|bldg|apt|#)\s*[a-z0-9-]+\s*$/i, "");
   // Strip trailing bare unit token right after street suffix / quadrant (e.g. "Blvd SE 110", "Rd 110").
   s = s.replace(
@@ -155,7 +159,10 @@ export function matchPosStore(
   rawStore: string,
   candidates: StoreCandidate[],
   manualMappings: Record<string, string> = {},
-): { store: StoreCandidate | null; method: "manual" | "exact" | "normalized" | "unmatched" } {
+): {
+  store: StoreCandidate | null;
+  method: "manual" | "exact" | "normalized" | "unmatched";
+} {
   const cleaned = cleanText(rawStore);
   const manualId = manualMappings[rawStore] ?? manualMappings[cleaned];
   if (manualId) {
@@ -176,20 +183,26 @@ export function matchPosStore(
   if (!targetKey) return { store: null, method: "unmatched" };
 
   const normalizedMatches = candidates.filter((s) => {
-    const keys = [s.name, s.addressLine1 ?? ""].map(normalizeStoreMatchKey).filter(Boolean);
+    const keys = [s.name, s.addressLine1 ?? ""]
+      .map(normalizeStoreMatchKey)
+      .filter(Boolean);
     return keys.includes(targetKey);
   });
-  if (normalizedMatches.length === 1) return { store: normalizedMatches[0], method: "normalized" };
+  if (normalizedMatches.length === 1)
+    return { store: normalizedMatches[0], method: "normalized" };
 
   // Fallback unique street-number + first-street-word prefix match (e.g. "4016 N 1st Ave" vs "4016 N 1st Ave Suite 140").
   const prefixMatches = candidates.filter((s) => {
     const nameKey = normalizeStoreMatchKey(s.name);
     const addrKey = normalizeStoreMatchKey(s.addressLine1 ?? "");
     return [nameKey, addrKey].some(
-      (k) => k.length >= 6 && (k.startsWith(`${targetKey} `) || targetKey.startsWith(`${k} `)),
+      (k) =>
+        k.length >= 6 &&
+        (k.startsWith(`${targetKey} `) || targetKey.startsWith(`${k} `)),
     );
   });
-  if (prefixMatches.length === 1) return { store: prefixMatches[0], method: "normalized" };
+  if (prefixMatches.length === 1)
+    return { store: prefixMatches[0], method: "normalized" };
 
   return { store: null, method: "unmatched" };
 }
@@ -200,7 +213,12 @@ export function parsePosDate(raw: unknown): string {
     parseDateOnly(iso);
     return iso;
   }
-  if (typeof raw === "number" && Number.isFinite(raw) && raw > 20000 && raw < 90000) {
+  if (
+    typeof raw === "number" &&
+    Number.isFinite(raw) &&
+    raw > 20000 &&
+    raw < 90000
+  ) {
     const utcMs = Math.round((raw - 25569) * 86400 * 1000);
     const iso = new Date(utcMs).toISOString().slice(0, 10);
     parseDateOnly(iso);
@@ -221,39 +239,104 @@ export function parsePosDate(raw: unknown): string {
     parseDateOnly(iso);
     return iso;
   }
-  throw new ApiError(400, `Unrecognized POS transaction date: "${text || "blank"}"`, "invalid_pos_date");
+  throw new ApiError(
+    400,
+    `Unrecognized POS transaction date: "${text || "blank"}"`,
+    "invalid_pos_date",
+  );
 }
 
 export function parseSignedPosCents(raw: unknown): number {
   if (typeof raw === "number" && Number.isFinite(raw)) {
     const cents = Math.round(raw * 100);
-    if (Math.abs(cents) > MAX_AMOUNT_CENTS) throw new ApiError(400, "POS amount is out of range", "invalid_pos_amount");
+    if (Math.abs(cents) > MAX_AMOUNT_CENTS)
+      throw new ApiError(
+        400,
+        "POS amount is out of range",
+        "invalid_pos_amount",
+      );
     return cents;
   }
   const text = cleanText(raw);
-  if (!text) throw new ApiError(400, "Missing POS transaction amount", "invalid_pos_amount");
+  if (!text)
+    throw new ApiError(
+      400,
+      "Missing POS transaction amount",
+      "invalid_pos_amount",
+    );
   const parenNegative = text.startsWith("(") && text.endsWith(")");
   const numeric = text.replace(/[$,()\s]/g, "");
   if (!/^[+-]?\d+(?:\.\d{1,4})?$/.test(numeric)) {
-    throw new ApiError(400, `Invalid POS amount "${text}"`, "invalid_pos_amount");
+    throw new ApiError(
+      400,
+      `Invalid POS amount "${text}"`,
+      "invalid_pos_amount",
+    );
   }
   const value = Number(numeric);
-  if (!Number.isFinite(value)) throw new ApiError(400, `Invalid POS amount "${text}"`, "invalid_pos_amount");
+  if (!Number.isFinite(value))
+    throw new ApiError(
+      400,
+      `Invalid POS amount "${text}"`,
+      "invalid_pos_amount",
+    );
   const signed = parenNegative ? -Math.abs(value) : value;
   const cents = Math.round(signed * 100);
-  if (Math.abs(cents) > MAX_AMOUNT_CENTS) throw new ApiError(400, "POS amount is out of range", "invalid_pos_amount");
+  if (Math.abs(cents) > MAX_AMOUNT_CENTS)
+    throw new ApiError(400, "POS amount is out of range", "invalid_pos_amount");
   return cents;
 }
 
-export function extractCashTransactionsFromRows(headers: string[], rows: unknown[][]) {
-  const storeIdx = findColumnIndex(headers, ["store", "store name", "location", "location name"]);
-  const dateIdx = findColumnIndex(headers, ["trans date time", "transaction date time", "trans date", "transaction date", "date"]);
-  const transIdIdx = findColumnIndex(headers, ["trans id", "transaction id", "receipt id"]);
-  const transTypeIdx = findColumnIndex(headers, ["trans type", "transaction type", "type"]);
-  const tenderIdx = findColumnIndex(headers, ["tender type", "tender", "payment type", "payment method"]);
-  const amountIdx = findColumnIndex(headers, ["amount", "tender amount", "cash amount", "total"]);
-  const statusIdx = findColumnIndex(headers, ["status", "trans status", "transaction status"]);
-  const createdByIdx = findColumnIndex(headers, ["created by", "cashier", "employee", "user"]);
+export function extractCashTransactionsFromRows(
+  headers: string[],
+  rows: unknown[][],
+) {
+  const storeIdx = findColumnIndex(headers, [
+    "store",
+    "store name",
+    "location",
+    "location name",
+  ]);
+  const dateIdx = findColumnIndex(headers, [
+    "trans date time",
+    "transaction date time",
+    "trans date",
+    "transaction date",
+    "date",
+  ]);
+  const transIdIdx = findColumnIndex(headers, [
+    "trans id",
+    "transaction id",
+    "receipt id",
+  ]);
+  const transTypeIdx = findColumnIndex(headers, [
+    "trans type",
+    "transaction type",
+    "type",
+  ]);
+  const tenderIdx = findColumnIndex(headers, [
+    "tender type",
+    "tender",
+    "payment type",
+    "payment method",
+  ]);
+  const amountIdx = findColumnIndex(headers, [
+    "amount",
+    "tender amount",
+    "cash amount",
+    "total",
+  ]);
+  const statusIdx = findColumnIndex(headers, [
+    "status",
+    "trans status",
+    "transaction status",
+  ]);
+  const createdByIdx = findColumnIndex(headers, [
+    "created by",
+    "cashier",
+    "employee",
+    "user",
+  ]);
 
   if (storeIdx < 0 || dateIdx < 0 || tenderIdx < 0 || amountIdx < 0) {
     throw new ApiError(
@@ -275,7 +358,13 @@ export function extractCashTransactionsFromRows(headers: string[], rows: unknown
     const rawDate = row[dateIdx];
     const rawAmount = row[amountIdx];
     // Ignore blank trailing total / footer rows.
-    if (!rawStore && !rawTender && (rawAmount === undefined || rawAmount === null || cleanText(rawAmount) === "")) {
+    if (
+      !rawStore &&
+      !rawTender &&
+      (rawAmount === undefined ||
+        rawAmount === null ||
+        cleanText(rawAmount) === "")
+    ) {
       continue;
     }
     if (!rawStore || !rawTender) continue;
@@ -289,9 +378,10 @@ export function extractCashTransactionsFromRows(headers: string[], rows: unknown
 
     const status = statusIdx >= 0 ? cleanText(row[statusIdx]) : "Processed";
     const statusLower = status.toLowerCase();
-    const transType = transTypeIdx >= 0 ? cleanText(row[transTypeIdx]).toUpperCase() : "SALE";
+    const transType =
+      transTypeIdx >= 0 ? cleanText(row[transTypeIdx]).toUpperCase() : "SALE";
     // Only include Processed cash tenders (excludes Failed/Voided, Failed/not Voided, VOID, Cancelled).
-    const isProcessed = statusLower === "" || statusLower === "processed";
+    const isProcessed = statusLower === "processed";
     if (!isProcessed || transType === "VOID") {
       failedOrVoidedCashRows += 1;
       continue;
@@ -313,7 +403,11 @@ export function extractCashTransactionsFromRows(headers: string[], rows: unknown
   }
 
   if (!totalRows) {
-    throw new ApiError(400, "No POS transaction rows were found in the uploaded sheet.", "empty_pos_sheet");
+    throw new ApiError(
+      400,
+      "No POS transaction rows were found in the uploaded sheet.",
+      "empty_pos_sheet",
+    );
   }
   if (!cashRows.length) {
     throw new ApiError(
@@ -333,10 +427,21 @@ export function extractCashTransactionsFromRows(headers: string[], rows: unknown
 
 function assertPosImportAllowed(user: AuthUser) {
   if (user.roleKey === ROLE_KEYS.EMPLOYEE) {
-    throw new ApiError(403, "Employees cannot import POS cash register sheets", "forbidden");
+    throw new ApiError(
+      403,
+      "Employees cannot import POS cash register sheets",
+      "forbidden",
+    );
   }
-  if (!hasCashPermission(user, "pickup") && !hasCashPermission(user, "create")) {
-    throw new ApiError(403, "You do not have permission to import POS cash sheets", "forbidden");
+  if (
+    !hasCashPermission(user, "pickup") &&
+    !hasCashPermission(user, "create")
+  ) {
+    throw new ApiError(
+      403,
+      "You do not have permission to import POS cash sheets",
+      "forbidden",
+    );
   }
 }
 
@@ -350,12 +455,25 @@ async function analyzePosImport(
   assertPosImportAllowed(user);
   assertCompanyAccess(user, companyId);
 
-  const table = await parseSpreadsheet(buffer, fileName, ["Store", "Tender Type", "Trans Date Time", "Amount", "Status"]);
+  const table = await parseSpreadsheet(buffer, fileName, [
+    "Store",
+    "Tender Type",
+    "Trans Date Time",
+    "Amount",
+    "Status",
+  ]);
   const extracted = extractCashTransactionsFromRows(table.headers, table.rows);
 
   const stores = await prisma.store.findMany({
     where: { companyId, ...accessibleStoreFilter(user) },
-    select: { id: true, name: true, code: true, storeNumber: true, addressLine1: true, status: true },
+    select: {
+      id: true,
+      name: true,
+      code: true,
+      storeNumber: true,
+      addressLine1: true,
+      status: true,
+    },
     orderBy: { name: "asc" },
   });
 
@@ -366,12 +484,22 @@ async function analyzePosImport(
       where: {
         status: "ACTIVE",
         userId: { not: null },
-        OR: [{ storeId: { in: storeIds } }, { storeAssignments: { some: { storeId: { in: storeIds }, effectiveTo: null } } }],
+        OR: [
+          { storeId: { in: storeIds } },
+          {
+            storeAssignments: {
+              some: { storeId: { in: storeIds }, effectiveTo: null },
+            },
+          },
+        ],
       },
       select: {
         userId: true,
         storeId: true,
-        storeAssignments: { where: { effectiveTo: null }, select: { storeId: true } },
+        storeAssignments: {
+          where: { effectiveTo: null },
+          select: { storeId: true },
+        },
       },
     }),
     prisma.userStoreAssignment.findMany({
@@ -382,7 +510,11 @@ async function analyzePosImport(
   const usersByStore = new Map<string, Set<string>>();
   for (const emp of employeeLinks) {
     if (!emp.userId) continue;
-    const empStores = new Set([emp.storeId, ...emp.storeAssignments.map((a) => a.storeId)].filter((id): id is string => Boolean(id)));
+    const empStores = new Set(
+      [emp.storeId, ...emp.storeAssignments.map((a) => a.storeId)].filter(
+        (id): id is string => Boolean(id),
+      ),
+    );
     for (const sId of empStores) {
       if (!usersByStore.has(sId)) usersByStore.set(sId, new Set());
       usersByStore.get(sId)!.add(emp.userId);
@@ -395,27 +527,39 @@ async function analyzePosImport(
   }
 
   // Group rows by rawStore + date
-  const storeResolution = new Map<string, { store: StoreCandidate | null; method: "manual" | "exact" | "normalized" | "unmatched" }>();
-  const dayBuckets = new Map<string, {
-    rawStore: string;
-    store: StoreCandidate | null;
-    date: string;
-    transactionCount: number;
-    grossSalesCents: number;
-    returnsCents: number;
-    netCashCents: number;
-  }>();
-  const storeRollup = new Map<string, {
-    rawStore: string;
-    store: StoreCandidate | null;
-    method: "manual" | "exact" | "normalized" | "unmatched";
-    transactionCount: number;
-    grossSalesCents: number;
-    returnsCents: number;
-    netCashCents: number;
-    dates: Set<string>;
-    cashiers: Set<string>;
-  }>();
+  const storeResolution = new Map<
+    string,
+    {
+      store: StoreCandidate | null;
+      method: "manual" | "exact" | "normalized" | "unmatched";
+    }
+  >();
+  const dayBuckets = new Map<
+    string,
+    {
+      rawStore: string;
+      store: StoreCandidate | null;
+      date: string;
+      transactionCount: number;
+      grossSalesCents: number;
+      returnsCents: number;
+      netCashCents: number;
+    }
+  >();
+  const storeRollup = new Map<
+    string,
+    {
+      rawStore: string;
+      store: StoreCandidate | null;
+      method: "manual" | "exact" | "normalized" | "unmatched";
+      transactionCount: number;
+      grossSalesCents: number;
+      returnsCents: number;
+      netCashCents: number;
+      dates: Set<string>;
+      cashiers: Set<string>;
+    }
+  >();
 
   let periodFrom = extracted.cashRows[0].date;
   let periodTo = extracted.cashRows[0].date;
@@ -473,14 +617,31 @@ async function analyzePosImport(
     dayBuckets.set(dayKey, dEntry);
   }
 
-  const matchedStoreIds = [...new Set([...dayBuckets.values()].map((b) => b.store?.id).filter((id): id is string => Boolean(id)))];
+  const matchedStoreIds = [
+    ...new Set(
+      [...dayBuckets.values()]
+        .map((b) => b.store?.id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
   const existingReports = matchedStoreIds.length
     ? await prisma.cashReport.findMany({
-        where: { storeId: { in: matchedStoreIds }, date: { gte: periodFrom, lte: periodTo } },
-        select: { storeId: true, date: true, cashCents: true, pickedUpAt: true, verificationStatus: true },
+        where: {
+          storeId: { in: matchedStoreIds },
+          date: { gte: periodFrom, lte: periodTo },
+        },
+        select: {
+          storeId: true,
+          date: true,
+          cashCents: true,
+          pickedUpAt: true,
+          verificationStatus: true,
+        },
       })
     : [];
-  const existingMap = new Map(existingReports.map((r) => [`${r.storeId}::${r.date}`, r]));
+  const existingMap = new Map(
+    existingReports.map((r) => [`${r.storeId}::${r.date}`, r]),
+  );
 
   const previewStores: CashPosPreviewStore[] = [...storeRollup.values()]
     .map((s) => ({
@@ -493,15 +654,25 @@ async function analyzePosImport(
       returnsCents: s.returnsCents,
       netCashCents: s.netCashCents,
       dayCount: s.dates.size,
-      assignedEmployeesCount: s.store ? usersByStore.get(s.store.id)?.size ?? 0 : 0,
+      assignedEmployeesCount: s.store
+        ? (usersByStore.get(s.store.id)?.size ?? 0)
+        : 0,
       cashiers: [...s.cashiers].slice(0, 6),
     }))
-    .sort((a, b) => Number(a.matchedStoreId !== null) - Number(b.matchedStoreId !== null) || b.netCashCents - a.netCashCents);
+    .sort(
+      (a, b) =>
+        Number(a.matchedStoreId !== null) - Number(b.matchedStoreId !== null) ||
+        b.netCashCents - a.netCashCents,
+    );
 
   const previewDays: CashPosPreviewStoreDay[] = [...dayBuckets.entries()]
     .map(([key, b]) => {
-      const existing = b.store ? existingMap.get(`${b.store.id}::${b.date}`) : undefined;
-      const status: CashPosPreviewStoreDay["existingStatus"] = existing ? effectiveCashStatus(existing) : "NONE";
+      const existing = b.store
+        ? existingMap.get(`${b.store.id}::${b.date}`)
+        : undefined;
+      const status: CashPosPreviewStoreDay["existingStatus"] = existing
+        ? effectiveCashStatus(existing)
+        : "NONE";
       return {
         key,
         rawStore: b.rawStore,
@@ -514,11 +685,17 @@ async function analyzePosImport(
         netCashCents: b.netCashCents,
         existingStatus: status,
         existingCashCents: existing?.cashCents ?? null,
-        assignedEmployeesCount: b.store ? usersByStore.get(b.store.id)?.size ?? 0 : 0,
+        assignedEmployeesCount: b.store
+          ? (usersByStore.get(b.store.id)?.size ?? 0)
+          : 0,
         locked: status === "VERIFIED" || status === "PICKED_UP",
       };
     })
-    .sort((a, b) => b.date.localeCompare(a.date) || (a.storeName ?? a.rawStore).localeCompare(b.storeName ?? b.rawStore));
+    .sort(
+      (a, b) =>
+        b.date.localeCompare(a.date) ||
+        (a.storeName ?? a.rawStore).localeCompare(b.storeName ?? b.rawStore),
+    );
 
   return {
     fileName,
@@ -534,7 +711,11 @@ async function analyzePosImport(
     unmatchedStoreCount: previewStores.filter((s) => !s.matchedStoreId).length,
     stores: previewStores,
     storeDays: previewDays,
-    availableStores: stores.map((s) => ({ id: s.id, name: s.name, status: s.status })),
+    availableStores: stores.map((s) => ({
+      id: s.id,
+      name: s.name,
+      status: s.status,
+    })),
   };
 }
 
@@ -555,12 +736,21 @@ export async function commitCashPosImport(
   fileName: string,
   manualMappings: Record<string, string> = {},
 ) {
-  const preview = await analyzePosImport(user, companyId, buffer, fileName, manualMappings);
+  const preview = await analyzePosImport(
+    user,
+    companyId,
+    buffer,
+    fileName,
+    manualMappings,
+  );
   const unmatched = preview.stores.filter((s) => !s.matchedStoreId);
   if (unmatched.length) {
     throw new ApiError(
       400,
-      `Map ${unmatched.length} unmatched POS store${unmatched.length === 1 ? "" : "s"} before importing: ${unmatched.slice(0, 3).map((u) => u.rawStore).join(", ")}${unmatched.length > 3 ? "..." : ""}`,
+      `Map ${unmatched.length} unmatched POS store${unmatched.length === 1 ? "" : "s"} before importing: ${unmatched
+        .slice(0, 3)
+        .map((u) => u.rawStore)
+        .join(", ")}${unmatched.length > 3 ? "..." : ""}`,
       "unmatched_stores",
     );
   }
@@ -569,6 +759,17 @@ export async function commitCashPosImport(
     if (day.storeId) assertStoreAccess(user, day.storeId);
   }
 
+  const sourceTable = await parseSpreadsheet(buffer, fileName, [
+    "Store",
+    "Tender Type",
+    "Trans Date Time",
+    "Amount",
+    "Status",
+  ]);
+  const sourceRows = extractCashTransactionsFromRows(
+    sourceTable.headers,
+    sourceTable.rows,
+  ).cashRows;
   const createdOrUpdated: {
     id: string;
     storeId: string;
@@ -579,106 +780,245 @@ export async function commitCashPosImport(
     notify: boolean;
   }[] = [];
 
-  const batch = await prisma.$transaction(async (tx) => {
-    const posBatch = await tx.cashPosImport.create({
-      data: {
-        companyId,
-        fileName,
-        periodFrom: preview.periodFrom,
-        periodTo: preview.periodTo,
-        totalRows: preview.totalRows,
-        processedCashRows: preview.processedCashRows,
-        skippedRows: preview.nonCashRows + preview.failedOrVoidedCashRows,
-        storeDayCount: preview.storeDays.length,
-        totalCashCents: preview.totalNetCashCents,
-        uploadedById: user.id,
-        uploadedByEmail: user.email,
-      },
-    });
-
-    for (const day of preview.storeDays) {
-      if (!day.storeId || !day.storeName) continue;
-      await tx.$queryRaw`SELECT "id" FROM "Store" WHERE "id" = ${day.storeId} FOR UPDATE`;
-      const existing = await tx.cashReport.findUnique({
-        where: { storeId_date: { storeId: day.storeId, date: day.date } },
-      });
-
-      const netCashCents = Math.max(0, day.netCashCents);
-      if (existing) {
-        const status = effectiveCashStatus(existing);
-        const locked = status === "VERIFIED" || status === "PICKED_UP";
-        // Never overwrite verified/picked-up settlement amounts; still record POS expectation & link import batch.
-        const updated = await tx.cashReport.update({
-          where: { id: existing.id },
-          data: {
-            posExpectedCents: day.netCashCents,
-            posTransactionCount: day.transactionCount,
-            posImportId: posBatch.id,
-            ...(locked
-              ? {}
-              : {
-                  cashCents: netCashCents,
-                  updatedBy: user.email,
-                  version: { increment: 1 },
-                }),
-          },
-        });
-        createdOrUpdated.push({
-          id: updated.id,
-          storeId: day.storeId,
-          storeName: day.storeName,
-          date: day.date,
-          expectedCashCents: day.netCashCents,
-          transactionCount: day.transactionCount,
-          notify: !locked && cashBalance(updated) > 0,
-        });
-      } else {
-        const created = await tx.cashReport.create({
-          data: {
-            storeId: day.storeId,
-            date: day.date,
-            cashCents: netCashCents,
-            posExpectedCents: day.netCashCents,
-            posTransactionCount: day.transactionCount,
-            posImportId: posBatch.id,
-            verificationStatus: "PENDING",
-            notes: day.netCashCents < 0 ? `POS net cash refund ${day.netCashCents / 100}` : "",
-            updatedBy: user.email,
-          },
-        });
-        createdOrUpdated.push({
-          id: created.id,
-          storeId: day.storeId,
-          storeName: day.storeName,
-          date: day.date,
-          expectedCashCents: day.netCashCents,
-          transactionCount: day.transactionCount,
-          notify: created.cashCents > 0,
-        });
-      }
-    }
-
-    await writeAudit(
-      {
-        userId: user.id,
-        userEmail: user.email,
-        action: "CASH_POS_IMPORTED",
-        entityType: "CashPosImport",
-        entityId: posBatch.id,
-        after: {
+  const batch = await prisma.$transaction(
+    async (tx) => {
+      const posBatch = await tx.cashPosImport.create({
+        data: {
+          companyId,
           fileName,
           periodFrom: preview.periodFrom,
           periodTo: preview.periodTo,
+          totalRows: preview.totalRows,
           processedCashRows: preview.processedCashRows,
+          skippedRows: preview.nonCashRows + preview.failedOrVoidedCashRows,
           storeDayCount: preview.storeDays.length,
-          totalNetCashCents: preview.totalNetCashCents,
+          totalCashCents: preview.totalNetCashCents,
+          uploadedById: user.id,
+          uploadedByEmail: user.email,
         },
-      },
-      tx,
-    );
+      });
 
-    return posBatch;
-  });
+      for (const storeId of [
+        ...new Set(
+          preview.storeDays
+            .map((d) => d.storeId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ].sort()) {
+        await tx.$queryRaw`SELECT "id" FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`;
+      }
+      const occurrences = new Map<string, number>();
+      const sourceData = sourceRows.map((row) => {
+        if (!row.transId)
+          throw new ApiError(
+            400,
+            "POS imports require transaction numbers to prevent duplicate cash",
+            "invalid_pos_columns",
+          );
+        const storeId = preview.stores.find(
+          (s) => s.rawStore === row.rawStore,
+        )?.matchedStoreId;
+        if (!storeId)
+          throw new ApiError(
+            400,
+            "Map the source store before importing",
+            "unmatched_stores",
+          );
+        const fingerprint = JSON.stringify([
+          storeId,
+          row.date,
+          row.transId,
+          row.transType,
+          row.amountCents,
+        ]);
+        const occurrence = occurrences.get(fingerprint) ?? 0;
+        occurrences.set(fingerprint, occurrence + 1);
+        const sourceKey = createHash("sha256")
+          .update(`${fingerprint}:${occurrence}`)
+          .digest("hex");
+        return {
+          storeId,
+          sourceKey,
+          date: row.date,
+          transactionId: row.transId,
+          amountCents: row.amountCents,
+          transactionType: row.transType,
+          fileName,
+        };
+      });
+      const previousSource = await tx.cashPosTransaction.findMany({
+        where: {
+          storeId: { in: [...new Set(sourceData.map((r) => r.storeId))] },
+          date: { gte: preview.periodFrom, lte: preview.periodTo },
+        },
+      });
+      const previousAmounts = new Map<string, Set<number>>();
+      for (const row of previousSource) {
+        const key = JSON.stringify([
+          row.storeId,
+          row.date,
+          row.transactionId,
+          row.transactionType,
+        ]);
+        const amounts = previousAmounts.get(key) ?? new Set<number>();
+        amounts.add(row.amountCents);
+        previousAmounts.set(key, amounts);
+      }
+      for (const row of sourceData) {
+        const prior = previousAmounts.get(
+          JSON.stringify([
+            row.storeId,
+            row.date,
+            row.transactionId,
+            row.transactionType,
+          ]),
+        );
+        if (prior && !prior.has(row.amountCents))
+          throw new ApiError(
+            409,
+            `Transaction ${row.transactionId} has a different imported amount. Review the source correction instead of adding it twice.`,
+            "source_conflict",
+          );
+      }
+      await tx.cashPosTransaction.createMany({
+        data: sourceData,
+        skipDuplicates: true,
+      });
+      for (const day of preview.storeDays) {
+        if (!day.storeId || !day.storeName) continue;
+        await tx.$queryRaw`SELECT "id" FROM "Store" WHERE "id" = ${day.storeId} FOR UPDATE`;
+        const existing = await tx.cashReport.findUnique({
+          where: { storeId_date: { storeId: day.storeId, date: day.date } },
+        });
+
+        const sourceTotal = await tx.cashPosTransaction.aggregate({
+          where: { storeId: day.storeId, date: day.date },
+          _sum: { amountCents: true },
+          _count: true,
+        });
+        const expectedCents = sourceTotal._sum.amountCents ?? 0;
+        if (Math.abs(expectedCents) > MAX_AMOUNT_CENTS)
+          throw new ApiError(
+            400,
+            "The daily POS total is out of range",
+            "invalid_pos_amount",
+          );
+        const netCashCents = Math.max(0, expectedCents);
+        if (
+          (existing?.posExpectedCents ?? existing?.cashCents ?? 0) !==
+          expectedCents
+        ) {
+          const lockedLater = await tx.cashReport.count({
+            where: {
+              storeId: day.storeId,
+              date: { gt: day.date },
+              OR: [
+                { verificationStatus: { in: ["VERIFIED", "PICKED_UP"] } },
+                { pickedUpAt: { not: null } },
+              ],
+            },
+          });
+          if (lockedLater)
+            throw new ApiError(
+              409,
+              "Reopen later verified reports before changing historical POS expectations",
+              "locked",
+            );
+        }
+        if (existing) {
+          const status = effectiveCashStatus(existing);
+          const locked = status === "VERIFIED" || status === "PICKED_UP";
+          if (
+            locked &&
+            existing.posExpectedCents !== null &&
+            existing.posExpectedCents !== expectedCents
+          )
+            throw new ApiError(
+              409,
+              "Reopen the verified or picked-up report before changing its POS expectation",
+              "locked",
+            );
+          // Imports update source expectations only; employee declarations remain unchanged.
+          const updated = await tx.cashReport.update({
+            where: { id: existing.id },
+            data: {
+              posExpectedCents: expectedCents,
+              posTransactionCount: sourceTotal._count,
+              posImportId: posBatch.id,
+              ...(locked
+                ? {}
+                : {
+                    updatedBy: user.email,
+                    version: { increment: 1 },
+                  }),
+            },
+          });
+          createdOrUpdated.push({
+            id: updated.id,
+            storeId: day.storeId,
+            storeName: day.storeName,
+            date: day.date,
+            expectedCashCents: expectedCents,
+            transactionCount: sourceTotal._count,
+            notify:
+              !locked &&
+              expectedCents > 0 &&
+              (existing.posExpectedCents !== expectedCents ||
+                existing.verificationStatus === "PENDING"),
+          });
+        } else {
+          const created = await tx.cashReport.create({
+            data: {
+              storeId: day.storeId,
+              date: day.date,
+              cashCents: netCashCents,
+              posExpectedCents: expectedCents,
+              posTransactionCount: sourceTotal._count,
+              posImportId: posBatch.id,
+              verificationStatus: "PENDING",
+              ledgerVersion: 1,
+              notes:
+                day.netCashCents < 0
+                  ? `POS net cash refund ${day.netCashCents / 100}`
+                  : "",
+              updatedBy: user.email,
+            },
+          });
+          createdOrUpdated.push({
+            id: created.id,
+            storeId: day.storeId,
+            storeName: day.storeName,
+            date: day.date,
+            expectedCashCents: expectedCents,
+            transactionCount: sourceTotal._count,
+            notify: created.cashCents > 0,
+          });
+        }
+      }
+
+      await writeAudit(
+        {
+          userId: user.id,
+          userEmail: user.email,
+          action: "CASH_POS_IMPORTED",
+          entityType: "CashPosImport",
+          entityId: posBatch.id,
+          after: {
+            fileName,
+            periodFrom: preview.periodFrom,
+            periodTo: preview.periodTo,
+            processedCashRows: preview.processedCashRows,
+            storeDayCount: preview.storeDays.length,
+            totalNetCashCents: preview.totalNetCashCents,
+          },
+        },
+        tx,
+      );
+
+      return posBatch;
+    },
+    { maxWait: 10000, timeout: 60000 },
+  );
 
   let notificationsSent = 0;
   for (const report of createdOrUpdated) {

@@ -102,7 +102,12 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
   }
   const payables = await prisma.payable.findMany({
     where,
-    include: { store: true, category: true, salaryRecord: { select: { periodIndex: true } } },
+    include: {
+      store: true,
+      category: true,
+      salaryRecord: { select: { periodIndex: true } },
+      splitSalaryRecord: { select: { periodIndex: true } },
+    },
     orderBy: { dueDate: "asc" },
   });
 
@@ -389,9 +394,9 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     pendingCents: list.reduce((s, p) => s + outstandingCents(p), 0),
   });
   const salarySummary = {
-    term1: summarizeTerm(salaries.filter((p) => p.salaryRecord?.periodIndex === 1)),
-    term2: summarizeTerm(salaries.filter((p) => p.salaryRecord?.periodIndex === 2)),
-    legacy: summarizeTerm(salaries.filter((p) => !p.salaryRecord || p.salaryRecord.periodIndex === 0)),
+    term1: summarizeTerm(salaries.filter((p) => (p.salaryRecord?.periodIndex ?? p.splitSalaryRecord?.periodIndex) === 1)),
+    term2: summarizeTerm(salaries.filter((p) => (p.salaryRecord?.periodIndex ?? p.splitSalaryRecord?.periodIndex) === 2)),
+    legacy: summarizeTerm(salaries.filter((p) => !(p.salaryRecord ?? p.splitSalaryRecord) || (p.salaryRecord?.periodIndex ?? p.splitSalaryRecord?.periodIndex) === 0)),
     ...summarizeTerm(salaries),
   };
 

@@ -4,7 +4,7 @@ import * as React from "react";
 import { useApp } from "@/components/providers";
 import { StorePaymentDetailsForm, type PaymentStoreOption } from "@/components/store-payment-details-form";
 import { hasPermission } from "@/lib/auth/access";
-import { PERMISSIONS } from "@/lib/constants";
+import { PERMISSIONS, PAYMENT_METHOD_LABELS } from "@/lib/constants";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
@@ -20,6 +20,7 @@ interface PayableOption {
   landlordBankAccount?: string | null;
   description: string;
   billingPeriod: string;
+  preferredMethod?: string | null;
   outstandingCents: number;
   totalAmountCents: number;
   paidCents: number;
@@ -44,6 +45,7 @@ interface BankAccountOption {
 
 const METHODS = [
   { value: "ACH", label: "ACH" },
+  { value: "ZELLE", label: "Zelle" },
   { value: "CHECK", label: "Check" },
   { value: "WIRE", label: "Wire transfer" },
   { value: "CREDIT_CARD", label: "Credit card" },
@@ -129,6 +131,7 @@ export function PaymentForm({
             categoryCode: single.categoryCode ?? (typeof single.category === "object" ? single.category?.code : undefined),
             description: single.description,
             billingPeriod: single.billingPeriod ?? (single.billingYear && single.billingMonth ? `${single.billingYear}-${String(single.billingMonth).padStart(2, "0")}` : ""),
+            preferredMethod: single.preferredMethod ?? null,
             outstandingCents: single.outstandingCents,
             totalAmountCents: single.totalAmountCents,
             paidCents: single.paidCents,
@@ -149,6 +152,16 @@ export function PaymentForm({
         }, {});
         return Object.keys(initial).length ? initial : current;
       });
+      const initialMethods = Array.from(
+        new Set(
+          requestedIds
+            .map((id) => openPayables.find((p) => p.id === id)?.preferredMethod)
+            .filter((value): value is string => Boolean(value)),
+        ),
+      );
+      if (initialMethods.length === 1) {
+        setMethod(initialMethods[0]);
+      }
     } catch (err) {
       setError(formatApiError(err));
     } finally {
@@ -184,12 +197,17 @@ export function PaymentForm({
     setDetails({});
     setStoreId("");
     setBankAccountId("");
-    setSelected((current) => {
-      const next = { ...current };
-      if (next[row.id]) delete next[row.id];
-      else next[row.id] = (row.outstandingCents / 100).toFixed(2);
-      return next;
-    });
+    const nextSelected = { ...selected };
+    if (nextSelected[row.id] !== undefined) delete nextSelected[row.id];
+    else nextSelected[row.id] = (row.outstandingCents / 100).toFixed(2);
+    setSelected(nextSelected);
+    const selectedRows = payables.filter((p) => nextSelected[p.id] !== undefined);
+    const preferredMethods = Array.from(
+      new Set(selectedRows.map((p) => p.preferredMethod).filter((value): value is string => Boolean(value))),
+    );
+    if (preferredMethods.length === 1) {
+      setMethod(preferredMethods[0]);
+    }
   };
 
   const chosen = payables.filter((p) => selected[p.id] !== undefined);
@@ -382,7 +400,9 @@ export function PaymentForm({
                 </p>
                 <p className="mt-0.5 truncate text-sm font-medium text-foreground">{preselectedBill.description}</p>
                 <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                  {preselectedBill.category} · Remaining {formatCents(preselectedBill.outstandingCents)}
+                  {preselectedBill.category}
+                  {preselectedBill.preferredMethod ? ` · ${PAYMENT_METHOD_LABELS[preselectedBill.preferredMethod] ?? preselectedBill.preferredMethod}` : ""}
+                  {` · Remaining ${formatCents(preselectedBill.outstandingCents)}`}
                 </p>
               </div>
               <Field label="Amount to pay">
@@ -425,7 +445,10 @@ export function PaymentForm({
                       <tr key={row.id} className="border-t border-border/70">
                         <Td className="px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</Td>
                         <Td className="px-3 py-2 text-xs text-muted-foreground">{row.billingPeriod}</Td>
-                        <Td className="px-3 py-2 text-xs text-muted-foreground">{row.description}</Td>
+                        <Td className="px-3 py-2 text-xs text-muted-foreground">
+                          {row.description}
+                          {row.preferredMethod ? ` · ${PAYMENT_METHOD_LABELS[row.preferredMethod] ?? row.preferredMethod}` : ""}
+                        </Td>
                         <Td align="right" className="px-3 py-2">
                           <Input
                             type="text"
@@ -504,7 +527,10 @@ export function PaymentForm({
                         </Td>
                         <Td className="whitespace-nowrap px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</Td>
                         <Td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{row.billingPeriod}</Td>
-                        <Td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{row.category}</Td>
+                        <Td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">
+                          {row.category}
+                          {row.preferredMethod ? ` · ${PAYMENT_METHOD_LABELS[row.preferredMethod] ?? row.preferredMethod}` : ""}
+                        </Td>
                         <Td align="right" className="px-3 py-2 text-xs tabular-nums">{formatCents(row.outstandingCents)}</Td>
                         <Td align="right" className="px-3 py-2">
                           <Input
