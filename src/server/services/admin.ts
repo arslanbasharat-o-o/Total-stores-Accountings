@@ -120,6 +120,8 @@ export async function cleanCompanyData(auth: AuthUser, companyId: string, confir
         },
       }) : { count: 0 };
     const vendors = await tx.vendor.deleteMany({ where: { companyId } });
+    await tx.cashPosTransaction.deleteMany({ where: { storeId: { in: storeIds } } });
+    await tx.cashOpeningBalance.deleteMany({ where: { storeId: { in: storeIds } } });
     const cashReports = await tx.cashReport.deleteMany({ where: { storeId: { in: storeIds } } });
     const storesDeleted = await tx.store.deleteMany({ where: { companyId } });
     return {

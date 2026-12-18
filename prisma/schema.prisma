@@ -315,6 +315,8 @@ model Company {
 
 model Store {
   cashReports CashReport[]
+  cashOpening CashOpeningBalance?
+  cashTransactions CashPosTransaction[]
   id           String      @id @default(cuid())
   companyId    String
   company      Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
@@ -1446,6 +1448,8 @@ model CashReport {
   store               Store            @relation(fields: [storeId], references: [id], onDelete: Restrict)
   date                String
   cashCents           Int
+  entries             Json             @default("[]")
+  ledgerVersion       Int              @default(0)
   posExpectedCents    Int?
   posTransactionCount Int              @default(0)
   posImportId         String?
@@ -1472,4 +1476,32 @@ model CashReport {
   @@unique([storeId, date])
   @@index([date])
   @@index([posImportId])
+}
+
+model CashOpeningBalance {
+  storeId     String   @id
+  store       Store    @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  date        String
+  amountCents Int
+  notes       String
+  version     Int      @default(1)
+  updatedBy   String
+  updatedAt   DateTime @updatedAt
+}
+
+model CashPosTransaction {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  sourceKey       String
+  date            String
+  transactionId   String
+  amountCents     Int
+  transactionType String
+  fileName        String
+  createdAt       DateTime @default(now())
+
+  @@unique([storeId, sourceKey])
+  @@index([storeId, date])
+  @@index([storeId, transactionId])
 }

@@ -4,6 +4,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Add running store cash ledgers with confirmed opening balances, itemized expenses and loans, linked repayments and receipts, explicit transaction-reference treatments, partial collections, detailed exports, and employee portal receipt access. Preserve source POS transactions across overlapping imports and protect staff declarations and locked reports.
+
 - Replace the basic month input on **Cash management** with the shared calendar filter (`OptionalPeriodPicker`: `This month`, `Last month`, custom date range, and `All periods`), apply the **Employee portal** tabbed layout from PR #68, and update Next.js (`16.5.1`), ESLint 9 (`eslint-config-next` `16.5.1`), CodeQL actions (`4.39.6`), and dependencies.
 
 ## [1.5.12] - 2026-12-18
