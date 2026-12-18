@@ -59,6 +59,7 @@ interface EmployeeRow {
   fixedSalaryCents: number | null;
   hourlyRateCents: number | null;
   paymentMethod: string | null;
+  secondaryPaymentMethod?: string | null;
   payrollRef: string | null;
   bankName: string | null;
   bankAccountLast4: string | null;
@@ -99,6 +100,7 @@ interface EmployeeFormState {
   fixedSalary: string;
   hourlyRate: string;
   paymentMethod: string;
+  secondaryPaymentMethod: string;
   payrollRef: string;
   bankName: string;
   bankAccountLast4: string;
@@ -137,6 +139,7 @@ function emptyForm(): EmployeeFormState {
     fixedSalary: "",
     hourlyRate: "",
     paymentMethod: "",
+    secondaryPaymentMethod: "",
     payrollRef: "",
     bankName: "",
     bankAccountLast4: "",
@@ -170,6 +173,7 @@ function formFromRow(row: EmployeeRow): EmployeeFormState {
     fixedSalary: row.fixedSalaryCents != null ? centsToMajorString(row.fixedSalaryCents) : "",
     hourlyRate: row.hourlyRateCents != null ? centsToMajorString(row.hourlyRateCents) : "",
     paymentMethod: row.paymentMethod ?? "",
+    secondaryPaymentMethod: row.secondaryPaymentMethod ?? "",
     payrollRef: row.payrollRef ?? "",
     bankName: row.bankName ?? "",
     bankAccountLast4: row.bankAccountLast4 ?? "",
@@ -310,6 +314,7 @@ export default function EmployeesPage() {
         fixedSalaryCents: form.salaryType === "FIXED" ? toCents(form.fixedSalary) : null,
         hourlyRateCents: form.salaryType === "HOURLY" ? toCents(form.hourlyRate) : null,
         paymentMethod: form.paymentMethod || null,
+        secondaryPaymentMethod: form.secondaryPaymentMethod || null,
         payrollRef: form.payrollRef.trim(),
         bankName: form.bankName.trim(),
         bankAccountLast4: form.bankAccountLast4.trim(),
@@ -530,13 +535,22 @@ export default function EmployeesPage() {
     },
     {
       id: "paymentMethod",
-      accessorFn: (r) => r.paymentMethod ?? "",
+      accessorFn: (r) =>
+        [
+          r.paymentMethod ? PAYMENT_METHOD_LABELS[r.paymentMethod] ?? r.paymentMethod : "",
+          r.secondaryPaymentMethod ? PAYMENT_METHOD_LABELS[r.secondaryPaymentMethod] ?? r.secondaryPaymentMethod : "",
+        ].filter(Boolean).join(" + "),
       header: "Payment method",
-      cell: ({ row }) => (
-        <span className="whitespace-nowrap">
-          {row.original.paymentMethod ? PAYMENT_METHOD_LABELS[row.original.paymentMethod] ?? row.original.paymentMethod : "—"}
-        </span>
-      ),
+      cell: ({ row }) => {
+        const parts = [row.original.paymentMethod, row.original.secondaryPaymentMethod]
+          .filter((v): v is string => Boolean(v))
+          .map((v) => PAYMENT_METHOD_LABELS[v] ?? v);
+        return (
+          <span className="whitespace-nowrap">
+            {parts.length ? parts.join(" + ") : "—"}
+          </span>
+        );
+      },
     },
     {
       id: "bankName",
@@ -838,7 +852,14 @@ export default function EmployeesPage() {
             <Field label="Payment method">
               <Select
                 value={form.paymentMethod}
-                onChange={(event) => setForm({ ...form, paymentMethod: event.target.value })}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setForm({
+                    ...form,
+                    paymentMethod: next,
+                    secondaryPaymentMethod: next && form.secondaryPaymentMethod === next ? "" : !next ? "" : form.secondaryPaymentMethod,
+                  });
+                }}
               >
                 <option value="">Not set</option>
                 {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
@@ -846,6 +867,22 @@ export default function EmployeesPage() {
                     {label}
                   </option>
                 ))}
+              </Select>
+            </Field>
+            <Field label="Secondary payment method" hint="Optional · for split pay (e.g. Cash)">
+              <Select
+                value={form.secondaryPaymentMethod}
+                disabled={!form.paymentMethod}
+                onChange={(event) => setForm({ ...form, secondaryPaymentMethod: event.target.value })}
+              >
+                <option value="">None</option>
+                {Object.entries(PAYMENT_METHOD_LABELS)
+                  .filter(([value]) => value !== form.paymentMethod)
+                  .map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
               </Select>
             </Field>
             <Field label="Salary type">

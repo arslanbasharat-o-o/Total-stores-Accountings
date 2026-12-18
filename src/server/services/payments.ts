@@ -638,6 +638,7 @@ export async function verifyCashPayment(
 const EDITABLE_METHODS = new Set([
   "CHECK",
   "ACH",
+  "ZELLE",
   "CREDIT_CARD",
   "DEBIT_CARD",
   "WIRE",

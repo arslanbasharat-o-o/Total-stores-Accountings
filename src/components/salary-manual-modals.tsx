@@ -4,6 +4,7 @@ import * as React from "react";
 import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
+import { NON_CASH_PAYMENT_METHOD_VALUES, PAYMENT_METHOD_LABELS } from "@/lib/constants";
 import { fixedSalaryForPeriod, salaryPeriodDates, salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
 import { PeriodPicker } from "@/components/period-picker";
 import {
@@ -28,6 +29,8 @@ export interface SalaryEmployeeOption {
   salaryType: "FIXED" | "HOURLY";
   fixedSalaryCents: number | null;
   hourlyRateCents: number | null;
+  paymentMethod?: string | null;
+  secondaryPaymentMethod?: string | null;
 }
 
 export interface SalaryStoreOption {
@@ -52,6 +55,9 @@ export interface EditableSalaryRecord {
   chargebackCents: number | null;
   deductionsCents: number | null;
   netSalaryCents: number;
+  cashSplitCents?: number | null;
+  bankSplitCents?: number | null;
+  bankSplitMethod?: string | null;
   notes: string | null;
   employee: { id: string; name: string };
   store: { id: string; name: string } | null;
@@ -95,6 +101,27 @@ function computeNetInput(parts: {
 
 const currentDate = new Date();
 const currentPeriodIndex: SalaryPeriodIndex = currentDate.getDate() <= 15 ? 1 : 2;
+const NON_CASH_METHODS = NON_CASH_PAYMENT_METHOD_VALUES;
+
+function pickBankSplitMethod(emp?: SalaryEmployeeOption | null): string {
+  const methods = [emp?.paymentMethod, emp?.secondaryPaymentMethod];
+  const found = methods.find((m): m is string => Boolean(m && NON_CASH_METHODS.includes(m as (typeof NON_CASH_METHODS)[number])));
+  return found ?? "ZELLE";
+}
+
+function hasDualCashAndBank(emp?: SalaryEmployeeOption | null): boolean {
+  const methods = [emp?.paymentMethod, emp?.secondaryPaymentMethod].filter(Boolean);
+  return methods.includes("CASH") && methods.some((m) => m !== "CASH");
+}
+
+function parseNetSafe(netStr: string): number | null {
+  try {
+    const c = parseAmountToCents(netStr);
+    return c > 0 ? c : null;
+  } catch {
+    return null;
+  }
+}
 
 export function ManualSalaryModal({
   open,
@@ -128,6 +155,10 @@ export function ManualSalaryModal({
   const [chargeback, setChargeback] = React.useState("");
   const [deductions, setDeductions] = React.useState("");
   const [net, setNet] = React.useState("");
+  const [splitEnabled, setSplitEnabled] = React.useState(false);
+  const [cashSplit, setCashSplit] = React.useState("");
+  const [bankSplit, setBankSplit] = React.useState("");
+  const [bankSplitMethod, setBankSplitMethod] = React.useState("ZELLE");
   const [notes, setNotes] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -158,6 +189,11 @@ export function ManualSalaryModal({
       setChargeback(centsToInput(editRecord.chargebackCents));
       setDeductions(centsToInput(editRecord.deductionsCents));
       setNet(centsToInput(editRecord.netSalaryCents));
+      const hasSavedSplit = Boolean(editRecord.cashSplitCents && editRecord.bankSplitCents);
+      setSplitEnabled(hasSavedSplit);
+      setCashSplit(hasSavedSplit ? centsToInput(editRecord.cashSplitCents) : "");
+      setBankSplit(hasSavedSplit ? centsToInput(editRecord.bankSplitCents) : "");
+      setBankSplitMethod(editRecord.bankSplitMethod || "ZELLE");
       setNotes(editRecord.notes ?? "");
     } else {
       const y = currentDate.getFullYear();
@@ -176,6 +212,10 @@ export function ManualSalaryModal({
       setChargeback("");
       setDeductions("");
       setNet("");
+      setSplitEnabled(false);
+      setCashSplit("");
+      setBankSplit("");
+      setBankSplitMethod("ZELLE");
       setNotes("");
     }
   }, [open, editRecord, stores]);
@@ -197,6 +237,35 @@ export function ManualSalaryModal({
     ];
   }, [editRecord?.storeId, selectedEmployee, stores]);
 
+  const applyEvenSplit = (netStr: string) => {
+    const total = parseNetSafe(netStr);
+    if (!total) {
+      setCashSplit("");
+      setBankSplit("");
+      return;
+    }
+    const halfCash = Math.floor(total / 2);
+    setCashSplit((halfCash / 100).toFixed(2));
+    setBankSplit(((total - halfCash) / 100).toFixed(2));
+  };
+
+  const syncNetAndSplit = (computedNet: string, shouldSplit = splitEnabled) => {
+    setNet(computedNet);
+    if (!shouldSplit || storeLocked) return;
+    const total = parseNetSafe(computedNet);
+    if (!total) {
+      setCashSplit("");
+      setBankSplit("");
+      return;
+    }
+    const currentCash = parseNetSafe(cashSplit);
+    if (currentCash && currentCash < total) {
+      setBankSplit(((total - currentCash) / 100).toFixed(2));
+    } else {
+      applyEvenSplit(computedNet);
+    }
+  };
+
   const updateNetFromBreakdown = (next: {
     regular?: string;
     overtime?: string;
@@ -214,7 +283,7 @@ export function ManualSalaryModal({
       deductions: next.deductions ?? deductions,
     });
     // Keep Net in sync with the breakdown, including when fields are cleared.
-    setNet(computed);
+    syncNetAndSplit(computed);
   };
 
   const onSelectEmployee = (nextEmployeeId: string) => {
@@ -227,24 +296,28 @@ export function ManualSalaryModal({
     ]);
     const employeeStores = employeeStoreIds.size ? stores.filter((store) => employeeStoreIds.has(store.id)) : stores;
     setStoreId((current) => current && employeeStores.some((store) => store.id === current) ? current : employeeStores[0]?.id ?? "");
+    const nextBankMethod = pickBankSplitMethod(emp);
+    const autoSplit = !isEdit && hasDualCashAndBank(emp);
+    setBankSplitMethod(nextBankMethod);
+    setSplitEnabled(autoSplit);
     if (emp.salaryType === "FIXED" && emp.fixedSalaryCents) {
       const reg = centsToInput(fixedSalaryForPeriod(emp.fixedSalaryCents, periodIndex));
       setRegular(reg);
-      setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
+      syncNetAndSplit(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg, autoSplit);
     } else if (emp.salaryType === "HOURLY" && emp.hourlyRateCents && hours.trim()) {
       const parsedHours = Number(hours);
       if (Number.isFinite(parsedHours) && parsedHours > 0) {
         const reg = centsToInput(Math.round(parsedHours * emp.hourlyRateCents));
         setRegular(reg);
-        setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
+        syncNetAndSplit(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg, autoSplit);
       } else {
         setRegular("");
-        setNet("");
+        syncNetAndSplit("", autoSplit);
       }
     } else {
       // Never carry a previous employee's pay into the newly selected one.
       setRegular("");
-      setNet("");
+      syncNetAndSplit("", autoSplit);
     }
   };
 
@@ -255,8 +328,26 @@ export function ManualSalaryModal({
       if (Number.isFinite(parsedHours) && parsedHours >= 0) {
         const reg = centsToInput(Math.round(parsedHours * selectedEmployee.hourlyRateCents));
         setRegular(reg);
-        setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
+        syncNetAndSplit(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
       }
+    }
+  };
+
+  const onCashSplitChange = (value: string) => {
+    setCashSplit(value);
+    const total = parseNetSafe(net);
+    const c = parseNetSafe(value);
+    if (total && c !== null && c < total) {
+      setBankSplit(((total - c) / 100).toFixed(2));
+    }
+  };
+
+  const onBankSplitChange = (value: string) => {
+    setBankSplit(value);
+    const total = parseNetSafe(net);
+    const b = parseNetSafe(value);
+    if (total && b !== null && b < total) {
+      setCashSplit(((total - b) / 100).toFixed(2));
     }
   };
 
@@ -306,6 +397,26 @@ export function ManualSalaryModal({
       return;
     }
 
+    let cashSplitCents: number | null = null;
+    let bankSplitCents: number | null = null;
+    if (splitEnabled) {
+      try {
+        cashSplitCents = optionalCents(cashSplit);
+        bankSplitCents = optionalCents(bankSplit);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Enter valid split amounts.");
+        return;
+      }
+      if (!cashSplitCents || cashSplitCents <= 0 || !bankSplitCents || bankSplitCents <= 0) {
+        setError("Enter both a cash portion and a bank or Zelle portion above $0.00.");
+        return;
+      }
+      if (cashSplitCents + bankSplitCents !== netSalaryCents) {
+        setError(`Cash + Bank/Zelle split (${formatCents(cashSplitCents + bankSplitCents)}) must equal net salary payable (${formatCents(netSalaryCents)}).`);
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       if (isEdit && editRecord) {
@@ -320,6 +431,11 @@ export function ManualSalaryModal({
           chargebackCents,
           deductionsCents,
           netSalaryCents,
+          ...(!storeLocked ? {
+            cashSplitCents: splitEnabled ? cashSplitCents : null,
+            bankSplitCents: splitEnabled ? bankSplitCents : null,
+            bankSplitMethod: splitEnabled ? bankSplitMethod : null,
+          } : {}),
           notes: notes.trim() || null,
         });
         toast.success("Salary record updated");
@@ -342,6 +458,7 @@ export function ManualSalaryModal({
           chargebackCents,
           deductionsCents,
           netSalaryCents,
+          ...(splitEnabled ? { cashSplitCents, bankSplitCents, bankSplitMethod } : {}),
           notes: notes.trim() || null,
         });
         toast.success("Salary record added");
@@ -356,6 +473,10 @@ export function ManualSalaryModal({
           setChargeback("");
           setDeductions("");
           setNet("");
+          setSplitEnabled(false);
+          setCashSplit("");
+          setBankSplit("");
+          setBankSplitMethod("ZELLE");
           setNotes("");
         } else {
           onClose();
@@ -437,7 +558,7 @@ export function ManualSalaryModal({
                   if (selectedEmployee?.salaryType === "FIXED" && selectedEmployee.fixedSalaryCents) {
                     const reg = centsToInput(fixedSalaryForPeriod(selectedEmployee.fixedSalaryCents, nextIndex));
                     setRegular(reg);
-                    setNet(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
+                    syncNetAndSplit(computeNetInput({ regular: reg, overtime, bonus, commission, chargeback, deductions }) || reg);
                   }
                 }}
               />
@@ -521,6 +642,76 @@ export function ManualSalaryModal({
           <Field label="Net salary payable">
             <Input value={net} readOnly aria-readonly="true" placeholder="Calculated automatically" className="bg-muted/50" />
           </Field>
+        </div>
+
+        <div className="rounded-lg border border-border bg-muted/20 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+              <input
+                type="checkbox"
+                checked={splitEnabled}
+                disabled={storeLocked || saving}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setSplitEnabled(next);
+                  if (next) {
+                    applyEvenSplit(net);
+                    if (selectedEmployee) setBankSplitMethod(pickBankSplitMethod(selectedEmployee));
+                  }
+                }}
+                className="size-4 rounded border-border accent-primary"
+              />
+              Split payment (Cash + Bank / Zelle)
+            </label>
+            {splitEnabled && !storeLocked && parseNetSafe(net) && (
+              <Button type="button" size="sm" variant="secondary" onClick={() => applyEvenSplit(net)}>
+                Split 50 / 50
+              </Button>
+            )}
+          </div>
+          {storeLocked && splitEnabled ? (
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              Paid salary split stays locked ({cashSplit || "0.00"} Cash + {bankSplit || "0.00"} {PAYMENT_METHOD_LABELS[bankSplitMethod] ?? bankSplitMethod}).
+            </p>
+          ) : splitEnabled ? (
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <Field label="Cash portion">
+                <Input
+                  value={cashSplit}
+                  onChange={(e) => onCashSplitChange(e.target.value)}
+                  placeholder="0.00"
+                  inputMode="decimal"
+                  disabled={saving}
+                />
+              </Field>
+              <Field label="Bank / Zelle portion">
+                <Input
+                  value={bankSplit}
+                  onChange={(e) => onBankSplitChange(e.target.value)}
+                  placeholder="0.00"
+                  inputMode="decimal"
+                  disabled={saving}
+                />
+              </Field>
+              <Field label="Bank / Zelle method">
+                <Select
+                  value={bankSplitMethod}
+                  onChange={(e) => setBankSplitMethod(e.target.value)}
+                  disabled={saving}
+                >
+                  {NON_CASH_METHODS.map((code) => (
+                    <option key={code} value={code}>
+                      {PAYMENT_METHOD_LABELS[code] ?? code}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+          ) : (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Creates separate Cash and Bank / Zelle payment items so each method shows only its own amount.
+            </p>
+          )}
         </div>
 
         <Field label="Notes">

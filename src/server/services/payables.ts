@@ -153,10 +153,20 @@ export async function recalcPayable(tx: Tx, payableId: string): Promise<Payable>
     },
   });
 
-  if (payable.salaryRecordId) {
-    const salaryPaid = paidCents >= totalAmountCents && totalAmountCents > 0;
+  const salaryId = payable.salaryRecordId ?? payable.splitSalaryRecordId;
+  if (salaryId) {
+    const linkedPayables = await tx.payable.findMany({
+      where: {
+        OR: [{ salaryRecordId: salaryId }, { splitSalaryRecordId: salaryId }],
+        cancelledAt: null,
+      },
+      select: { totalAmountCents: true, paidCents: true },
+    });
+    const totalExpected = linkedPayables.reduce((sum, row) => sum + row.totalAmountCents, 0);
+    const totalPaid = linkedPayables.reduce((sum, row) => sum + row.paidCents, 0);
+    const salaryPaid = totalPaid >= totalExpected && totalExpected > 0;
     await tx.salaryRecord.update({
-      where: { id: payable.salaryRecordId },
+      where: { id: salaryId },
       data: { status: salaryPaid ? "PAID" : "PENDING" },
     });
   }
@@ -619,7 +629,7 @@ export async function deletePayable(user: AuthUser, payableId: string, reason: s
     if (paymentAllocations || reconciliationAllocations || reconciliationMatches) {
       throw new ApiError(409, "This expense has payment or bank-matching history. Reverse or cancel it instead of deleting it.", "linked_history");
     }
-    if (current.salaryRecordId) {
+    if (current.salaryRecordId || current.splitSalaryRecordId) {
       throw new ApiError(409, "Salary-linked expenses must be managed from Salaries", "salary_linked");
     }
     if (current.recurringTemplateId) {

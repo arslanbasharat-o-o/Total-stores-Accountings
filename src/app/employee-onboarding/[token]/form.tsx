@@ -28,6 +28,7 @@ interface EmployeeProfile {
   address: string | null;
   salaryType: string;
   paymentMethod: string | null;
+  secondaryPaymentMethod: string | null;
   bankName: string | null;
   bankAccountLast4: string | null;
   hasZelleDetails: boolean;
@@ -56,6 +57,7 @@ interface FormState {
   address: string;
   salaryType: string;
   paymentMethod: string;
+  secondaryPaymentMethod: string;
   bankName: string;
   bankAccount: string;
   bankRouting: string;
@@ -74,6 +76,7 @@ function formFromProfile(employee: EmployeeProfile): FormState {
     address: employee.address ?? "",
     salaryType: employee.salaryType,
     paymentMethod: employee.paymentMethod ?? "",
+    secondaryPaymentMethod: employee.secondaryPaymentMethod ?? "",
     bankName: employee.bankName ?? "",
     bankAccount: "",
     bankRouting: "",
@@ -121,17 +124,23 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
         setSaving(false);
         return;
       }
-      if ((form.paymentMethod === "ACH" || form.paymentMethod === "WIRE") && (!form.bankName.trim() || (!form.bankAccount.trim() && !data.employee.bankAccountLast4) || (!form.bankRouting.trim() && !data.employee.bankAccountLast4))) {
+      const methods = [form.paymentMethod, form.secondaryPaymentMethod].filter(Boolean);
+      if (form.secondaryPaymentMethod && form.secondaryPaymentMethod === form.paymentMethod) {
+        setError("Choose two different payment methods.");
+        setSaving(false);
+        return;
+      }
+      if ((methods.includes("ACH") || methods.includes("WIRE")) && (!form.bankName.trim() || (!form.bankAccount.trim() && !data.employee.bankAccountLast4) || (!form.bankRouting.trim() && !data.employee.bankAccountLast4))) {
         setError("Enter the bank name, account number, and routing number for bank payments.");
         setSaving(false);
         return;
       }
-      if (form.paymentMethod === "ZELLE" && !form.zelleDetails.trim() && !data.employee.hasZelleDetails) {
+      if (methods.includes("ZELLE") && !form.zelleDetails.trim() && !data.employee.hasZelleDetails) {
         setError("Enter the Zelle email address or phone number.");
         setSaving(false);
         return;
       }
-      if ((form.paymentMethod === "ACH" || form.paymentMethod === "WIRE") && !data.documents.some((document) => document.type === "BANK_PROOF")) {
+      if ((methods.includes("ACH") || methods.includes("WIRE")) && !data.documents.some((document) => document.type === "BANK_PROOF")) {
         setError("Upload a bank verification document before submitting bank details.");
         setSaving(false);
         return;
@@ -149,6 +158,7 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
         address: form.address,
         salaryType: form.salaryType,
         paymentMethod: form.paymentMethod || null,
+        secondaryPaymentMethod: form.secondaryPaymentMethod || null,
         bankName: form.bankName,
         ...(form.bankAccount.trim() ? { bankAccount: form.bankAccount } : {}),
         ...(form.bankRouting.trim() ? { bankRouting: form.bankRouting } : {}),
@@ -249,9 +259,32 @@ export default function EmployeeOnboardingForm({ token }: { token: string }) {
                         </Select>
                       </Field>
                       <Field label="Payment method">
-                        <Select value={form.paymentMethod} onChange={(event) => update("paymentMethod", event.target.value)} required>
+                        <Select
+                          value={form.paymentMethod}
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            setForm((current) => current ? {
+                              ...current,
+                              paymentMethod: next,
+                              secondaryPaymentMethod: next && current.secondaryPaymentMethod === next ? "" : !next ? "" : current.secondaryPaymentMethod,
+                            } : current);
+                          }}
+                          required
+                        >
                           <option value="">Choose a payment method</option>
                           {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                        </Select>
+                      </Field>
+                      <Field label="Secondary payment method" hint="Optional · for split pay (e.g. Cash)">
+                        <Select
+                          value={form.secondaryPaymentMethod}
+                          disabled={!form.paymentMethod}
+                          onChange={(event) => update("secondaryPaymentMethod", event.target.value)}
+                        >
+                          <option value="">None</option>
+                          {Object.entries(PAYMENT_METHOD_LABELS)
+                            .filter(([value]) => value !== form.paymentMethod)
+                            .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                         </Select>
                       </Field>
                       <Field label="Bank name">

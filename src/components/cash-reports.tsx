@@ -6,6 +6,7 @@ import {
   entryDraft,
   type CashLineDraft,
 } from "@/components/cash-ledger-editor";
+import { CashGuideModal } from "@/components/cash-guide-modal";
 import {
   CashLedgerOverview,
   type CashStoreLedger,
@@ -19,9 +20,11 @@ import {
 import {
   CheckCircle2,
   ClipboardCheck,
+  Download,
   ExternalLink,
   FileText,
   History,
+  Info,
   Link2,
   Plus,
   Receipt,
@@ -35,6 +38,8 @@ import { cn } from "@/lib/utils";
 import {
   Alert,
   Button,
+  Card,
+  CardHeader,
   DatePicker,
   EmptyState,
   Field,
@@ -457,6 +462,7 @@ export function CashReports({
 
   const [importOpen, setImportOpen] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
+  const [guideOpen, setGuideOpen] = React.useState(false);
 
   const [linksOpen, setLinksOpen] = React.useState(false);
   const [portalEmployees, setPortalEmployees] = React.useState<
@@ -853,6 +859,41 @@ export function CashReports({
     editing?.verificationStatus === "VERIFIED" ||
     editing?.verificationStatus === "PICKED_UP";
 
+  const existingMatch = React.useMemo(
+    () =>
+      !editing
+        ? reports.find(
+            (r) => r.storeId === form.storeId && r.date === form.date,
+          ) ?? null
+        : null,
+    [editing, form.date, form.storeId, reports],
+  );
+
+  const exportDetail = () => {
+    const q = new URLSearchParams();
+    if (companyId) q.set("companyId", companyId);
+    if (period.from) q.set("from", period.from);
+    if (period.to) q.set("to", period.to);
+    if (!period.from && !period.to) {
+      if (period.year && period.month)
+        q.set(
+          "month",
+          `${period.year}-${String(period.month).padStart(2, "0")}`,
+        );
+      else if (period.year) q.set("year", String(period.year));
+      else q.set("all", "1");
+    }
+    if (storeFilter) q.set("storeId", storeFilter);
+    q.set("status", statusFilter);
+    q.set("search", search);
+    const link = document.createElement("a");
+    link.href = `${endpoint}/export?${q}`;
+    link.download = "cash-detail.csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+  };
+
   let draftExpected: number | null = null;
   let draftVariance: number | null = null;
   try {
@@ -892,6 +933,16 @@ export function CashReports({
           title={title}
           actions={
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                aria-label="How cash management works"
+                onClick={() => setGuideOpen(true)}
+              >
+                <Info className="h-3.5 w-3.5" />
+                How it works
+              </Button>
               {canImportPos && companyId && !employee && (
                 <>
                   <Button
@@ -929,12 +980,24 @@ export function CashReports({
         />
       )}
 
-      {!title && canEdit && (
-        <div className="flex justify-end">
-          <Button onClick={openNewModal} disabled={!activeStores.length}>
-            <Plus className="h-4 w-4" />
-            Add cash entry
+      {!title && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            aria-label="How cash management works"
+            onClick={() => setGuideOpen(true)}
+          >
+            <Info className="h-3.5 w-3.5" />
+            How it works
           </Button>
+          {canEdit && (
+            <Button onClick={openNewModal} disabled={!activeStores.length}>
+              <Plus className="h-4 w-4" />
+              Add cash entry
+            </Button>
+          )}
         </div>
       )}
 
@@ -949,7 +1012,7 @@ export function CashReports({
         </>
       ) : (
         <>
-          <div className="ui-kpi-grid grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="ui-kpi-grid grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <StatCard
               label="POS / manual receipts"
               value={formatCents(summary.totalCashCents)}
@@ -1004,220 +1067,238 @@ export function CashReports({
             canManage={canPickup}
             onSaved={() => void load(period)}
           />
-          <div className="flex justify-end">
-            <Button
-              variant="secondary"
-              disabled={!filteredReports.length}
-              onClick={() => {
-                const q = new URLSearchParams();
-                if (companyId) q.set("companyId", companyId);
-                if (period.from) q.set("from", period.from);
-                if (period.to) q.set("to", period.to);
-                if (!period.from && !period.to) {
-                  if (period.year && period.month)
-                    q.set(
-                      "month",
-                      `${period.year}-${String(period.month).padStart(2, "0")}`,
-                    );
-                  else if (period.year) q.set("year", String(period.year));
-                  else q.set("all", "1");
-                }
-                if (storeFilter) q.set("storeId", storeFilter);
-                q.set("status", statusFilter);
-                q.set("search", search);
-                const link = document.createElement("a");
-                link.href = `${endpoint}/export?${q}`;
-                link.download = "cash-detail.csv";
-                document.body.append(link);
-                link.click();
-                link.remove();
-              }}
-            >
-              Export cash detail
-            </Button>
-          </div>
-          <LoadingBar active={loading} />
 
-          <Table
-            toolbar={
-              <FilterBar active={hasFilters} onClear={clearFilters}>
-                <FilterSearch
-                  value={search}
-                  onChange={setSearch}
-                  placeholder="Search stores or notes"
-                  ariaLabel="Search cash records"
-                />
-                <FilterDivider />
-                <OptionalPeriodPicker
-                  variant="pill"
-                  year={period.year}
-                  month={period.month}
-                  from={period.from}
-                  to={period.to}
-                  onChange={setPeriod}
-                />
-                {((data?.stores.length ?? 0) > 1 || statusFilter !== "all") && (
-                  <>
-                    <FilterDivider />
-                    <FilterPanel
-                      active={Boolean(storeFilter || statusFilter !== "all")}
-                      onClear={() => {
-                        setStoreFilter("");
-                        setStatusFilter("all");
-                      }}
-                    >
-                      {(data?.stores.length ?? 0) > 1 && (
-                        <Select
-                          value={storeFilter}
-                          onChange={(e) => setStoreFilter(e.target.value)}
-                          className="h-10 w-auto text-sm"
-                          aria-label="Filter by store"
-                        >
-                          <option value="">
-                            All stores ({data?.stores.length ?? 0})
-                          </option>
-                          {(data?.stores ?? []).map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
-                            </option>
-                          ))}
-                        </Select>
-                      )}
-                      <Select
-                        value={statusFilter}
-                        onChange={(e) =>
-                          setStatusFilter(e.target.value as StatusFilter)
-                        }
-                        className="h-10 w-auto text-sm"
-                        aria-label="Filter by status"
-                      >
-                        <option value="all">All statuses</option>
-                        <option value="PENDING">Pending</option>
-                        <option value="SUBMITTED">Submitted</option>
-                        <option value="VERIFIED_OR_PICKED_UP">
-                          Verified &amp; picked up
-                        </option>
-                      </Select>
-                    </FilterPanel>
-                  </>
-                )}
-              </FilterBar>
-            }
-            empty={
-              filteredReports.length === 0 ? (
-                <EmptyState
-                  title={
-                    reports.length
-                      ? "No matching cash records"
-                      : "No cash records for this period"
-                  }
-                  action={
-                    hasFilters ? (
-                      <Button variant="secondary" onClick={clearFilters}>
-                        Clear filters
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              ) : undefined
-            }
-          >
-            <thead>
-              <tr>
-                <Th>Store</Th>
-                <Th>Date</Th>
-                <Th align="right">Cash</Th>
-                <Th align="right">Other cash use</Th>
-                <Th align="right">Loans issued</Th>
-                <Th align="right">Expenses</Th>
-                <Th align="right">Returned / collected</Th>
-                <Th align="right">Expected closing</Th>
-                <Th align="right">Discrepancy</Th>
-                <Th align="right">Receipts</Th>
-                <Th>Status</Th>
-                <Th>Updated by</Th>
-              </tr>
-            </thead>
-            {filteredReports.length > 0 && (
-              <tbody>
-                {filteredReports.map((r) => (
-                  <tr
-                    key={r.id}
-                    className="cursor-pointer transition-colors hover:bg-muted/40"
-                    onClick={() => openReportModal(r)}
+          <Card className="overflow-hidden">
+            <LoadingBar active={loading} />
+            <CardHeader
+              title="Daily reports"
+              action={
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                    {filteredReports.length} shown
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!filteredReports.length}
+                    onClick={exportDetail}
                   >
-                    <Td className="font-medium text-foreground">
-                      {r.store.name}
-                    </Td>
-                    <Td className="whitespace-nowrap tabular-nums">
-                      {formatDate(r.date)}
-                    </Td>
-                    <Td align="right">
-                      <Money cents={r.posExpectedCents ?? r.cashCents} />
-                    </Td>
-                    <Td align="right" className="text-muted-foreground">
-                      <Money
-                        cents={
-                          r.ledgerVersion
-                            ? readCashEntries(r.entries)
-                                .filter(
-                                  (e) =>
-                                    e.type === "REFERENCE" ||
-                                    e.type === "WITHDRAWAL",
-                                )
-                                .reduce((n, e) => n - cashEntryDelta(e), 0)
-                            : r.adnanCents
-                        }
-                      />
-                    </Td>
-                    <Td align="right" className="text-muted-foreground">
-                      <Money cents={r.employeeCents} />
-                    </Td>
-                    <Td align="right" className="text-muted-foreground">
-                      <Money cents={r.expenseCents} />
-                    </Td>
-                    <Td align="right">
-                      {formatCents(
-                        readCashEntries(r.entries)
-                          .filter((e) => e.type === "REPAYMENT")
-                          .reduce((n, e) => n + e.amountCents, 0),
-                      )}{" "}
-                      /{" "}
-                      {formatCents(
-                        readCashEntries(r.entries)
-                          .filter((e) => e.type === "COLLECTION")
-                          .reduce((n, e) => n + e.amountCents, 0),
-                      )}
-                    </Td>
-                    <Td align="right" className="font-medium">
-                      {r.expectedCents == null ? (
-                        "Opening needed"
-                      ) : (
-                        <Money cents={r.expectedCents} />
-                      )}
-                    </Td>
-                    <Td align="right">
-                      {r.varianceCents == null
-                        ? "—"
-                        : formatCents(r.varianceCents)}
-                    </Td>
-                    <Td
-                      align="right"
-                      className="tabular-nums text-muted-foreground"
-                    >
-                      {r.receipts.length > 0 ? r.receipts.length : "—"}
-                    </Td>
-                    <Td>
-                      <StatusBadge status={r.verificationStatus} />
-                    </Td>
-                    <Td className="text-xs text-muted-foreground">
-                      {r.updatedBy}
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            )}
-          </Table>
+                    <Download className="h-3.5 w-3.5" />
+                    Export cash detail
+                  </Button>
+                </div>
+              }
+            />
+
+            <Table
+              toolbar={
+                <FilterBar active={hasFilters} onClear={clearFilters}>
+                  <FilterSearch
+                    value={search}
+                    onChange={setSearch}
+                    placeholder="Search stores or notes"
+                    ariaLabel="Search cash records"
+                  />
+                  <FilterDivider />
+                  <OptionalPeriodPicker
+                    variant="pill"
+                    year={period.year}
+                    month={period.month}
+                    from={period.from}
+                    to={period.to}
+                    onChange={setPeriod}
+                  />
+                  {((data?.stores.length ?? 0) > 1 || statusFilter !== "all") && (
+                    <>
+                      <FilterDivider />
+                      <FilterPanel
+                        active={Boolean(storeFilter || statusFilter !== "all")}
+                        onClear={() => {
+                          setStoreFilter("");
+                          setStatusFilter("all");
+                        }}
+                      >
+                        {(data?.stores.length ?? 0) > 1 && (
+                          <Select
+                            value={storeFilter}
+                            onChange={(e) => setStoreFilter(e.target.value)}
+                            className="h-10 w-auto text-sm"
+                            aria-label="Filter by store"
+                          >
+                            <option value="">
+                              All stores ({data?.stores.length ?? 0})
+                            </option>
+                            {(data?.stores ?? []).map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </Select>
+                        )}
+                        <Select
+                          value={statusFilter}
+                          onChange={(e) =>
+                            setStatusFilter(e.target.value as StatusFilter)
+                          }
+                          className="h-10 w-auto text-sm"
+                          aria-label="Filter by status"
+                        >
+                          <option value="all">All statuses</option>
+                          <option value="PENDING">Pending</option>
+                          <option value="SUBMITTED">Submitted</option>
+                          <option value="VERIFIED_OR_PICKED_UP">
+                            Verified &amp; picked up
+                          </option>
+                        </Select>
+                      </FilterPanel>
+                    </>
+                  )}
+                </FilterBar>
+              }
+              empty={
+                filteredReports.length === 0 ? (
+                  <EmptyState
+                    title={
+                      reports.length
+                        ? "No matching cash records"
+                        : "No cash records for this period"
+                    }
+                    action={
+                      hasFilters ? (
+                        <Button variant="secondary" onClick={clearFilters}>
+                          Clear filters
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                ) : undefined
+              }
+            >
+              <thead>
+                <tr>
+                  <Th>Store</Th>
+                  <Th>Date</Th>
+                  <Th align="right">Cash</Th>
+                  <Th align="right">Other cash use</Th>
+                  <Th align="right">Loans issued</Th>
+                  <Th align="right">Expenses</Th>
+                  <Th align="right">Repaid</Th>
+                  <Th align="right">Collected</Th>
+                  <Th align="right">Expected closing</Th>
+                  <Th align="right">Discrepancy</Th>
+                  <Th align="right">Receipts</Th>
+                  <Th>Status</Th>
+                  <Th>Updated by</Th>
+                </tr>
+              </thead>
+              {filteredReports.length > 0 && (
+                <tbody>
+                  {filteredReports.map((r) => {
+                    const entries = readCashEntries(r.entries);
+                    const otherUseCents = r.ledgerVersion
+                      ? entries
+                          .filter(
+                            (e) =>
+                              e.type === "REFERENCE" ||
+                              e.type === "WITHDRAWAL",
+                          )
+                          .reduce((n, e) => n - cashEntryDelta(e), 0)
+                      : r.adnanCents;
+                    const repaidCents = entries
+                      .filter((e) => e.type === "REPAYMENT")
+                      .reduce((n, e) => n + e.amountCents, 0);
+                    const collectedCents = entries
+                      .filter((e) => e.type === "COLLECTION")
+                      .reduce((n, e) => n + e.amountCents, 0);
+
+                    return (
+                      <tr
+                        key={r.id}
+                        className="cursor-pointer transition-colors hover:bg-muted/40"
+                        onClick={() => openReportModal(r)}
+                      >
+                        <Td className="whitespace-nowrap font-medium text-foreground">
+                          {r.store.name}
+                        </Td>
+                        <Td className="whitespace-nowrap tabular-nums">
+                          {formatDate(r.date)}
+                        </Td>
+                        <Td align="right">
+                          <Money cents={r.posExpectedCents ?? r.cashCents} />
+                        </Td>
+                        <Td align="right" className="text-muted-foreground">
+                          {otherUseCents ? (
+                            <Money cents={otherUseCents} />
+                          ) : (
+                            "—"
+                          )}
+                        </Td>
+                        <Td align="right" className="text-muted-foreground">
+                          {r.employeeCents ? (
+                            <Money cents={r.employeeCents} />
+                          ) : (
+                            "—"
+                          )}
+                        </Td>
+                        <Td align="right" className="text-muted-foreground">
+                          {r.expenseCents ? (
+                            <Money cents={r.expenseCents} />
+                          ) : (
+                            "—"
+                          )}
+                        </Td>
+                        <Td align="right" className="text-muted-foreground">
+                          {repaidCents ? <Money cents={repaidCents} /> : "—"}
+                        </Td>
+                        <Td align="right" className="text-muted-foreground">
+                          {collectedCents ? (
+                            <Money cents={collectedCents} />
+                          ) : (
+                            "—"
+                          )}
+                        </Td>
+                        <Td align="right" className="font-medium">
+                          {r.expectedCents == null ? (
+                            <span className="text-xs font-normal text-muted-foreground">
+                              Opening needed
+                            </span>
+                          ) : (
+                            <Money cents={r.expectedCents} />
+                          )}
+                        </Td>
+                        <Td align="right">
+                          {r.varianceCents == null ? (
+                            <span className="text-muted-foreground">—</span>
+                          ) : (
+                            <Money
+                              cents={r.varianceCents}
+                              className={cn(
+                                r.varianceCents > 0 && "text-warning",
+                                r.varianceCents === 0 &&
+                                  "text-muted-foreground",
+                              )}
+                            />
+                          )}
+                        </Td>
+                        <Td
+                          align="right"
+                          className="tabular-nums text-muted-foreground"
+                        >
+                          {r.receipts.length > 0 ? r.receipts.length : "—"}
+                        </Td>
+                        <Td>
+                          <StatusBadge status={r.verificationStatus} />
+                        </Td>
+                        <Td className="text-xs text-muted-foreground">
+                          {r.updatedBy}
+                        </Td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              )}
+            </Table>
+          </Card>
         </>
       )}
 
@@ -1262,36 +1343,56 @@ export function CashReports({
           )}
 
           {!editing && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Store">
-                <Select
-                  value={form.storeId}
-                  onChange={(e) =>
-                    setForm({ ...form, storeId: e.target.value })
-                  }
-                  disabled={!canEdit}
-                >
-                  {activeStores.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Date">
-                <DatePicker
-                  value={form.date}
-                  onChange={(d) => d && setForm({ ...form, date: d })}
-                  disabled={!canEdit}
-                />
-              </Field>
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Store">
+                  <Select
+                    value={form.storeId}
+                    onChange={(e) =>
+                      setForm({ ...form, storeId: e.target.value })
+                    }
+                    disabled={!canEdit}
+                  >
+                    {activeStores.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Date">
+                  <DatePicker
+                    value={form.date}
+                    onChange={(d) => d && setForm({ ...form, date: d })}
+                    disabled={!canEdit}
+                  />
+                </Field>
+              </div>
+              {existingMatch && (
+                <Alert tone="warning">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      A cash report already exists for{" "}
+                      {existingMatch.store.name} on{" "}
+                      {formatDate(existingMatch.date)}.
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => openReportModal(existingMatch)}
+                    >
+                      Open existing report
+                    </Button>
+                  </div>
+                </Alert>
+              )}
             </div>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             {moneyFields
               .filter(([key]) => key === "cash" || key === "counted")
-              .map(([key, label]) => (
+              .map(([key]) => (
                 <Field
                   key={key}
                   label={
@@ -1305,6 +1406,7 @@ export function CashReports({
                   <Input
                     type="text"
                     inputMode="decimal"
+                    placeholder={key === "counted" ? "Optional count" : "0.00"}
                     value={form[key]}
                     disabled={
                       Boolean(editingLocked) ||
@@ -1317,16 +1419,14 @@ export function CashReports({
                   />
                 </Field>
               ))}
-            <div className="flex flex-col justify-end rounded-lg border border-border bg-muted/20 px-3 py-2">
-              <span className="text-xs text-muted-foreground">
+            <div className="flex flex-col justify-between rounded-lg border border-border bg-muted/20 px-3.5 py-2.5">
+              <span className="text-xs font-medium text-muted-foreground">
                 Expected closing cash
               </span>
               <span
                 className={cn(
                   "mt-1 text-base font-medium tabular-nums",
-                  (editing?.expectedCents ?? 0) < 0
-                    ? "text-danger"
-                    : "text-foreground",
+                  (draftExpected ?? 0) < 0 ? "text-danger" : "text-foreground",
                 )}
               >
                 {draftExpected !== null
@@ -1337,12 +1437,11 @@ export function CashReports({
           </div>
 
           {draftVariance !== null && (
-            <div className="rounded-lg border border-border p-3 text-sm">
-              Count discrepancy:{" "}
-              <strong className="tabular-nums">
-                {formatCents(draftVariance)}
-              </strong>
-            </div>
+            <Alert tone={draftVariance === 0 ? "info" : "warning"}>
+              {draftVariance === 0
+                ? "Physical count matches expected closing cash ($0.00 discrepancy)."
+                : `Count discrepancy: ${formatCents(draftVariance)}. Explain the difference in the notes below.`}
+            </Alert>
           )}
           {editing && !editing.ledgerVersion && (
             <Alert>
@@ -1536,7 +1635,7 @@ export function CashReports({
               {canEdit && !editingLocked && (
                 <Button
                   variant="secondary"
-                  disabled={saving}
+                  disabled={saving || Boolean(existingMatch)}
                   onClick={() => void saveReport("save")}
                 >
                   Save and attach receipts
@@ -1544,7 +1643,7 @@ export function CashReports({
               )}
               {canEdit && !editingLocked && (
                 <Button
-                  disabled={saving}
+                  disabled={saving || Boolean(existingMatch)}
                   loading={saving}
                   loadingLabel="Saving..."
                   onClick={() => void saveReport("submit")}
@@ -1703,6 +1802,8 @@ export function CashReports({
           )}
         </div>
       </Modal>
+
+      <CashGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   );
 }

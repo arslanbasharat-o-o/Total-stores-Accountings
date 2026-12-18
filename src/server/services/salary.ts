@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import type { PaymentMethod, Prisma } from "@prisma/client";
 import ExcelJS from "exceljs";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
@@ -15,7 +15,7 @@ import { recalcPayable } from "@/server/services/payables";
 import { assertCompanyAccess } from "@/server/access";
 import { MAX_AMOUNT_CENTS } from "@/lib/money";
 import { hasPermission } from "@/lib/auth/access";
-import { PERMISSIONS } from "@/lib/constants";
+import { NON_CASH_PAYMENT_METHOD_VALUES, PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { redactSensitiveRows } from "@/server/security/private-fields";
 import { suggestMissingMappingWithAI } from "@/server/import/ai-mapping";
 import { enhanceSalaryRowsWithAI, type SalaryEnhancementRowInput } from "@/server/ai/import-enhancer";
@@ -776,6 +776,38 @@ export async function previewSalaryImport(
   };
 }
 
+type SplitMethod = (typeof NON_CASH_PAYMENT_METHOD_VALUES)[number];
+
+function normalizeSalarySplit(
+  input: {
+    cashSplitCents?: number | null;
+    bankSplitCents?: number | null;
+    bankSplitMethod?: string | null;
+  },
+  netSalaryCents: number,
+): { cashSplitCents: number | null; bankSplitCents: number | null; bankSplitMethod: SplitMethod | null } {
+  const hasAny =
+    (input.cashSplitCents !== undefined && input.cashSplitCents !== null) ||
+    (input.bankSplitCents !== undefined && input.bankSplitCents !== null) ||
+    Boolean(input.bankSplitMethod);
+  if (!hasAny) {
+    return { cashSplitCents: null, bankSplitCents: null, bankSplitMethod: null };
+  }
+  const cashCents = Number(input.cashSplitCents);
+  const bankCents = Number(input.bankSplitCents);
+  if (!Number.isSafeInteger(cashCents) || cashCents <= 0 || !Number.isSafeInteger(bankCents) || bankCents <= 0) {
+    throw new ApiError(400, "Both Cash and Bank/Zelle split amounts must be positive", "invalid_amount");
+  }
+  if (cashCents + bankCents !== netSalaryCents) {
+    throw new ApiError(400, "Cash and Bank/Zelle split amounts must add up to Net salary payable", "invalid_amount");
+  }
+  const method = typeof input.bankSplitMethod === "string" ? input.bankSplitMethod.trim().toUpperCase() : "";
+  if (!NON_CASH_PAYMENT_METHOD_VALUES.includes(method as SplitMethod)) {
+    throw new ApiError(400, "Choose a non-cash payment method (such as Zelle or ACH) for the bank split", "invalid");
+  }
+  return { cashSplitCents: cashCents, bankSplitCents: bankCents, bankSplitMethod: method as SplitMethod };
+}
+
 async function createSalaryAndPayable(
   tx: Prisma.TransactionClient,
   input: {
@@ -783,6 +815,7 @@ async function createSalaryAndPayable(
     storeId: string;
     employeeId: string;
     employeeName: string;
+    employeePaymentMethod?: PaymentMethod | null;
     salaryCategoryId: string;
     createdById: string;
     periodYear: number;
@@ -796,11 +829,17 @@ async function createSalaryAndPayable(
     chargebackCents: number | null;
     deductionsCents: number | null;
     netSalaryCents: number;
+    cashSplitCents?: number | null;
+    bankSplitCents?: number | null;
+    bankSplitMethod?: SplitMethod | null;
     dueDate: Date;
     importId?: string | null;
     notes?: string | null;
   },
 ) {
+  const split = input.cashSplitCents && input.bankSplitCents && input.bankSplitMethod
+    ? { cashSplitCents: input.cashSplitCents, bankSplitCents: input.bankSplitCents, bankSplitMethod: input.bankSplitMethod }
+    : null;
   const salary = await tx.salaryRecord.create({
     data: {
       employeeId: input.employeeId,
@@ -817,11 +856,61 @@ async function createSalaryAndPayable(
       chargebackCents: input.chargebackCents,
       deductionsCents: input.deductionsCents,
       netSalaryCents: input.netSalaryCents,
+      cashSplitCents: split?.cashSplitCents ?? null,
+      bankSplitCents: split?.bankSplitCents ?? null,
+      bankSplitMethod: (split?.bankSplitMethod ?? null) as PaymentMethod | null,
       dueDate: input.dueDate,
       importId: input.importId ?? null,
       notes: input.notes || null,
     },
   });
+  const baseDescription = `Salary - ${input.employeeName} - ${salaryPeriodLabel(input.periodYear, input.periodMonth, input.periodIndex)}`;
+  if (split) {
+    const bankLabel = PAYMENT_METHOD_LABELS[split.bankSplitMethod] ?? split.bankSplitMethod;
+    const cashPayable = await tx.payable.create({
+      data: {
+        companyId: input.companyId,
+        storeId: input.storeId,
+        categoryId: input.salaryCategoryId,
+        employeeId: input.employeeId,
+        salaryRecordId: salary.id,
+        preferredMethod: "CASH",
+        source: "SALARY",
+        billingYear: input.periodYear,
+        billingMonth: input.periodMonth,
+        dueDate: input.dueDate,
+        description: `${baseDescription} (Cash)`,
+        originalAmountCents: split.cashSplitCents,
+        totalAmountCents: split.cashSplitCents,
+        hasAmount: true,
+        createdById: input.createdById,
+        obligationStatus: "UPCOMING",
+      },
+    });
+    const bankPayable = await tx.payable.create({
+      data: {
+        companyId: input.companyId,
+        storeId: input.storeId,
+        categoryId: input.salaryCategoryId,
+        employeeId: input.employeeId,
+        splitSalaryRecordId: salary.id,
+        preferredMethod: split.bankSplitMethod as PaymentMethod,
+        source: "SALARY",
+        billingYear: input.periodYear,
+        billingMonth: input.periodMonth,
+        dueDate: input.dueDate,
+        description: `${baseDescription} (${bankLabel})`,
+        originalAmountCents: split.bankSplitCents,
+        totalAmountCents: split.bankSplitCents,
+        hasAmount: true,
+        createdById: input.createdById,
+        obligationStatus: "UPCOMING",
+      },
+    });
+    await recalcPayable(tx, cashPayable.id);
+    await recalcPayable(tx, bankPayable.id);
+    return { salary, payable: cashPayable, splitPayable: bankPayable };
+  }
   const payable = await tx.payable.create({
     data: {
       companyId: input.companyId,
@@ -829,11 +918,12 @@ async function createSalaryAndPayable(
       categoryId: input.salaryCategoryId,
       employeeId: input.employeeId,
       salaryRecordId: salary.id,
+      preferredMethod: input.employeePaymentMethod ?? null,
       source: "SALARY",
       billingYear: input.periodYear,
       billingMonth: input.periodMonth,
       dueDate: input.dueDate,
-      description: `Salary - ${input.employeeName} - ${salaryPeriodLabel(input.periodYear, input.periodMonth, input.periodIndex)}`,
+      description: baseDescription,
       originalAmountCents: input.netSalaryCents,
       totalAmountCents: input.netSalaryCents,
       hasAmount: true,
@@ -842,7 +932,7 @@ async function createSalaryAndPayable(
     },
   });
   await recalcPayable(tx, payable.id);
-  return { salary, payable };
+  return { salary, payable, splitPayable: null };
 }
 
 export interface ConfirmSalaryInput {
@@ -1393,6 +1483,9 @@ export interface ManualSalaryItemInput {
   chargebackCents?: number | null;
   deductionsCents?: number | null;
   netSalaryCents?: number | null;
+  cashSplitCents?: number | null;
+  bankSplitCents?: number | null;
+  bankSplitMethod?: string | null;
   notes?: string | null;
 }
 
@@ -1498,6 +1591,14 @@ export async function createManualSalaries(
     if (netSalaryCents === null || !Number.isSafeInteger(netSalaryCents) || netSalaryCents < 0 || netSalaryCents > MAX_AMOUNT_CENTS) {
       throw new ApiError(400, `${rowLabel}Net salary payable cannot be negative`, "invalid_amount");
     }
+    const split = normalizeSalarySplit(
+      {
+        cashSplitCents: item.cashSplitCents ?? null,
+        bankSplitCents: item.bankSplitCents ?? null,
+        bankSplitMethod: item.bankSplitMethod ?? null,
+      },
+      netSalaryCents,
+    );
 
     let dueDate = salaryPeriodDates(periodYear, periodMonth, periodIndex as SalaryPeriodIndex).dueDate;
     if (item.dueDate) {
@@ -1522,6 +1623,7 @@ export async function createManualSalaries(
       chargebackCents,
       deductionsCents,
       netSalaryCents,
+      ...split,
       notes: item.notes?.trim() ? item.notes.trim().slice(0, 1000) : null,
     };
   });
@@ -1660,6 +1762,7 @@ export async function createManualSalaries(
         storeId: row.store.id,
         employeeId: row.employee.id,
         employeeName: row.employee.name,
+        employeePaymentMethod: row.employee.paymentMethod,
         salaryCategoryId: salaryCategory.id,
         createdById: user.id,
         periodYear: row.periodYear,
@@ -1673,6 +1776,9 @@ export async function createManualSalaries(
         chargebackCents: row.chargebackCents,
         deductionsCents: row.deductionsCents,
         netSalaryCents: row.netSalaryCents,
+        cashSplitCents: row.cashSplitCents,
+        bankSplitCents: row.bankSplitCents,
+        bankSplitMethod: row.bankSplitMethod,
         dueDate: row.dueDate,
         importId: null,
         notes: row.notes,
@@ -1722,7 +1828,7 @@ export async function updateManualSalary(
 
   const existing = await prisma.salaryRecord.findUnique({
     where: { id: salaryRecordId },
-    include: { store: true, employee: true, payable: true },
+    include: { store: true, employee: true, payable: true, splitPayables: { where: { cancelledAt: null } } },
   });
   if (!existing) throw new ApiError(404, "Salary record not found", "not_found");
   assertCompanyAccess(user, existing.store.companyId);
@@ -1784,9 +1890,11 @@ export async function updateManualSalary(
       regularCents = fixedSalaryForPeriod(existing.employee.fixedSalaryCents, existing.periodIndex as SalaryPeriodIndex);
     }
   }
-  const netSalaryCents = breakdownChanged || patch.netSalaryCents === undefined
+  const netSalaryCents = breakdownChanged
     ? (regularCents ?? 0) + (overtimeCents ?? 0) + (bonusCents ?? 0) + (commissionCents ?? 0) - (chargebackCents ?? 0) - (deductionsCents ?? 0)
-    : Number(patch.netSalaryCents);
+    : patch.netSalaryCents === undefined
+      ? existing.netSalaryCents
+      : Number(patch.netSalaryCents);
 
   if (!Number.isSafeInteger(netSalaryCents) || netSalaryCents < 0 || netSalaryCents > MAX_AMOUNT_CENTS) {
     throw new ApiError(400, "Net salary payable cannot be negative", "invalid_amount");
@@ -1803,11 +1911,46 @@ export async function updateManualSalary(
   }
   const notes = patch.notes === undefined ? existing.notes : (patch.notes?.trim() ? patch.notes.trim().slice(0, 1000) : null);
 
-  if (existing.payable?.verifiedCents && netSalaryCents !== existing.netSalaryCents) {
+  const splitInputProvided = ["cashSplitCents", "bankSplitCents", "bankSplitMethod"].some((field) => Object.hasOwn(patch, field));
+  let split: { cashSplitCents: number | null; bankSplitCents: number | null; bankSplitMethod: SplitMethod | null };
+  if (splitInputProvided) {
+    split = normalizeSalarySplit(
+      {
+        cashSplitCents: patch.cashSplitCents ?? null,
+        bankSplitCents: patch.bankSplitCents ?? null,
+        bankSplitMethod: patch.bankSplitMethod ?? null,
+      },
+      netSalaryCents,
+    );
+  } else if (existing.cashSplitCents && existing.bankSplitCents && existing.bankSplitMethod) {
+    if (netSalaryCents !== existing.netSalaryCents) {
+      throw new ApiError(400, "Open Edit salary to adjust the Cash and Bank/Zelle split amounts for the updated net salary", "invalid_amount");
+    }
+    split = {
+      cashSplitCents: existing.cashSplitCents,
+      bankSplitCents: existing.bankSplitCents,
+      bankSplitMethod: existing.bankSplitMethod as SplitMethod,
+    };
+  } else {
+    split = { cashSplitCents: null, bankSplitCents: null, bankSplitMethod: null };
+  }
+
+  const linkedExistingPayables = [existing.payable, ...existing.splitPayables].filter((p): p is NonNullable<typeof existing.payable> => Boolean(p));
+  const anyPaid = linkedExistingPayables.some((p) => p.paidCents > 0 || p.verifiedCents > 0);
+  const anyVerified = linkedExistingPayables.some((p) => p.verifiedCents > 0);
+  const splitChanged =
+    split.cashSplitCents !== existing.cashSplitCents ||
+    split.bankSplitCents !== existing.bankSplitCents ||
+    split.bankSplitMethod !== existing.bankSplitMethod;
+
+  if (anyVerified && netSalaryCents !== existing.netSalaryCents) {
     throw new ApiError(409, "Bank-confirmed salary amounts cannot be changed directly", "locked_payable");
   }
-  if (existing.payable && (existing.payable.paidCents > 0 || existing.payable.verifiedCents > 0) && nextStoreId !== existing.storeId) {
+  if (anyPaid && nextStoreId !== existing.storeId) {
     throw new ApiError(409, "Paid or bank-confirmed salary records cannot be moved to another store", "locked_payable");
+  }
+  if (anyPaid && splitChanged) {
+    throw new ApiError(409, "Paid or bank-confirmed salary splits cannot be changed", "locked_payable");
   }
 
   return prisma.$transaction(async (tx) => {
@@ -1861,17 +2004,33 @@ export async function updateManualSalary(
       }
     }
 
-    let currentPayable: { id: string; storeId: string; paidCents: number; verifiedCents: number } | null = null;
+    let currentPayable: { id: string; categoryId: string; storeId: string; paidCents: number; verifiedCents: number } | null = null;
+    let currentSplitPayable: { id: string; storeId: string; paidCents: number; verifiedCents: number } | null = null;
+    const lockIds = linkedExistingPayables.map((p) => p.id).sort();
+    for (const pid of lockIds) {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-payable:${pid}`})) IS NOT NULL AS locked`;
+    }
     if (existing.payable) {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-payable:${existing.payable.id}`})) IS NOT NULL AS locked`;
       currentPayable = await tx.payable.findUnique({
         where: { id: existing.payable.id },
-        select: { id: true, storeId: true, paidCents: true, verifiedCents: true },
+        select: { id: true, categoryId: true, storeId: true, paidCents: true, verifiedCents: true },
       });
       if (!currentPayable) throw new ApiError(409, "The linked salary bill no longer exists", "missing_payable");
-      if (currentPayable.verifiedCents > 0 && netSalaryCents !== existing.netSalaryCents) {
-        throw new ApiError(409, "Bank-confirmed salary amounts cannot be changed directly", "locked_payable");
-      }
+    }
+    if (existing.splitPayables[0]) {
+      currentSplitPayable = await tx.payable.findUnique({
+        where: { id: existing.splitPayables[0].id },
+        select: { id: true, storeId: true, paidCents: true, verifiedCents: true },
+      });
+    }
+    const freshLinked = [currentPayable, currentSplitPayable].filter((p): p is NonNullable<typeof currentSplitPayable> => Boolean(p));
+    const freshAnyPaid = freshLinked.some((p) => p.paidCents > 0 || p.verifiedCents > 0);
+    const freshAnyVerified = freshLinked.some((p) => p.verifiedCents > 0);
+    if (freshAnyVerified && netSalaryCents !== existing.netSalaryCents) {
+      throw new ApiError(409, "Bank-confirmed salary amounts cannot be changed directly", "locked_payable");
+    }
+    if (freshAnyPaid && splitChanged) {
+      throw new ApiError(409, "Paid or bank-confirmed salary splits cannot be changed", "locked_payable");
     }
     const updated = await tx.salaryRecord.update({
       where: { id: existing.id },
@@ -1886,24 +2045,90 @@ export async function updateManualSalary(
         chargebackCents,
         deductionsCents,
         netSalaryCents,
+        cashSplitCents: split.cashSplitCents,
+        bankSplitCents: split.bankSplitCents,
+        bankSplitMethod: (split.bankSplitMethod ?? null) as PaymentMethod | null,
         dueDate,
         notes,
       },
     });
-    if (currentPayable && currentPayable.paidCents === 0 && currentPayable.verifiedCents === 0) {
-      await tx.payable.update({
-        where: { id: currentPayable.id },
-        data: {
-          storeId: nextStoreId,
-          originalAmountCents: netSalaryCents,
-          totalAmountCents: netSalaryCents,
-          hasAmount: true,
-          dueDate,
-          notes,
-        },
-      });
-      await recalcPayable(tx, currentPayable.id);
-    } else if (currentPayable && currentPayable.paidCents > 0 && netSalaryCents !== existing.netSalaryCents) {
+    const baseDescription = `Salary - ${existing.employee.name} - ${salaryPeriodLabel(existing.periodYear, existing.periodMonth, existing.periodIndex as SalaryPeriodIndex)}`;
+    if (currentPayable && !freshAnyPaid) {
+      if (split.cashSplitCents && split.bankSplitCents && split.bankSplitMethod) {
+        const bankLabel = PAYMENT_METHOD_LABELS[split.bankSplitMethod] ?? split.bankSplitMethod;
+        await tx.payable.update({
+          where: { id: currentPayable.id },
+          data: {
+            storeId: nextStoreId,
+            description: `${baseDescription} (Cash)`,
+            preferredMethod: "CASH",
+            originalAmountCents: split.cashSplitCents,
+            totalAmountCents: split.cashSplitCents,
+            hasAmount: true,
+            dueDate,
+            notes,
+          },
+        });
+        await recalcPayable(tx, currentPayable.id);
+        if (currentSplitPayable) {
+          await tx.payable.update({
+            where: { id: currentSplitPayable.id },
+            data: {
+              storeId: nextStoreId,
+              description: `${baseDescription} (${bankLabel})`,
+              preferredMethod: split.bankSplitMethod as PaymentMethod,
+              originalAmountCents: split.bankSplitCents,
+              totalAmountCents: split.bankSplitCents,
+              hasAmount: true,
+              dueDate,
+              notes,
+            },
+          });
+          await recalcPayable(tx, currentSplitPayable.id);
+        } else {
+          const createdSplit = await tx.payable.create({
+            data: {
+              companyId: existing.store.companyId,
+              storeId: nextStoreId,
+              categoryId: currentPayable.categoryId,
+              employeeId: existing.employeeId,
+              splitSalaryRecordId: existing.id,
+              preferredMethod: split.bankSplitMethod as PaymentMethod,
+              source: "SALARY",
+              billingYear: existing.periodYear,
+              billingMonth: existing.periodMonth,
+              dueDate,
+              description: `${baseDescription} (${bankLabel})`,
+              originalAmountCents: split.bankSplitCents,
+              totalAmountCents: split.bankSplitCents,
+              hasAmount: true,
+              notes,
+              createdById: user.id,
+              obligationStatus: "UPCOMING",
+            },
+          });
+          await recalcPayable(tx, createdSplit.id);
+        }
+      } else {
+        await tx.payable.update({
+          where: { id: currentPayable.id },
+          data: {
+            storeId: nextStoreId,
+            description: baseDescription,
+            preferredMethod: existing.employee.paymentMethod,
+            originalAmountCents: netSalaryCents,
+            totalAmountCents: netSalaryCents,
+            hasAmount: true,
+            dueDate,
+            notes,
+          },
+        });
+        if (currentSplitPayable) {
+          await tx.payable.delete({ where: { id: currentSplitPayable.id } });
+        }
+        await recalcPayable(tx, currentPayable.id);
+      }
+    } else if (currentPayable && !split.cashSplitCents && currentPayable.paidCents > 0 && netSalaryCents !== existing.netSalaryCents) {
       const delta = netSalaryCents - existing.netSalaryCents;
       await tx.payableAdjustment.create({
         data: {
@@ -1923,9 +2148,11 @@ export async function updateManualSalary(
         },
       });
       await recalcPayable(tx, currentPayable.id);
-    } else if (currentPayable) {
-      await tx.payable.update({ where: { id: currentPayable.id }, data: { dueDate, notes } });
-      await recalcPayable(tx, currentPayable.id);
+    } else {
+      for (const linked of freshLinked) {
+        await tx.payable.update({ where: { id: linked.id }, data: { dueDate, notes } });
+        await recalcPayable(tx, linked.id);
+      }
     }
     await writeAudit(
       {

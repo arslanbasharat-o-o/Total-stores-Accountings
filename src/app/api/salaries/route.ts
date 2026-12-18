@@ -79,6 +79,9 @@ export const POST = withApi(async (req: NextRequest) => {
         chargebackCents: body.chargebackCents ?? null,
         deductionsCents: body.deductionsCents ?? null,
         netSalaryCents: body.netSalaryCents ?? null,
+        cashSplitCents: body.cashSplitCents ?? null,
+        bankSplitCents: body.bankSplitCents ?? null,
+        bankSplitMethod: body.bankSplitMethod ?? null,
         notes: body.notes ?? null,
       }];
   const result = await createManualSalaries(user, { companyId, items });

@@ -57,6 +57,7 @@ export const GET = withApi(async () => {
         fixedSalaryCents: true,
         hourlyRateCents: true,
         paymentMethod: true,
+        secondaryPaymentMethod: true,
         bankName: true,
         bankAccountLast4: true,
         zelleDetailsEncrypted: true,
@@ -132,6 +133,15 @@ export const PATCH = withApi(async (req: NextRequest) => {
   if (!paymentMethod || !["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"].includes(paymentMethod)) {
     throw new ApiError(400, "Choose a valid payment method", "invalid");
   }
+  const secondaryPaymentMethod = input.secondaryPaymentMethod === undefined
+    ? base.secondaryPaymentMethod
+    : cleanText(input.secondaryPaymentMethod, "Secondary payment method", 40);
+  if (secondaryPaymentMethod && !["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"].includes(secondaryPaymentMethod)) {
+    throw new ApiError(400, "Choose a valid secondary payment method", "invalid");
+  }
+  if (secondaryPaymentMethod && secondaryPaymentMethod === paymentMethod) {
+    throw new ApiError(400, "Primary and secondary payment methods must be different", "invalid");
+  }
   const submittedBankName = Object.hasOwn(input, "bankName") ? cleanText(input.bankName, "Bank name", 120) : base.bankName;
   const bankNameChanged = submittedBankName !== base.bankName;
   const bankDetailsSubmitted = Object.hasOwn(input, "bankAccount") || Object.hasOwn(input, "bankRouting") || bankNameChanged;
@@ -150,14 +160,16 @@ export const PATCH = withApi(async (req: NextRequest) => {
         phone,
         address,
         paymentMethod: paymentMethod as never,
+        secondaryPaymentMethod: secondaryPaymentMethod as never,
         bankName: submittedBankName,
         ...privateEmployeeFields(base.employeeNumber, input, base),
       },
     });
-    if ((paymentMethod === "ACH" || paymentMethod === "WIRE") && (!next.bankName || !next.bankAccountEncrypted || !next.bankRoutingEncrypted)) {
+    const selectedMethods = [paymentMethod, secondaryPaymentMethod].filter(Boolean);
+    if ((selectedMethods.includes("ACH") || selectedMethods.includes("WIRE")) && (!next.bankName || !next.bankAccountEncrypted || !next.bankRoutingEncrypted)) {
       throw new ApiError(400, "Enter the bank name, account number, and routing number for bank payments", "bank_details_required");
     }
-    if (paymentMethod === "ZELLE" && !next.zelleDetailsEncrypted) {
+    if (selectedMethods.includes("ZELLE") && !next.zelleDetailsEncrypted) {
       throw new ApiError(400, "Enter your Zelle email address or mobile number", "zelle_details_required");
     }
     if (bankDetailsSubmitted) {

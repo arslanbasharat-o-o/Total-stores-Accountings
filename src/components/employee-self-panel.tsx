@@ -35,6 +35,7 @@ interface EmployeeSelfData {
     fixedSalaryCents: number | null;
     hourlyRateCents: number | null;
     paymentMethod: string | null;
+    secondaryPaymentMethod: string | null;
     bankName: string | null;
     bankAccountLast4: string | null;
     hasZelleDetails: boolean;
@@ -76,6 +77,7 @@ export function EmployeeSelfSection() {
     phone: "",
     address: "",
     paymentMethod: "",
+    secondaryPaymentMethod: "",
     bankName: "",
     zelleDetails: "",
     bankAccount: "",
@@ -93,6 +95,7 @@ export function EmployeeSelfSection() {
           phone: res.employee.phone ?? "",
           address: res.employee.address ?? "",
           paymentMethod: res.employee.paymentMethod ?? "",
+          secondaryPaymentMethod: res.employee.secondaryPaymentMethod ?? "",
           bankName: res.employee.bankName ?? "",
           zelleDetails: "",
           bankAccount: "",
@@ -126,6 +129,7 @@ export function EmployeeSelfSection() {
         phone: form.phone,
         address: form.address,
         paymentMethod: form.paymentMethod,
+        secondaryPaymentMethod: form.secondaryPaymentMethod || null,
         bankName: form.bankName,
         ...(form.zelleDetails.trim() ? { zelleDetails: form.zelleDetails } : {}),
         ...(form.bankAccount.trim() ? { bankAccount: form.bankAccount } : {}),
@@ -203,11 +207,36 @@ export function EmployeeSelfSection() {
               <Input required value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
             </Field>
             <Field label="Payment method">
-              <Select required value={form.paymentMethod} onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })}>
+              <Select
+                required
+                value={form.paymentMethod}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setForm({
+                    ...form,
+                    paymentMethod: next,
+                    secondaryPaymentMethod: next && form.secondaryPaymentMethod === next ? "" : !next ? "" : form.secondaryPaymentMethod,
+                  });
+                }}
+              >
                 <option value="">Choose payment method</option>
                 {Object.entries(PAYMENT_METHOD_LABELS).map(([k, v]) => (
                   <option key={k} value={k}>{v}</option>
                 ))}
+              </Select>
+            </Field>
+            <Field label="Secondary payment method" hint="Optional · for split pay">
+              <Select
+                value={form.secondaryPaymentMethod}
+                disabled={!form.paymentMethod}
+                onChange={(e) => setForm({ ...form, secondaryPaymentMethod: e.target.value })}
+              >
+                <option value="">None</option>
+                {Object.entries(PAYMENT_METHOD_LABELS)
+                  .filter(([k]) => k !== form.paymentMethod)
+                  .map(([k, v]) => (
+                    <option key={k} value={k}>{v}</option>
+                  ))}
               </Select>
             </Field>
             <Field label="Bank name">
@@ -216,7 +245,6 @@ export function EmployeeSelfSection() {
             <Field label="Zelle email or phone" hint={employee.hasZelleDetails ? "Saved (enter to replace)" : "Optional"}>
               <Input value={form.zelleDetails} onChange={(e) => setForm({ ...form, zelleDetails: e.target.value })} placeholder="Email or phone" />
             </Field>
-            <div />
             <Field label="New bank account #" hint={employee.bankAccountLast4 ? `Current ending in ••••${employee.bankAccountLast4}` : "Leave blank to keep"}>
               <Input type="password" autoComplete="new-password" value={form.bankAccount} onChange={(e) => setForm({ ...form, bankAccount: e.target.value })} />
             </Field>

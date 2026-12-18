@@ -742,6 +742,14 @@ export async function createEmployee(
   const employeeNumber = optionalText(input.employeeNumber) ?? internalCode("EMP");
   const nameParts = employeeNameParts(input);
   const privateFields = privateEmployeeFields(employeeNumber, input);
+  const paymentMethod = optionalEnum(input.paymentMethod, ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method");
+  const secondaryPaymentMethod = optionalEnum(input.secondaryPaymentMethod, ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Secondary payment method");
+  if (paymentMethod && secondaryPaymentMethod && paymentMethod === secondaryPaymentMethod) {
+    throw new ApiError(400, "Primary and secondary payment methods must be different", "invalid");
+  }
+  if (!paymentMethod && secondaryPaymentMethod) {
+    throw new ApiError(400, "Choose a primary payment method before adding a secondary method", "invalid");
+  }
   const save = async (tx: Prisma.TransactionClient) => {
     const created = await tx.employee.create({
       data: {
@@ -759,7 +767,8 @@ export async function createEmployee(
         salaryType: enumValue(input.salaryType, ["FIXED", "HOURLY"] as const, "FIXED", "Salary type") as never,
         fixedSalaryCents,
         hourlyRateCents,
-        paymentMethod: optionalEnum(input.paymentMethod, ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
+        paymentMethod: paymentMethod as never,
+        secondaryPaymentMethod: secondaryPaymentMethod as never,
         payrollRef: optionalText(input.payrollRef),
         bankName: optionalText(input.bankName),
         ...privateFields,
@@ -840,6 +849,18 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
     (Object.hasOwn(input, "bankRouting") && normalizeRoutingNumber(input.bankRouting) !== decryptPrivateField(before.bankRoutingEncrypted, `employee:${before.employeeNumber}:bank-routing`)) ||
     (Object.hasOwn(input, "bankName") && optionalText(input.bankName) !== before.bankName);
   const storeSelectionProvided = requestedStoreIds !== undefined || explicitStoreId !== undefined;
+  const nextPaymentMethod = input.paymentMethod === undefined
+    ? before.paymentMethod
+    : optionalEnum(input.paymentMethod, ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method");
+  const nextSecondaryPaymentMethod = input.secondaryPaymentMethod === undefined
+    ? before.secondaryPaymentMethod
+    : optionalEnum(input.secondaryPaymentMethod, ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Secondary payment method");
+  if (nextPaymentMethod && nextSecondaryPaymentMethod && nextPaymentMethod === nextSecondaryPaymentMethod) {
+    throw new ApiError(400, "Primary and secondary payment methods must be different", "invalid");
+  }
+  if (!nextPaymentMethod && nextSecondaryPaymentMethod) {
+    throw new ApiError(400, "Choose a primary payment method before adding a secondary method", "invalid");
+  }
   const updated = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`employee-update:${employeeId}`})) IS NOT NULL AS locked`;
     if (storeSelectionProvided) {
@@ -881,7 +902,8 @@ export async function updateEmployee(auth: AuthUser, employeeId: string, input: 
         salaryType: enumValue(input.salaryType, ["FIXED", "HOURLY"] as const, before.salaryType, "Salary type") as never,
         fixedSalaryCents,
         hourlyRateCents,
-        paymentMethod: input.paymentMethod === undefined ? before.paymentMethod : optionalEnum(input.paymentMethod, ["CHECK", "ACH", "ZELLE", "CREDIT_CARD", "DEBIT_CARD", "WIRE", "CASH", "ONLINE", "OTHER"] as const, "Payment method") as never,
+        paymentMethod: nextPaymentMethod as never,
+        secondaryPaymentMethod: nextSecondaryPaymentMethod as never,
         payrollRef: input.payrollRef === undefined ? before.payrollRef : optionalText(input.payrollRef),
         bankName: input.bankName === undefined ? before.bankName : optionalText(input.bankName),
         ...privateEmployeeFields(before.employeeNumber, input, before),

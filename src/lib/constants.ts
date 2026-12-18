@@ -413,6 +413,29 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<string, string[]> = {
   AUDITOR: [...VIEW_ALL, PERMISSIONS.REPORT_EXPORT, PERMISSIONS.ATTACHMENT_DOWNLOAD],
 };
 
+export const PAYMENT_METHOD_VALUES = [
+  "CHECK",
+  "ACH",
+  "ZELLE",
+  "CREDIT_CARD",
+  "DEBIT_CARD",
+  "WIRE",
+  "CASH",
+  "ONLINE",
+  "OTHER",
+] as const;
+
+export const NON_CASH_PAYMENT_METHOD_VALUES = [
+  "ZELLE",
+  "ACH",
+  "CHECK",
+  "WIRE",
+  "CREDIT_CARD",
+  "DEBIT_CARD",
+  "ONLINE",
+  "OTHER",
+] as const;
+
 export const PAYMENT_METHOD_LABELS: Record<string, string> = {
   CHECK: "Check",
   ACH: "ACH",
