@@ -52,6 +52,18 @@ export function ordinalDay(day: number) {
   }
 }
 
+export function currentSalaryTerm(now = new Date()): {
+  year: number;
+  month: number;
+  periodIndex: 1 | 2;
+} {
+  return {
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    periodIndex: now.getDate() <= 15 ? 1 : 2,
+  };
+}
+
 export function salaryTermInfo(year: number, month: number, periodIndex: 1 | 2) {
   const lastDay = new Date(year, month, 0).getDate();
   const shortMonth = (MONTH_NAMES[month - 1] ?? "").slice(0, 3);

@@ -4,7 +4,7 @@ import ExcelJS from "exceljs";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { writeAudit } from "@/lib/audit";
-import { accessibleStoreFilter, canAccessStore, type AuthUser } from "@/lib/auth/access";
+import { accessibleStoreFilter, canAccessStore, hasSalaryPermission, type AuthUser } from "@/lib/auth/access";
 import { addressMatchKey, findMatchingStore, parseStoreAddress } from "@/lib/address";
 import { isUSState, normalizeUSState } from "@/lib/us-states";
 import { periodLabel } from "@/lib/dates";
@@ -1483,10 +1483,23 @@ export interface ManualSalaryItemInput {
   chargebackCents?: number | null;
   deductionsCents?: number | null;
   netSalaryCents?: number | null;
+  paymentMethod?: string | null;
   cashSplitCents?: number | null;
   bankSplitCents?: number | null;
   bankSplitMethod?: string | null;
   notes?: string | null;
+}
+
+function normalizeOptionalPaymentMethod(value: unknown): PaymentMethod | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  if (typeof value !== "string") throw new ApiError(400, "Payment method is invalid", "invalid");
+  const normalized = value.trim().toUpperCase();
+  if (!normalized) return null;
+  if (!(normalized in PAYMENT_METHOD_LABELS)) {
+    throw new ApiError(400, `Unsupported payment method: ${value}`, "invalid");
+  }
+  return normalized as PaymentMethod;
 }
 
 function validateNonNegativeCents(value: number | null | undefined, label: string, requiredNull = false): number | null {
@@ -1502,7 +1515,7 @@ export async function createManualSalaries(
   user: AuthUser,
   input: { companyId: string; items: ManualSalaryItemInput[] },
 ) {
-  if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
+  if (!hasSalaryPermission(user, "create") && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
     throw new ApiError(403, "You do not have permission to add salary records", "forbidden");
   }
   assertCompanyAccess(user, input.companyId);
@@ -1599,6 +1612,7 @@ export async function createManualSalaries(
       },
       netSalaryCents,
     );
+    const explicitPaymentMethod = normalizeOptionalPaymentMethod(item.paymentMethod);
 
     let dueDate = salaryPeriodDates(periodYear, periodMonth, periodIndex as SalaryPeriodIndex).dueDate;
     if (item.dueDate) {
@@ -1623,6 +1637,7 @@ export async function createManualSalaries(
       chargebackCents,
       deductionsCents,
       netSalaryCents,
+      paymentMethod: explicitPaymentMethod !== undefined ? explicitPaymentMethod : employee.paymentMethod,
       ...split,
       notes: item.notes?.trim() ? item.notes.trim().slice(0, 1000) : null,
     };
@@ -1762,7 +1777,7 @@ export async function createManualSalaries(
         storeId: row.store.id,
         employeeId: row.employee.id,
         employeeName: row.employee.name,
-        employeePaymentMethod: row.employee.paymentMethod,
+        employeePaymentMethod: row.paymentMethod,
         salaryCategoryId: salaryCategory.id,
         createdById: user.id,
         periodYear: row.periodYear,
@@ -1822,7 +1837,7 @@ export async function updateManualSalary(
   salaryRecordId: string,
   patch: Partial<Omit<ManualSalaryItemInput, "employeeId" | "periodYear" | "periodMonth" | "periodIndex">>,
 ) {
-  if (!hasPermission(user, PERMISSIONS.SALARY_IMPORT) && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
+  if (!hasSalaryPermission(user, "edit") && !hasPermission(user, PERMISSIONS.PAYABLE_EDIT)) {
     throw new ApiError(403, "You do not have permission to edit salary records", "forbidden");
   }
 
@@ -1912,6 +1927,9 @@ export async function updateManualSalary(
   const notes = patch.notes === undefined ? existing.notes : (patch.notes?.trim() ? patch.notes.trim().slice(0, 1000) : null);
 
   const splitInputProvided = ["cashSplitCents", "bankSplitCents", "bankSplitMethod"].some((field) => Object.hasOwn(patch, field));
+  const requestedPaymentMethod = Object.hasOwn(patch, "paymentMethod")
+    ? normalizeOptionalPaymentMethod(patch.paymentMethod)
+    : undefined;
   let split: { cashSplitCents: number | null; bankSplitCents: number | null; bankSplitMethod: SplitMethod | null };
   if (splitInputProvided) {
     split = normalizeSalarySplit(
@@ -1951,6 +1969,9 @@ export async function updateManualSalary(
   }
   if (anyPaid && splitChanged) {
     throw new ApiError(409, "Paid or bank-confirmed salary splits cannot be changed", "locked_payable");
+  }
+  if (anyPaid && requestedPaymentMethod !== undefined && requestedPaymentMethod !== (existing.payable?.preferredMethod ?? null)) {
+    throw new ApiError(409, "Paid or bank-confirmed salary payment methods cannot be changed", "locked_payable");
   }
 
   return prisma.$transaction(async (tx) => {
@@ -2031,6 +2052,9 @@ export async function updateManualSalary(
     }
     if (freshAnyPaid && splitChanged) {
       throw new ApiError(409, "Paid or bank-confirmed salary splits cannot be changed", "locked_payable");
+    }
+    if (freshAnyPaid && requestedPaymentMethod !== undefined && requestedPaymentMethod !== (existing.payable?.preferredMethod ?? null)) {
+      throw new ApiError(409, "Paid or bank-confirmed salary payment methods cannot be changed", "locked_payable");
     }
     const updated = await tx.salaryRecord.update({
       where: { id: existing.id },
@@ -2115,7 +2139,7 @@ export async function updateManualSalary(
           data: {
             storeId: nextStoreId,
             description: baseDescription,
-            preferredMethod: existing.employee.paymentMethod,
+            preferredMethod: requestedPaymentMethod !== undefined ? requestedPaymentMethod : existing.payable?.preferredMethod ?? existing.employee.paymentMethod,
             originalAmountCents: netSalaryCents,
             totalAmountCents: netSalaryCents,
             hasAmount: true,

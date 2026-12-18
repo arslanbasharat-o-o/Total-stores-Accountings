@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
-import { accessibleStoreFilter, canAccessStore, canViewColumn, hasCategoryPermission, hasPermission, type AuthUser } from "@/lib/auth/access";
+import { accessibleStoreFilter, canAccessStore, canViewColumn, hasCategoryPermission, hasPermission, hasSalaryPermission, type AuthUser } from "@/lib/auth/access";
 import { PERMISSIONS } from "@/lib/constants";
 import { dueDateFor, periodEnd, periodLabel, periodStart } from "@/lib/dates";
 import { derivePayableStatus } from "@/lib/status";
@@ -242,18 +242,21 @@ export async function listPayables(user: AuthUser, filters: PayableListFilters) 
   const requestedCategory = filters.categoryId
     ? await prisma.expenseCategory.findUnique({ where: { id: filters.categoryId }, select: { id: true, code: true, name: true } })
     : null;
+  const canPayOpenSalaries = Boolean(filters.openOnly && hasPermission(user, "payment.create") && hasSalaryPermission(user, "view"));
   if (
     requestedCategory &&
-    !filters.openOnly &&
     !hasCategoryPermission(user, requestedCategory.code, "view") &&
-    !hasPermission(user, "payment.view")
+    !hasPermission(user, "payment.view") &&
+    !(canPayOpenSalaries && requestedCategory.code === "SALARIES")
   ) {
     throw new ApiError(403, `You do not have permission to view ${requestedCategory.name}`, "forbidden");
   }
   let categoryFilter: Prisma.PayableWhereInput = filters.categoryId ? { categoryId: filters.categoryId } : {};
   if (!filters.categoryId && !hasPermission(user, "payable.view") && !hasPermission(user, "payment.view")) {
     const allowedCats = await prisma.expenseCategory.findMany({ select: { id: true, code: true } });
-    const ids = allowedCats.filter((c) => hasCategoryPermission(user, c.code, "view")).map((c) => c.id);
+    const ids = allowedCats
+      .filter((c) => hasCategoryPermission(user, c.code, "view") || (canPayOpenSalaries && c.code === "SALARIES"))
+      .map((c) => c.id);
     categoryFilter = { categoryId: { in: ids.length ? ids : ["__none__"] } };
   }
   const requestedPeriods =
@@ -485,7 +488,9 @@ export async function getPayableDetail(user: AuthUser, payableId: string) {
   });
   if (!payable) throw new ApiError(404, "Payable not found", "not_found");
   assertCompanyAccess(user, payable.companyId);
-  if (!hasCategoryPermission(user, payable.category.code, "view") && !hasPermission(user, "payment.view")) {
+  const canViewForPayment = hasPermission(user, "payment.create") &&
+    (payable.category.code === "SALARIES" ? hasSalaryPermission(user, "view") : hasCategoryPermission(user, payable.category.code, "view"));
+  if (!hasCategoryPermission(user, payable.category.code, "view") && !hasPermission(user, "payment.view") && !canViewForPayment) {
     throw new ApiError(403, "You do not have permission to view this expense", "forbidden");
   }
   if (!canAccessStore(user, payable.storeId)) {

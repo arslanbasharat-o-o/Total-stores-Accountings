@@ -14,16 +14,18 @@ export const GET = withApi(async (req: NextRequest) => {
   }
   const params = searchParams(req);
   if (!params.companyId) throw new ApiError(400, "companyId is required", "invalid");
-  const now = currentPeriod();
+  const fallback = currentPeriod();
   const { from, to } = resolveDateBounds(params.from, params.to);
   const anchor = to ?? from;
+  const hasYear = Boolean(params.year?.trim());
+  const hasMonth = Boolean(params.month?.trim());
   const data = await getDashboardData(user, {
     companyId: params.companyId,
     state: params.state,
     storeId: params.storeId,
     categoryId: params.categoryId,
-    year: params.year ? intParam(params.year, now.year) : anchor ? anchor.getFullYear() : now.year,
-    month: params.month ? intParam(params.month, now.month) : anchor ? anchor.getMonth() + 1 : now.month,
+    year: hasYear ? intParam(params.year, fallback.year) : anchor ? anchor.getFullYear() : undefined,
+    month: hasMonth ? intParam(params.month, fallback.month) : anchor ? anchor.getMonth() + 1 : undefined,
     from,
     to,
   });

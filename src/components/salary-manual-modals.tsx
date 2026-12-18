@@ -5,7 +5,7 @@ import { api, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
 import { NON_CASH_PAYMENT_METHOD_VALUES, PAYMENT_METHOD_LABELS } from "@/lib/constants";
-import { fixedSalaryForPeriod, salaryPeriodDates, salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
+import { currentSalaryTerm, fixedSalaryForPeriod, salaryPeriodDates, salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
 import { PeriodPicker } from "@/components/period-picker";
 import {
   Alert,
@@ -59,9 +59,9 @@ export interface EditableSalaryRecord {
   bankSplitCents?: number | null;
   bankSplitMethod?: string | null;
   notes: string | null;
-  employee: { id: string; name: string };
+  employee: { id: string; name: string; paymentMethod?: string | null };
   store: { id: string; name: string } | null;
-  payable?: { paidCents: number; verifiedCents: number } | null;
+  payable?: { paidCents: number; verifiedCents: number; preferredMethod?: string | null } | null;
 }
 
 function centsToInput(cents: number | null | undefined): string {
@@ -99,8 +99,6 @@ function computeNetInput(parts: {
   return total > 0 ? (total / 100).toFixed(2) : "";
 }
 
-const currentDate = new Date();
-const currentPeriodIndex: SalaryPeriodIndex = currentDate.getDate() <= 15 ? 1 : 2;
 const NON_CASH_METHODS = NON_CASH_PAYMENT_METHOD_VALUES;
 
 function pickBankSplitMethod(emp?: SalaryEmployeeOption | null): string {
@@ -143,10 +141,11 @@ export function ManualSalaryModal({
   const [employees, setEmployees] = React.useState<SalaryEmployeeOption[]>([]);
   const [storeId, setStoreId] = React.useState("");
   const [employeeId, setEmployeeId] = React.useState("");
-  const [periodYear, setPeriodYear] = React.useState(currentDate.getFullYear());
-  const [periodMonth, setPeriodMonth] = React.useState(currentDate.getMonth() + 1);
-  const [periodIndex, setPeriodIndex] = React.useState<SalaryPeriodIndex>(currentPeriodIndex);
-  const [dueDate, setDueDate] = React.useState(toDateInput(salaryPeriodDates(currentDate.getFullYear(), currentDate.getMonth() + 1, currentPeriodIndex).dueDate));
+  const [initialTerm] = React.useState(() => currentSalaryTerm());
+  const [periodYear, setPeriodYear] = React.useState(initialTerm.year);
+  const [periodMonth, setPeriodMonth] = React.useState(initialTerm.month);
+  const [periodIndex, setPeriodIndex] = React.useState<SalaryPeriodIndex>(initialTerm.periodIndex);
+  const [dueDate, setDueDate] = React.useState(toDateInput(salaryPeriodDates(initialTerm.year, initialTerm.month, initialTerm.periodIndex).dueDate));
   const [hours, setHours] = React.useState("");
   const [regular, setRegular] = React.useState("");
   const [overtime, setOvertime] = React.useState("");
@@ -155,6 +154,7 @@ export function ManualSalaryModal({
   const [chargeback, setChargeback] = React.useState("");
   const [deductions, setDeductions] = React.useState("");
   const [net, setNet] = React.useState("");
+  const [paymentMethod, setPaymentMethod] = React.useState("");
   const [splitEnabled, setSplitEnabled] = React.useState(false);
   const [cashSplit, setCashSplit] = React.useState("");
   const [bankSplit, setBankSplit] = React.useState("");
@@ -189,6 +189,7 @@ export function ManualSalaryModal({
       setChargeback(centsToInput(editRecord.chargebackCents));
       setDeductions(centsToInput(editRecord.deductionsCents));
       setNet(centsToInput(editRecord.netSalaryCents));
+      setPaymentMethod(editRecord.payable?.preferredMethod ?? editRecord.employee.paymentMethod ?? "");
       const hasSavedSplit = Boolean(editRecord.cashSplitCents && editRecord.bankSplitCents);
       setSplitEnabled(hasSavedSplit);
       setCashSplit(hasSavedSplit ? centsToInput(editRecord.cashSplitCents) : "");
@@ -196,14 +197,13 @@ export function ManualSalaryModal({
       setBankSplitMethod(editRecord.bankSplitMethod || "ZELLE");
       setNotes(editRecord.notes ?? "");
     } else {
-      const y = currentDate.getFullYear();
-      const m = currentDate.getMonth() + 1;
+      const term = currentSalaryTerm();
       setStoreId("");
       setEmployeeId("");
-      setPeriodYear(y);
-      setPeriodMonth(m);
-      setPeriodIndex(currentPeriodIndex);
-      setDueDate(toDateInput(salaryPeriodDates(y, m, currentPeriodIndex).dueDate));
+      setPeriodYear(term.year);
+      setPeriodMonth(term.month);
+      setPeriodIndex(term.periodIndex);
+      setDueDate(toDateInput(salaryPeriodDates(term.year, term.month, term.periodIndex).dueDate));
       setHours("");
       setRegular("");
       setOvertime("");
@@ -212,6 +212,7 @@ export function ManualSalaryModal({
       setChargeback("");
       setDeductions("");
       setNet("");
+      setPaymentMethod("");
       setSplitEnabled(false);
       setCashSplit("");
       setBankSplit("");
@@ -298,6 +299,7 @@ export function ManualSalaryModal({
     setStoreId((current) => current && employeeStores.some((store) => store.id === current) ? current : employeeStores[0]?.id ?? "");
     const nextBankMethod = pickBankSplitMethod(emp);
     const autoSplit = !isEdit && hasDualCashAndBank(emp);
+    setPaymentMethod(emp.paymentMethod ?? "");
     setBankSplitMethod(nextBankMethod);
     setSplitEnabled(autoSplit);
     if (emp.salaryType === "FIXED" && emp.fixedSalaryCents) {
@@ -432,6 +434,7 @@ export function ManualSalaryModal({
           deductionsCents,
           netSalaryCents,
           ...(!storeLocked ? {
+            paymentMethod: splitEnabled ? null : (paymentMethod || null),
             cashSplitCents: splitEnabled ? cashSplitCents : null,
             bankSplitCents: splitEnabled ? bankSplitCents : null,
             bankSplitMethod: splitEnabled ? bankSplitMethod : null,
@@ -458,6 +461,7 @@ export function ManualSalaryModal({
           chargebackCents,
           deductionsCents,
           netSalaryCents,
+          ...(!splitEnabled ? { paymentMethod: paymentMethod || null } : {}),
           ...(splitEnabled ? { cashSplitCents, bankSplitCents, bankSplitMethod } : {}),
           notes: notes.trim() || null,
         });
@@ -644,30 +648,46 @@ export function ManualSalaryModal({
           </Field>
         </div>
 
-        <div className="rounded-lg border border-border bg-muted/20 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="flex items-center gap-2 text-sm font-medium text-foreground">
-              <input
-                type="checkbox"
-                checked={splitEnabled}
-                disabled={storeLocked || saving}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setSplitEnabled(next);
-                  if (next) {
-                    applyEvenSplit(net);
-                    if (selectedEmployee) setBankSplitMethod(pickBankSplitMethod(selectedEmployee));
-                  }
-                }}
-                className="size-4 rounded border-border accent-primary"
-              />
-              Split payment (Cash + Bank / Zelle)
-            </label>
-            {splitEnabled && !storeLocked && parseNetSafe(net) && (
-              <Button type="button" size="sm" variant="secondary" onClick={() => applyEvenSplit(net)}>
-                Split 50 / 50
-              </Button>
-            )}
+        <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
+          <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
+            <Field label="Payment method">
+              <Select
+                value={splitEnabled ? "" : paymentMethod}
+                disabled={splitEnabled || storeLocked || saving}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+              >
+                <option value="">{splitEnabled ? "Split (Cash + Bank / Zelle)" : "Choose method…"}</option>
+                {Object.entries(PAYMENT_METHOD_LABELS).map(([code, label]) => (
+                  <option key={code} value={code}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+              <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+                <input
+                  type="checkbox"
+                  checked={splitEnabled}
+                  disabled={storeLocked || saving}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setSplitEnabled(next);
+                    if (next) {
+                      applyEvenSplit(net);
+                      if (selectedEmployee) setBankSplitMethod(pickBankSplitMethod(selectedEmployee));
+                    }
+                  }}
+                  className="size-4 rounded border-border accent-primary"
+                />
+                Split payment (Cash + Bank / Zelle)
+              </label>
+              {splitEnabled && !storeLocked && parseNetSafe(net) && (
+                <Button type="button" size="sm" variant="secondary" onClick={() => applyEvenSplit(net)}>
+                  Split 50 / 50
+                </Button>
+              )}
+            </div>
           </div>
           {storeLocked && splitEnabled ? (
             <p className="mt-1.5 text-xs text-muted-foreground">

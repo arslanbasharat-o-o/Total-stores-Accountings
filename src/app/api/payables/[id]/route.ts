@@ -12,7 +12,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export const GET = withApi<Ctx>(async (_req, ctx) => {
   const user = await requireApiUser();
-  if (!hasAnyPayablePermission(user, "view") && !hasPermission(user, PERMISSIONS.PAYMENT_VIEW)) {
+  if (!hasAnyPayablePermission(user, "view") && !hasPermission(user, PERMISSIONS.PAYMENT_VIEW) && !hasPermission(user, PERMISSIONS.PAYMENT_CREATE)) {
     throw new ApiError(403, "You do not have permission to view payables", "forbidden");
   }
   const { id } = await ctx.params;

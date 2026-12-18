@@ -15,7 +15,7 @@ import {
   resolveDateBounds,
   toDateInput,
 } from "@/lib/dates";
-import { ordinalDay, salaryTermInfo } from "@/lib/salary-periods";
+import { currentSalaryTerm, ordinalDay, salaryTermInfo } from "@/lib/salary-periods";
 
 describe("period helpers", () => {
   it("labels periods", () => {
@@ -168,5 +168,12 @@ describe("salary pay term labels", () => {
       shortRangeLabel: "16–31",
       dueLabel: "Due Jan 1",
     });
+  });
+
+  it("resolves active salary term from the calendar date", () => {
+    expect(currentSalaryTerm(new Date(2026, 11, 1))).toEqual({ year: 2026, month: 12, periodIndex: 1 });
+    expect(currentSalaryTerm(new Date(2026, 11, 15))).toEqual({ year: 2026, month: 12, periodIndex: 1 });
+    expect(currentSalaryTerm(new Date(2026, 11, 16))).toEqual({ year: 2026, month: 12, periodIndex: 2 });
+    expect(currentSalaryTerm(new Date(2026, 11, 18))).toEqual({ year: 2026, month: 12, periodIndex: 2 });
   });
 });

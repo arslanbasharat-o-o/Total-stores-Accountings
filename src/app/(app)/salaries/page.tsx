@@ -14,7 +14,7 @@ import { ChargebackModal, type ChargebackEmployeeOption } from "@/components/cha
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
 import { formatDate, MONTH_NAMES, toDateInput } from "@/lib/dates";
-import { salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
+import { currentSalaryTerm, salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
 import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
 import { hasPermission, hasSalaryPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
@@ -146,8 +146,6 @@ const PREVIEW_ACTION_LABELS: Record<string, string> = {
   ERROR: "Error",
 };
 
-const now = new Date();
-
 export default function SalariesPage() {
   const { companyId, user, refreshKey } = useApp();
   const [data, setData] = React.useState<SalaryData | null>(null);
@@ -173,6 +171,7 @@ export default function SalariesPage() {
   const [payPayableIds, setPayPayableIds] = React.useState<string[]>([]);
   const [selectedSalaryIds, setSelectedSalaryIds] = React.useState<string[]>([]);
   const [draftStoreOverrides, setDraftStoreOverrides] = React.useState<Record<string, string>>({});
+  const [draftMethodOverrides, setDraftMethodOverrides] = React.useState<Record<string, string>>({});
 
   const canImport = hasSalaryPermission(user, "import");
   const canCreate = hasSalaryPermission(user, "create") || hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
@@ -183,16 +182,35 @@ export default function SalariesPage() {
 
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const currentMonth = new Date();
+    const defaultTerm = currentSalaryTerm();
+    const hasAllFlag = params.has("all");
+    const hasExplicitPeriod =
+      hasAllFlag ||
+      params.has("year") ||
+      params.has("month") ||
+      params.has("from") ||
+      params.has("to") ||
+      params.has("periodIndex");
     const period = Number(params.get("periodIndex"));
-    setYear(Number(params.get("year")) || currentMonth.getFullYear());
-    setMonth(Number(params.get("month")) || currentMonth.getMonth() + 1);
+    if (hasAllFlag && !params.has("year") && !params.has("month") && !params.has("from") && !params.has("to")) {
+      setYear("");
+      setMonth("");
+      setPeriodIndex("");
+    } else if (hasExplicitPeriod) {
+      const hasRange = params.has("from") || params.has("to");
+      setYear(Number(params.get("year")) || (hasRange ? "" : defaultTerm.year));
+      setMonth(Number(params.get("month")) || (hasRange ? "" : defaultTerm.month));
+      setPeriodIndex(period === 1 || period === 2 ? period : "");
+    } else {
+      setYear(defaultTerm.year);
+      setMonth(defaultTerm.month);
+      setPeriodIndex(defaultTerm.periodIndex);
+    }
     setDateFrom(params.get("from") ?? "");
     setDateTo(params.get("to") ?? "");
     setStoreState(params.get("storeState") ?? "");
     setStoreId(params.get("storeId") ?? "");
     setStatus(params.get("status") ?? "");
-    setPeriodIndex(period === 1 || period === 2 ? period : "");
     setFiltersReady(true);
   }, []);
 
@@ -252,24 +270,26 @@ export default function SalariesPage() {
 
   if (!companyId) return <LoadingBlock />;
 
+  const defaultTerm = currentSalaryTerm();
   const hasFilters = filtersReady && Boolean(
     search ||
       storeState ||
       storeId ||
       status ||
-      periodIndex ||
       dateFrom ||
-      year !== now.getFullYear() ||
-      month !== now.getMonth() + 1,
+      year !== defaultTerm.year ||
+      month !== defaultTerm.month ||
+      periodIndex !== defaultTerm.periodIndex,
   );
   const clearFilters = () => {
+    const term = currentSalaryTerm();
     setSearch("");
     setStoreState("");
     setStoreId("");
     setStatus("");
-    setPeriodIndex("");
-    setYear(now.getFullYear());
-    setMonth(now.getMonth() + 1);
+    setPeriodIndex(term.periodIndex);
+    setYear(term.year);
+    setMonth(term.month);
     setDateFrom("");
     setDateTo("");
   };
@@ -332,6 +352,7 @@ export default function SalariesPage() {
           chargebackCents: row.chargebackCents,
           deductionsCents: row.deductionsCents,
           netSalaryCents: null,
+          paymentMethod: draftMethodOverrides[row.id] ?? row.employee.paymentMethod ?? null,
           notes: row.notes,
           ...patch,
         });
@@ -372,6 +393,20 @@ export default function SalariesPage() {
     } catch (err) {
       toast.error(formatApiError(err));
       throw err;
+    }
+  };
+
+  const saveSalaryMethod = async (row: SalaryRecord, nextMethod: string) => {
+    if (row.isDraft) {
+      setDraftMethodOverrides((current) => ({ ...current, [row.id]: nextMethod }));
+      return;
+    }
+    try {
+      await api.patch(`/api/salaries/${row.id}`, { paymentMethod: nextMethod || null });
+      toast.success("Payment method updated");
+      await load();
+    } catch (err) {
+      toast.error(formatApiError(err));
     }
   };
 
@@ -580,6 +615,7 @@ export default function SalariesPage() {
                 <Th align="right">Deductions</Th>
                 <Th align="right">Net payable</Th>
                 <Th>Due</Th>
+                <Th>Method</Th>
                 <Th>Payment</Th>
                 <Th>Bank match</Th>
                 {(canPay || canEdit) && <Th align="right" className="w-16">Actions</Th>}
@@ -612,6 +648,14 @@ export default function SalariesPage() {
                     : chosenStore
                       ? [chosenStore]
                       : [];
+                const isSplit = Boolean(!row.isDraft && row.cashSplitCents && row.bankSplitCents);
+                const currentMethod = row.isDraft
+                  ? (draftMethodOverrides[row.id] ?? row.employee.paymentMethod ?? "")
+                  : (row.payable?.preferredMethod ?? row.employee.paymentMethod ?? "");
+                const methodEditable = editable && (!row.payable || row.payable.paidCents === 0) && !isSplit;
+                const splitLabel = isSplit
+                  ? `Cash + ${PAYMENT_METHOD_LABELS[row.bankSplitMethod ?? "ZELLE"] ?? row.bankSplitMethod ?? "Zelle"}`
+                  : null;
                 return (
                   <tr key={row.id} className="hover:bg-muted/40">
                     {canPay && (
@@ -685,6 +729,29 @@ export default function SalariesPage() {
                         type="date"
                       />
                     </Td>
+                    <Td className="whitespace-nowrap">
+                      {splitLabel ? (
+                        <span className="text-xs font-medium text-foreground">{splitLabel}</span>
+                      ) : methodEditable ? (
+                        <select
+                          value={currentMethod}
+                          onChange={(e) => void saveSalaryMethod(row, e.target.value)}
+                          aria-label={`Payment method for ${row.employee.name}`}
+                          className="-mx-1.5 h-8 rounded-md border border-transparent bg-transparent px-1.5 text-xs text-foreground transition-colors hover:border-border hover:bg-muted/50 focus:border-ring focus:bg-input focus:outline-none focus:ring-2 focus:ring-ring/20"
+                        >
+                          <option value="">—</option>
+                          {Object.entries(PAYMENT_METHOD_LABELS).map(([code, label]) => (
+                            <option key={code} value={code}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          {currentMethod ? (PAYMENT_METHOD_LABELS[currentMethod] ?? currentMethod) : "—"}
+                        </span>
+                      )}
+                    </Td>
                     <Td>
                       {row.isDraft ? (
                         <span className="text-xs text-muted-foreground">Not entered</span>
@@ -696,36 +763,53 @@ export default function SalariesPage() {
                     {(canPay || canEdit) && (
                       <Td align="right">
                         {(!row.isDraft && ((canPay && unpaid && row.payable) || editable)) ? (
-                          <RowActions label={`Open actions for ${row.employee.name} salary`}>
-                            <DropdownMenuLabel>Salary actions</DropdownMenuLabel>
-                            <DropdownMenuSeparator />
-                            {canPay && unpaidParts.length > 1 ? (
-                              unpaidParts.map((part) => {
-                                const methodLabel = part.preferredMethod
-                                  ? (PAYMENT_METHOD_LABELS[part.preferredMethod] ?? part.preferredMethod)
-                                  : "payment";
-                                return (
-                                  <DropdownMenuItem key={part.id} onSelect={() => openSinglePayablePayment(part.id)}>
-                                    Pay {methodLabel} ({formatCents(part.totalAmountCents - part.paidCents)})
-                                  </DropdownMenuItem>
-                                );
-                              })
-                            ) : canPay && unpaid && unpaidParts[0] ? (
-                              <DropdownMenuItem onSelect={() => openSinglePayablePayment(unpaidParts[0].id)}>
-                                {unpaidParts[0].preferredMethod
-                                  ? `Pay ${PAYMENT_METHOD_LABELS[unpaidParts[0].preferredMethod] ?? unpaidParts[0].preferredMethod} (${formatCents(unpaidParts[0].totalAmountCents - unpaidParts[0].paidCents)})`
-                                  : "Record payment"}
-                              </DropdownMenuItem>
-                            ) : null}
-                            {editable && (
-                              <DropdownMenuItem onSelect={() => {
-                                setEditRecord(row);
-                                setManualOpen(true);
-                              }}>
-                                Edit salary
-                              </DropdownMenuItem>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {canPay && unpaid && unpaidParts.length > 0 && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() =>
+                                  unpaidParts.length === 1
+                                    ? openSinglePayablePayment(unpaidParts[0].id)
+                                    : openSalaryPayments([row.id])
+                                }
+                              >
+                                {unpaidParts.length === 1 && unpaidParts[0].preferredMethod
+                                  ? `Pay ${PAYMENT_METHOD_LABELS[unpaidParts[0].preferredMethod] ?? unpaidParts[0].preferredMethod}`
+                                  : "Pay"}
+                              </Button>
                             )}
-                          </RowActions>
+                            <RowActions label={`Open actions for ${row.employee.name} salary`}>
+                              <DropdownMenuLabel>Salary actions</DropdownMenuLabel>
+                              <DropdownMenuSeparator />
+                              {canPay && unpaidParts.length > 1 ? (
+                                unpaidParts.map((part) => {
+                                  const methodLabel = part.preferredMethod
+                                    ? (PAYMENT_METHOD_LABELS[part.preferredMethod] ?? part.preferredMethod)
+                                    : "payment";
+                                  return (
+                                    <DropdownMenuItem key={part.id} onSelect={() => openSinglePayablePayment(part.id)}>
+                                      Pay {methodLabel} ({formatCents(part.totalAmountCents - part.paidCents)})
+                                    </DropdownMenuItem>
+                                  );
+                                })
+                              ) : canPay && unpaid && unpaidParts[0] ? (
+                                <DropdownMenuItem onSelect={() => openSinglePayablePayment(unpaidParts[0].id)}>
+                                  {unpaidParts[0].preferredMethod
+                                    ? `Pay ${PAYMENT_METHOD_LABELS[unpaidParts[0].preferredMethod] ?? unpaidParts[0].preferredMethod} (${formatCents(unpaidParts[0].totalAmountCents - unpaidParts[0].paidCents)})`
+                                    : "Record payment"}
+                                </DropdownMenuItem>
+                              ) : null}
+                              {editable && (
+                                <DropdownMenuItem onSelect={() => {
+                                  setEditRecord(row);
+                                  setManualOpen(true);
+                                }}>
+                                  Edit salary
+                                </DropdownMenuItem>
+                              )}
+                            </RowActions>
+                          </div>
                         ) : <span className="text-xs text-muted-foreground">—</span>}
                       </Td>
                     )}
@@ -796,8 +880,8 @@ export default function SalariesPage() {
         }}
         companyId={companyId}
         employees={chargebackEmployees}
-        defaultYear={year || now.getFullYear()}
-        defaultMonth={month || now.getMonth() + 1}
+        defaultYear={year || defaultTerm.year}
+        defaultMonth={month || defaultTerm.month}
       />
       {payPayableId && (
         <PaymentForm
@@ -821,13 +905,14 @@ export default function SalariesPage() {
 }
 
 function UploadSalaryModal({ open, onClose, onDone, companyId }: { open: boolean; onClose: () => void; onDone: () => void; companyId: string; }) {
+  const [defaultTerm] = React.useState(() => currentSalaryTerm());
   const [file, setFile] = React.useState<File | null>(null);
   const [files, setFiles] = React.useState<File[]>([]);
   const [fileIndex, setFileIndex] = React.useState(0);
   const [batchTotals, setBatchTotals] = React.useState({ created: 0, updated: 0, adjusted: 0, skipped: 0 });
-  const [year, setYear] = React.useState(now.getFullYear());
-  const [month, setMonth] = React.useState(now.getMonth() + 1);
-  const [periodIndex, setPeriodIndex] = React.useState<SalaryPeriodIndex>(now.getDate() <= 15 ? 1 : 2);
+  const [year, setYear] = React.useState(defaultTerm.year);
+  const [month, setMonth] = React.useState(defaultTerm.month);
+  const [periodIndex, setPeriodIndex] = React.useState<SalaryPeriodIndex>(defaultTerm.periodIndex);
   const [previewedPeriod, setPreviewedPeriod] = React.useState<{ year: number; month: number; periodIndex: SalaryPeriodIndex } | null>(null);
   const [preview, setPreview] = React.useState<SalaryPreview | null>(null);
   const [mapping, setMapping] = React.useState<Record<string, number> | null>(null);
