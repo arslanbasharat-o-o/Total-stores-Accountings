@@ -139,4 +139,58 @@ describe("state and store report scope", () => {
     expect(dash.metrics.confirmedRecordedCents).toBe(80_000);
     expect(dash.metrics.confirmedRecordedCount).toBe(1);
   });
+
+  it("shows all expenses on the dashboard when no date filter is set and filters when a period is chosen", async () => {
+    await prisma.payable.createMany({
+      data: [
+        {
+          companyId: fixture.companyId,
+          storeId: fixture.storeA.id,
+          categoryId: fixture.categories.RENT,
+          billingYear: 2026,
+          billingMonth: 11,
+          dueDate: new Date("2026-11-01T12:00:00.000Z"),
+          description: "November rent",
+          originalAmountCents: 100_000,
+          totalAmountCents: 100_000,
+          hasAmount: true,
+        },
+        {
+          companyId: fixture.companyId,
+          storeId: fixture.storeA.id,
+          categoryId: fixture.categories.RENT,
+          billingYear: 2026,
+          billingMonth: 12,
+          dueDate: new Date("2026-12-01T12:00:00.000Z"),
+          description: "December rent",
+          originalAmountCents: 150_000,
+          totalAmountCents: 150_000,
+          hasAmount: true,
+        },
+      ],
+    });
+
+    const allDash = await getDashboardData(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+    });
+    expect(allDash.period.label).toBe("All periods");
+    expect(allDash.metrics.payableCount).toBe(4);
+    expect(allDash.metrics.totalPayablesCents).toBe(550_000);
+
+    const decDash = await getDashboardData(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 12,
+    });
+    expect(decDash.metrics.payableCount).toBe(3);
+    expect(decDash.metrics.totalPayablesCents).toBe(450_000);
+
+    const novDash = await getDashboardData(fixture.users.admin.auth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 11,
+    });
+    expect(novDash.metrics.payableCount).toBe(1);
+    expect(novDash.metrics.totalPayablesCents).toBe(100_000);
+  });
 });

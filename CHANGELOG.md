@@ -4,6 +4,13 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+## [1.5.14] - 2026-12-18
+
+- Default **Dashboard** to **All periods** so it displays all expenses across periods until a month or date range is selected, updating KPIs, charts, and drill-down links accordingly.
+- Default **Salaries** and its custom term picker to the active pay term for today's date (`1–15` or `16–month end`, e.g. `16–31` on December 18) with quick **Current term** selection alongside **This month** and **All periods**.
+- Show and edit salary payment methods (`Cash`, `ACH`, `Zelle`, and split breakdown) inline in **Salaries** and inside the salary entry modal, preserving preferred method on unpaid salary payables.
+- Add direct **Pay** controls on unpaid **Salaries** rows for payment creators and allow `payment.create` with `salary.view` to open and pay open salary payables without requiring unrelated expense-view permissions.
+
 ## [1.5.13] - 2026-12-18
 
 - Support dual payment methods on employee profiles (primary and secondary payment method across admin management, onboarding links, and employee self-service).

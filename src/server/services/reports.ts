@@ -22,8 +22,8 @@ export interface ReportFilters {
   companyId: string;
   state?: string;
   storeId?: string;
-  year: number;
-  month: number;
+  year?: number;
+  month?: number;
   from?: Date;
   to?: Date;
   categoryId?: string;
@@ -46,12 +46,26 @@ function scopedStore(user: AuthUser, storeId?: string, state?: string) {
   return clauses.length ? { AND: clauses } : {};
 }
 
+function formatReportPeriodLabel(filters: Pick<ReportFilters, "year" | "month" | "from" | "to">): string {
+  if (filters.from && filters.to) return formatDateRangeLabel(filters.from, filters.to);
+  if (filters.from || filters.to) {
+    const boundary = filters.from ?? filters.to!;
+    return formatDateRangeLabel(boundary, filters.to ?? boundary);
+  }
+  if (filters.year !== undefined && filters.month !== undefined) return periodLabel(filters.year, filters.month);
+  if (filters.year !== undefined) return String(filters.year);
+  return "All periods";
+}
+
 function periodWhere(filters: ReportFilters, user: AuthUser) {
   assertCompanyAccess(user, filters.companyId);
   if (filters.from && Number.isNaN(filters.from.getTime())) throw new ApiError(400, "Invalid report start date", "invalid_date");
   if (filters.to && Number.isNaN(filters.to.getTime())) throw new ApiError(400, "Invalid report end date", "invalid_date");
   if (filters.from && filters.to && filters.from > filters.to) throw new ApiError(400, "Report start date must be before end date", "invalid_date");
-  if (!Number.isInteger(filters.year) || filters.year < 2000 || filters.year > 2100 || !Number.isInteger(filters.month) || filters.month < 1 || filters.month > 12) {
+  if (filters.year !== undefined && (!Number.isInteger(filters.year) || filters.year < 2000 || filters.year > 2100)) {
+    throw new ApiError(400, "Invalid report period", "invalid_period");
+  }
+  if (filters.month !== undefined && (!Number.isInteger(filters.month) || filters.month < 1 || filters.month > 12)) {
     throw new ApiError(400, "Invalid report period", "invalid_period");
   }
   const dateFilter =
@@ -62,10 +76,14 @@ function periodWhere(filters: ReportFilters, user: AuthUser) {
             ...(filters.to ? { lte: filters.to } : {}),
           },
         }
-      : {
-          billingYear: filters.year,
-          billingMonth: filters.month,
-        };
+      : filters.year !== undefined && filters.month !== undefined
+        ? {
+            billingYear: filters.year,
+            billingMonth: filters.month,
+          }
+        : filters.year !== undefined
+          ? { billingYear: filters.year }
+          : {};
   return {
     companyId: filters.companyId,
     cancelledAt: null,
@@ -172,13 +190,22 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     }),
   ]);
 
-  const monthStart = filters.from ?? periodStart(filters.year, filters.month);
-  const monthEnd = filters.to ?? periodEnd(filters.year, filters.month);
+  const dateBounds =
+    filters.from || filters.to
+      ? {
+          ...(filters.from ? { gte: filters.from } : {}),
+          ...(filters.to ? { lte: filters.to } : {}),
+        }
+      : filters.year !== undefined && filters.month !== undefined
+        ? { gte: periodStart(filters.year, filters.month), lte: periodEnd(filters.year, filters.month) }
+        : filters.year !== undefined
+          ? { gte: periodStart(filters.year, 1), lte: periodEnd(filters.year, 12) }
+          : undefined;
 
   const bankTx = await prisma.bankTransaction.findMany({
     where: {
       bankAccount: { companyId: filters.companyId, ...bankScope, ...(filters.bankAccountId ? { id: filters.bankAccountId } : {}) },
-      transactionDate: { gte: monthStart, lte: monthEnd },
+      ...(dateBounds ? { transactionDate: dateBounds } : {}),
       debitCents: { gt: 0 },
       isInternalTransfer: false,
       status: { not: "EXCLUDED" },
@@ -193,7 +220,7 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     where: {
       companyId: filters.companyId,
       state: { notIn: ["REVERSED", "FAILED"] },
-      paymentDate: { gte: monthStart, lte: monthEnd },
+      ...(dateBounds ? { paymentDate: dateBounds } : {}),
       ...(filters.bankAccountId ? { bankAccountId: filters.bankAccountId } : {}),
       allocations: {
         some: {
@@ -285,10 +312,14 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     ).length,
   });
 
-  // Six-month trend ending at the selected period.
+  // Six-month trend ending at the selected period (or current month when viewing all periods).
+  const now = new Date();
+  const anchor = filters.to ?? filters.from;
+  const trendAnchorYear = filters.year ?? anchor?.getFullYear() ?? now.getFullYear();
+  const trendAnchorMonth = filters.month ?? (anchor ? anchor.getMonth() + 1 : now.getMonth() + 1);
   const trendPeriods: { year: number; month: number }[] = [];
   for (let i = 5; i >= 0; i -= 1) {
-    const d = new Date(filters.year, filters.month - 1 - i, 1);
+    const d = new Date(trendAnchorYear, trendAnchorMonth - 1 - i, 1);
     trendPeriods.push({ year: d.getFullYear(), month: d.getMonth() + 1 });
   }
   const trendPayables = await prisma.payable.findMany({
@@ -402,12 +433,9 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
 
   return {
     period: {
-      year: filters.year,
-      month: filters.month,
-      label:
-        filters.from && filters.to
-          ? formatDateRangeLabel(filters.from, filters.to)
-          : periodLabel(filters.year, filters.month),
+      year: filters.year ?? null,
+      month: filters.month ?? null,
+      label: formatReportPeriodLabel(filters),
     },
     filters,
     salarySummary,
@@ -720,12 +748,9 @@ export async function getExpenseMatrix(user: AuthUser, filters: ReportFilters) {
     columnTotals,
     grand,
     period: {
-      year: filters.year,
-      month: filters.month,
-      label:
-        filters.from && filters.to
-          ? formatDateRangeLabel(filters.from, filters.to)
-          : periodLabel(filters.year, filters.month),
+      year: filters.year ?? null,
+      month: filters.month ?? null,
+      label: formatReportPeriodLabel(filters),
     },
   };
 }

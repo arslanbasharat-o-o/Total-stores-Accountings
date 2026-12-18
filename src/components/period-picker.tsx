@@ -4,7 +4,7 @@ import * as React from "react";
 import { format, isValid, parse } from "date-fns";
 import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { MONTH_NAMES, advanceRangeDraft, type RangeFocusMode } from "@/lib/dates";
-import { salaryTermInfo, type SalaryPeriodIndex } from "@/lib/salary-periods";
+import { currentSalaryTerm, salaryTermInfo, type SalaryPeriodIndex } from "@/lib/salary-periods";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar, MonthYearPanel, type DateRange } from "@/components/ui/calendar";
@@ -424,6 +424,7 @@ function SalaryTermCalendarBody({
   const viewedMonthNum = viewedMonth.getMonth() + 1;
   const viewedMonthName = MONTH_NAMES[viewedMonthNum - 1] ?? "";
   const isViewedActiveMonth = activeYear === viewedYear && activeMonth === viewedMonthNum;
+  const currentTerm = currentSalaryTerm(now);
   const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const terms = ([1, 2] as const).map((idx) => ({
     periodIndex: idx,
@@ -481,6 +482,10 @@ function SalaryTermCalendarBody({
       <div className="space-y-1.5">
         {terms.map((term) => {
           const selected = isViewedActiveMonth && activePeriodIndex === term.periodIndex;
+          const isCurrent =
+            viewedYear === currentTerm.year &&
+            viewedMonthNum === currentTerm.month &&
+            term.periodIndex === currentTerm.periodIndex;
           return (
             <button
               key={term.periodIndex}
@@ -498,7 +503,7 @@ function SalaryTermCalendarBody({
                 <span>{term.rangeLabel}</span>
               </span>
               <span className={cn("text-xs tabular-nums", selected ? "text-primary-foreground/85" : "text-muted-foreground")}>
-                {term.dueLabel}
+                {isCurrent ? `Current · ${term.dueLabel}` : term.dueLabel}
               </span>
             </button>
           );
@@ -522,14 +527,23 @@ function SalaryTermCalendarBody({
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2.5">
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
-            onClick={() => pick(now.getFullYear(), now.getMonth() + 1, allowAllTerms ? "" : (now.getDate() <= 15 ? 1 : 2))}
+            onClick={() => pick(currentTerm.year, currentTerm.month, currentTerm.periodIndex)}
             className="inline-flex min-h-8 items-center rounded-md px-2 text-xs font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            This month
+            Current term
           </button>
+          {allowAllTerms && (
+            <button
+              type="button"
+              onClick={() => pick(currentTerm.year, currentTerm.month, "")}
+              className="inline-flex min-h-8 items-center rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              This month
+            </button>
+          )}
           <button
             type="button"
             onClick={() => pick(lastMonthDate.getFullYear(), lastMonthDate.getMonth() + 1, allowAllTerms ? "" : 1)}

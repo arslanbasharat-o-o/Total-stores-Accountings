@@ -21,7 +21,7 @@ import { api, formatApiError } from "@/lib/client";
 import { formatCents } from "@/lib/money";
 import { useApp } from "@/components/providers";
 import { StateStoreFilter, type StoreFilterOption } from "@/components/state-store-filter";
-import { PeriodPicker, usePeriod } from "@/components/period-picker";
+import { OptionalPeriodPicker, type OptionalPeriodValue } from "@/components/period-picker";
 import {
   Alert,
   Card,
@@ -253,7 +253,7 @@ export default function DashboardPage() {
 
 function AccountingDashboard() {
   const { companyId, refreshKey } = useApp();
-  const [period, setPeriod] = usePeriod();
+  const [period, setPeriod] = React.useState<OptionalPeriodValue>({ year: "", month: "" });
   const [state, setState] = React.useState("");
   const [storeId, setStoreId] = React.useState("");
   const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
@@ -274,7 +274,9 @@ function AccountingDashboard() {
     setLoading(true);
     setData(null);
     try {
-      const q = new URLSearchParams({ companyId, year: String(period.year), month: String(period.month) });
+      const q = new URLSearchParams({ companyId });
+      if (period.year !== "") q.set("year", String(period.year));
+      if (period.month !== "") q.set("month", String(period.month));
       if (period.from) q.set("from", period.from);
       if (period.to) q.set("to", period.to);
       if (state) q.set("state", state);
@@ -332,15 +334,12 @@ function AccountingDashboard() {
   const attentionCount =
     metrics.overdueCount + metrics.awaitingAmountCount + metrics.awaitingCount + metrics.unmatchedBankCount;
 
-  const now = new Date();
-  const hasFilters = Boolean(
-    state || storeId || period.from || period.year !== now.getFullYear() || period.month !== now.getMonth() + 1,
-  );
+  const isAllPeriods = period.year === "" && period.month === "" && !period.from && !period.to;
+  const hasFilters = Boolean(state || storeId || !isAllPeriods);
   const clearFilters = () => {
-    const current = new Date();
     setState("");
     setStoreId("");
-    setPeriod({ year: current.getFullYear(), month: current.getMonth() + 1 });
+    setPeriod({ year: "", month: "" });
   };
   const buildPayablesHref = (extra: Record<string, string | undefined> = {}) => {
     const params = new URLSearchParams();
@@ -349,9 +348,11 @@ function AccountingDashboard() {
     if (period.from || period.to) {
       if (period.from) params.set("from", period.from);
       if (period.to) params.set("to", period.to);
-    } else {
+    } else if (period.year !== "" && period.month !== "") {
       params.set("year", String(period.year));
       params.set("month", String(period.month));
+    } else {
+      params.set("all", "1");
     }
     for (const [k, v] of Object.entries(extra)) {
       if (v) params.set(k, v);
@@ -366,9 +367,11 @@ function AccountingDashboard() {
     if (period.from || period.to) {
       if (period.from) params.set("from", period.from);
       if (period.to) params.set("to", period.to);
-    } else {
+    } else if (period.year !== "" && period.month !== "") {
       params.set("year", String(period.year));
       params.set("month", String(period.month));
+    } else {
+      params.set("all", "1");
     }
     return `/salaries?${params.toString()}`;
   };
@@ -381,15 +384,13 @@ function AccountingDashboard() {
           <FilterBar active={hasFilters} onClear={clearFilters}>
             <StateStoreFilter stores={stores} state={state} storeId={storeId} onStateChange={setState} onStoreChange={setStoreId} />
             <FilterDivider />
-            <PeriodPicker
+            <OptionalPeriodPicker
               variant="pill"
               year={period.year}
               month={period.month}
               from={period.from}
               to={period.to}
               onChange={setPeriod}
-              compact
-              size="compact"
             />
           </FilterBar>
         }
@@ -402,7 +403,7 @@ function AccountingDashboard() {
       <div className={`ui-kpi-grid grid gap-4 transition-opacity duration-150 sm:grid-cols-2 xl:grid-cols-4 ${loading && data ? "opacity-70" : ""}`}>
         <SummaryCard
           href={buildPayablesHref()}
-          label="Expenses this period"
+          label={isAllPeriods ? "All expenses" : "Expenses this period"}
           amount={metrics.totalPayablesCents}
           detail={plural(metrics.payableCount, "record")}
         />
@@ -472,7 +473,7 @@ function AccountingDashboard() {
                   tone={category.pendingCents > 0 || category.awaitingAmountCount > 0 ? "warning" : "default"}
                   detail={
                     category.totalCount === 0 ? (
-                      "No records in period"
+                      isAllPeriods ? "No records" : "No records in period"
                     ) : (
                       <>
                         <span>

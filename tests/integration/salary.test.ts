@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
+import { PERMISSIONS } from "@/lib/constants";
 import { parseSpreadsheet } from "@/server/import/tabular";
 import { approvePayment, recordPayment } from "@/server/services/payments";
+import { getPayableDetail, listPayables } from "@/server/services/payablesQuery";
 import { createEmployee, updateEmployee } from "@/server/services/masterData";
 import {
   confirmSalaryImport,
@@ -812,5 +814,135 @@ describe("Salary import — creates salary obligations", () => {
 
     const paidOnly = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2026, month: 12, periodIndex: 1, status: "PAID" });
     expect(paidOnly.some((r) => r.id === salaryId)).toBe(true);
+  });
+
+  it("sets and updates paymentMethod on unpaid salaries for salary-entry users and blocks changes once paid", async () => {
+    const employee = await prisma.employee.create({
+      data: {
+        employeeNumber: "EMP-METHOD-1",
+        name: "Gari Test",
+        companyId: fixture.companyId,
+        storeId: fixture.storeA.id,
+        employmentStartDate: new Date(2024, 0, 1),
+        salaryType: "HOURLY",
+        hourlyRateCents: 1350,
+        paymentMethod: "ACH",
+      },
+    });
+    const salaryPayerAuth = {
+      ...fixture.users.accountant.auth,
+      permissions: [
+        PERMISSIONS.SALARY_VIEW,
+        PERMISSIONS.SALARY_CREATE,
+        PERMISSIONS.SALARY_EDIT,
+        PERMISSIONS.PAYMENT_CREATE,
+      ],
+    };
+
+    const created = await createManualSalaries(salaryPayerAuth, {
+      companyId: fixture.companyId,
+      items: [{
+        employeeId: employee.id,
+        storeId: fixture.storeA.id,
+        periodYear: 2026,
+        periodMonth: 12,
+        periodIndex: 1,
+        workingHours: 100,
+        netSalaryCents: 100_000,
+        paymentMethod: "CASH",
+      }],
+    });
+    const salaryId = created.records[0].id;
+    let listed = await listSalaryRecords(salaryPayerAuth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 12,
+      periodIndex: 1,
+    });
+    let row = listed.find((r) => r.id === salaryId)!;
+    expect(row.payable?.preferredMethod).toBe("CASH");
+
+    await updateManualSalary(salaryPayerAuth, salaryId, {
+      paymentMethod: "ACH",
+    });
+    listed = await listSalaryRecords(salaryPayerAuth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 12,
+      periodIndex: 1,
+    });
+    row = listed.find((r) => r.id === salaryId)!;
+    expect(row.payable?.preferredMethod).toBe("ACH");
+
+    const payment = await recordPayment(salaryPayerAuth, {
+      payableIds: [row.payable!.id],
+      paymentDate: new Date(2026, 11, 16),
+      method: "ACH",
+      bankAccountId: fixture.bankAccountId,
+      allocations: [{ payableId: row.payable!.id, amountCents: 100_000 }],
+    });
+    await approvePayment(adminAuth, payment.id);
+
+    await expect(
+      updateManualSalary(salaryPayerAuth, salaryId, {
+        paymentMethod: "CASH",
+      }),
+    ).rejects.toThrow("Paid or bank-confirmed salary payment methods cannot be changed");
+  });
+
+  it("allows payment.create with salary.view to view open salary payables while hiding denied categories", async () => {
+    const employee = await seedEmployee();
+    await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [{
+        employeeId: employee.id,
+        storeId: fixture.storeA.id,
+        periodYear: 2026,
+        periodMonth: 12,
+        periodIndex: 1,
+        netSalaryCents: 150_000,
+        paymentMethod: "CASH",
+      }],
+    });
+    const rentPayable = await prisma.payable.create({
+      data: {
+        companyId: fixture.companyId,
+        storeId: fixture.storeA.id,
+        categoryId: fixture.categories.RENT,
+        billingYear: 2026,
+        billingMonth: 12,
+        dueDate: new Date(2026, 11, 1),
+        description: "Hidden Rent Bill",
+        originalAmountCents: 200_000,
+        totalAmountCents: 200_000,
+        hasAmount: true,
+        createdById: fixture.users.admin.id,
+        obligationStatus: "DUE",
+      },
+    });
+
+    const restrictedPayerAuth = {
+      ...fixture.users.accountant.auth,
+      permissions: [PERMISSIONS.SALARY_VIEW, PERMISSIONS.PAYMENT_CREATE],
+    };
+
+    const openPayables = await listPayables(restrictedPayerAuth, {
+      companyId: fixture.companyId,
+      openOnly: true,
+    });
+    expect(openPayables.rows.some((item) => item.categoryCode === "SALARIES")).toBe(true);
+    expect(openPayables.rows.some((item) => item.id === rentPayable.id)).toBe(false);
+
+    const salaryPayable = openPayables.rows.find((item) => item.categoryCode === "SALARIES")!;
+    const detail = await getPayableDetail(restrictedPayerAuth, salaryPayable.id);
+    expect(detail.id).toBe(salaryPayable.id);
+
+    await expect(
+      listPayables(restrictedPayerAuth, {
+        companyId: fixture.companyId,
+        openOnly: true,
+        categoryId: fixture.categories.RENT,
+      }),
+    ).rejects.toThrow("You do not have permission to view");
   });
 });
