@@ -4,6 +4,10 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+## [1.5.15] - 2026-12-18
+
+- Treat rotating multi-store employees as a single salary entity per pay period so **Salaries** shows one draft row per employee per term (with store switching and assignment badges intact) and stops generating extra draft rows for other assigned stores once saved.
+
 ## [1.5.14] - 2026-12-18
 
 - Default **Dashboard** to **All periods** so it displays all expenses across periods until a month or date range is selected, updating KPIs, charts, and drill-down links accordingly.
