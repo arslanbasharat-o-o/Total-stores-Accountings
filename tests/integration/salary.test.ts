@@ -508,11 +508,20 @@ describe("Salary import — creates salary obligations", () => {
       month: 1,
     });
     expect(await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2027, month: 1, status: "UNPAID" })).toHaveLength(0);
-    expect(draftRows).toHaveLength(4);
-    expect(draftRows.every((row) => row.isDraft && row.netSalaryCents === 0)).toBe(true);
-    expect(draftRows.filter((row) => row.periodIndex === 1)).toHaveLength(2);
-    expect(draftRows.filter((row) => row.periodIndex === 2)).toHaveLength(2);
-    expect([...new Set(draftRows.map((row) => row.storeId))].sort()).toEqual([fixture.storeA.id, fixture.storeB.id].sort());
+    expect(draftRows).toHaveLength(2);
+    expect(draftRows.every((row) => row.isDraft && row.netSalaryCents === 0 && row.storeId === fixture.storeA.id)).toBe(true);
+    expect(draftRows.map((row) => row.periodIndex).sort()).toEqual([1, 2]);
+    expect(draftRows[0].employee.assignedStores?.map((s) => s.id).sort()).toEqual([fixture.storeA.id, fixture.storeB.id].sort());
+
+    const storeBDrafts = await listSalaryRecords(adminAuth, {
+      companyId: fixture.companyId,
+      year: 2027,
+      month: 1,
+      periodIndex: 1,
+      storeId: fixture.storeB.id,
+    });
+    expect(storeBDrafts).toHaveLength(1);
+    expect(storeBDrafts[0].storeId).toBe(fixture.storeB.id);
 
     const created = await createManualSalaries(adminAuth, {
       companyId: fixture.companyId,
@@ -521,8 +530,8 @@ describe("Salary import — creates salary obligations", () => {
     expect(created.records[0].netSalaryCents).toBe(185_000);
 
     const afterEntry = await listSalaryRecords(adminAuth, { companyId: fixture.companyId, year: 2027, month: 1, periodIndex: 1 });
-    expect(afterEntry.find((row) => row.storeId === fixture.storeA.id)).toMatchObject({ isDraft: false, netSalaryCents: 185_000 });
-    expect(afterEntry.find((row) => row.storeId === fixture.storeB.id)).toMatchObject({ isDraft: true, netSalaryCents: 0 });
+    expect(afterEntry).toHaveLength(1);
+    expect(afterEntry[0]).toMatchObject({ isDraft: false, storeId: fixture.storeA.id, netSalaryCents: 185_000 });
   });
 
   it("keeps salary drafts for a store through its closing month only", async () => {

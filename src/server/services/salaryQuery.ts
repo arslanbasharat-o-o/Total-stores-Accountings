@@ -400,9 +400,8 @@ export async function listSalaryRecords(
       })
     : [];
   // Fetch existence independently of payment status so a paid salary is never
-  // replaced by a zero draft when the user filters to Unpaid.
-  const existingKeys = new Set(existingPeriodRecords.map((record) => `${record.employeeId}:${record.storeId}:${record.periodYear}:${record.periodMonth}:${record.periodIndex}`));
-  const legacyMonthlyKeys = new Set(existingPeriodRecords.filter((record) => record.periodIndex === 0).map((record) => `${record.employeeId}:${record.storeId}:${record.periodYear}:${record.periodMonth}`));
+  // replaced by a zero draft when the user filters to Unpaid, and rotating
+  // multi-store employees always have one salary entity per pay period.
   const existingPeriodKeys = new Set(existingPeriodRecords.map((record) => `${record.employeeId}:${record.periodYear}:${record.periodMonth}:${record.periodIndex}`));
   const legacyEmployeeMonthKeys = new Set(existingPeriodRecords.filter((record) => record.periodIndex === 0).map((record) => `${record.employeeId}:${record.periodYear}:${record.periodMonth}`));
   const draftRows: DraftSalaryRow[] = [];
@@ -475,8 +474,16 @@ export async function listSalaryRecords(
         if (assignmentActive && store) candidateStores.set(store.id, store);
       }
 
+      if (statusFilter) continue;
+      if (
+        existingPeriodKeys.has(`${employee.id}:${period.year}:${period.month}:${period.periodIndex}`) ||
+        legacyEmployeeMonthKeys.has(`${employee.id}:${period.year}:${period.month}`)
+      ) {
+        continue;
+      }
+
       if (candidateStores.size === 0 && !employee.storeId) {
-        if (statusFilter || filters.storeId || scopedStoreIds) continue;
+        if (filters.storeId || scopedStoreIds) continue;
         const empState = employee.state ?? "";
         if (filters.storeState === "__unassigned__" && empState) continue;
         if (
@@ -486,25 +493,26 @@ export async function listSalaryRecords(
         ) {
           continue;
         }
-        if (
-          existingPeriodKeys.has(`${employee.id}:${period.year}:${period.month}:${period.periodIndex}`) ||
-          legacyEmployeeMonthKeys.has(`${employee.id}:${period.year}:${period.month}`)
-        ) {
-          continue;
-        }
         draftRows.push(buildDraftRow(`draft:${employee.id}:unassigned:${period.year}:${period.month}:${period.periodIndex}`, null));
         continue;
       }
 
-      for (const store of candidateStores.values()) {
-        if (!storeIsAvailableForPeriod(store, period)) continue;
-        const key = `${employee.id}:${store.id}:${period.year}:${period.month}:${period.periodIndex}`;
-        if (existingKeys.has(key) || legacyMonthlyKeys.has(`${employee.id}:${store.id}:${period.year}:${period.month}`)) continue;
-        if (statusFilter) continue;
-        if (filters.storeId && store.id !== filters.storeId) continue;
-        if (filters.storeState === "__unassigned__" && store.state) continue;
-        if (filters.storeState && filters.storeState !== "__unassigned__" && !stateNamesForFilter(filters.storeState).some((state) => state.toLowerCase() === (store.state ?? "").toLowerCase())) continue;
-        draftRows.push(buildDraftRow(`draft:${key}`, { id: store.id, name: store.name }));
+      const matchingStore = [...candidateStores.values()].find((store) => {
+        if (!storeIsAvailableForPeriod(store, period)) return false;
+        if (filters.storeId && store.id !== filters.storeId) return false;
+        if (filters.storeState === "__unassigned__" && store.state) return false;
+        if (
+          filters.storeState &&
+          filters.storeState !== "__unassigned__" &&
+          !stateNamesForFilter(filters.storeState).some((state) => state.toLowerCase() === (store.state ?? "").toLowerCase())
+        ) {
+          return false;
+        }
+        return true;
+      });
+      if (matchingStore) {
+        const key = `${employee.id}:${matchingStore.id}:${period.year}:${period.month}:${period.periodIndex}`;
+        draftRows.push(buildDraftRow(`draft:${key}`, { id: matchingStore.id, name: matchingStore.name }));
       }
     }
   }
