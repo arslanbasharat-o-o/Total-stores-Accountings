@@ -33,8 +33,10 @@ export const GET = withApi(async (req: NextRequest) => {
   ]);
   const realRecords = records.filter((row) => !row.isDraft);
   const activeRecords = realRecords.filter((row) => row.status !== "CANCELLED");
-  const paidForRow = (row: (typeof activeRecords)[number]) =>
-    row.payable ? row.payable.paidCents : row.status === "PAID" ? row.netSalaryCents : 0;
+  const paidForRow = (row: (typeof activeRecords)[number]) => {
+    const salary = row as { payable: { paidCents: number } | null; status: string; netSalaryCents: number };
+    return salary.payable ? salary.payable.paidCents : salary.status === "PAID" ? salary.netSalaryCents : 0;
+  };
   const remainingForRow = (row: (typeof activeRecords)[number]) =>
     Math.max(0, (row.payable?.totalAmountCents ?? row.netSalaryCents) - paidForRow(row));
   const overview = {

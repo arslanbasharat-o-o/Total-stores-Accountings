@@ -886,11 +886,19 @@ describe("Salary import — creates salary obligations", () => {
     const payment = await recordPayment(salaryPayerAuth, {
       payableIds: [row.payable!.id],
       paymentDate: new Date(2026, 11, 16),
-      method: "ACH",
-      bankAccountId: fixture.bankAccountId,
+      method: "CASH",
       allocations: [{ payableId: row.payable!.id, amountCents: 100_000 }],
     });
     await approvePayment(adminAuth, payment.id);
+
+    listed = await listSalaryRecords(salaryPayerAuth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 12,
+      periodIndex: 1,
+    });
+    row = listed.find((r) => r.id === salaryId)!;
+    expect(row.payable?.recordedMethods).toEqual(["CASH"]);
 
     await expect(
       updateManualSalary(salaryPayerAuth, salaryId, {

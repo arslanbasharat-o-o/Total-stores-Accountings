@@ -214,6 +214,10 @@ export async function listSalaryRecords(
           paidCents: true,
           verifiedCents: true,
           cashVerifiedCents: true,
+          allocations: {
+            where: { payment: { state: { notIn: ["REVERSED", "FAILED"] } } },
+            select: { payment: { select: { method: true } } },
+          },
         },
       },
       splitPayables: {
@@ -228,6 +232,10 @@ export async function listSalaryRecords(
           paidCents: true,
           verifiedCents: true,
           cashVerifiedCents: true,
+          allocations: {
+            where: { payment: { state: { notIn: ["REVERSED", "FAILED"] } } },
+            select: { payment: { select: { method: true } } },
+          },
         },
         orderBy: { createdAt: "asc" },
       },
@@ -256,7 +264,10 @@ export async function listSalaryRecords(
     const payablesList = [
       ...(record.payable && !record.payable.cancelledAt ? [record.payable] : []),
       ...splitPayables,
-    ];
+    ].map(({ allocations, ...payable }) => ({
+      ...payable,
+      recordedMethods: [...new Set(allocations.map(({ payment }) => payment.method))],
+    }));
     const payableSummary = payablesList.length > 1
       ? (() => {
           const totalAmountCents = payablesList.reduce((sum, item) => sum + item.totalAmountCents, 0);
@@ -285,9 +296,10 @@ export async function listSalaryRecords(
             paidCents,
             verifiedCents,
             cashVerifiedCents,
+            recordedMethods: [...new Set(payablesList.flatMap((item) => item.recordedMethods))],
           };
         })()
-      : record.payable;
+      : payablesList[0] ?? null;
     return {
       ...record,
       payable: payableSummary,
