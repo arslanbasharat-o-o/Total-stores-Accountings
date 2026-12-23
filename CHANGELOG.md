@@ -4,6 +4,8 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Keep zero-value payables with recorded payments out of confirmed dashboard counts and classify them as awaiting confirmation.
+
 ## [1.5.15] - 2026-12-18
 
 - Treat rotating multi-store employees as a single salary entity per pay period so **Salaries** shows one draft row per employee per term (with store switching and assignment badges intact) and stops generating extra draft rows for other assigned stores once saved.

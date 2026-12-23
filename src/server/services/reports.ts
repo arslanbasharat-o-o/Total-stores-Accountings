@@ -34,6 +34,27 @@ export interface ReportFilters {
   yearToDate?: boolean;
 }
 
+interface DashboardPaymentStageEntry {
+  hasAmount: boolean;
+  totalAmountCents: number;
+  paidCents: number;
+  verifiedCents: number;
+  cashVerifiedCents?: number;
+}
+
+export function dashboardPaymentStageCounts(list: readonly DashboardPaymentStageEntry[]) {
+  return {
+    total: list.length,
+    notPaid: list.filter((p) => p.paidCents <= 0).length,
+    waiting: list.filter(
+      (p) => p.paidCents > 0 && (!p.hasAmount || p.totalAmountCents <= 0 || awaitingClearanceCents(p) > 0),
+    ).length,
+    confirmed: list.filter(
+      (p) => p.hasAmount && p.totalAmountCents > 0 && p.paidCents > 0 && awaitingClearanceCents(p) === 0,
+    ).length,
+  };
+}
+
 function scopedStore(user: AuthUser, storeId?: string, state?: string) {
   const accessible = accessibleStoreFilter(user);
   const clauses: Prisma.StoreWhereInput[] = [];
@@ -303,14 +324,7 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
-  const countStage = (list: typeof payables) => ({
-    total: list.length,
-    notPaid: list.filter((p) => p.paidCents <= 0).length,
-    waiting: list.filter((p) => p.paidCents > 0 && (!p.hasAmount || awaitingClearanceCents(p) > 0)).length,
-    confirmed: list.filter(
-      (p) => p.hasAmount && p.paidCents > 0 && awaitingClearanceCents(p) === 0,
-    ).length,
-  });
+  const countStage = (list: typeof payables) => dashboardPaymentStageCounts(list);
 
   // Six-month trend ending at the selected period (or current month when viewing all periods).
   const now = new Date();
@@ -465,10 +479,10 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
       payableCount: payables.length,
       paidCount: payables.filter((p) => p.paidCents > 0).length,
       verifiedCount: payables.filter(
-        (p) => p.hasAmount && p.paidCents > 0 && awaitingClearanceCents(p) === 0,
+        (p) => p.hasAmount && p.totalAmountCents > 0 && p.paidCents > 0 && awaitingClearanceCents(p) === 0,
       ).length,
       awaitingCount: payables.filter(
-        (p) => p.paidCents > 0 && p.hasAmount && awaitingClearanceCents(p) > 0,
+        (p) => p.paidCents > 0 && p.hasAmount && (p.totalAmountCents <= 0 || awaitingClearanceCents(p) > 0),
       ).length,
       overdueCount: overdueRows.length,
     },
