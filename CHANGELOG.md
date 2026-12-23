@@ -4,7 +4,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
-- Keep zero-value payables with recorded payments out of confirmed dashboard counts and classify them as awaiting confirmation.
+- Classify payments against zero-value payables by their actual confirmation state in the dashboard.
 
 ## [1.5.15] - 2026-12-18
 

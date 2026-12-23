@@ -42,15 +42,25 @@ interface DashboardPaymentStageEntry {
   cashVerifiedCents?: number;
 }
 
+export function dashboardPaymentAmounts(p: DashboardPaymentStageEntry) {
+  const recordedCents = Math.max(0, p.paidCents);
+  const appliedCents = p.hasAmount && p.totalAmountCents > 0
+    ? Math.min(recordedCents, p.totalAmountCents)
+    : recordedCents;
+  const confirmedCents = Math.min(
+    appliedCents,
+    Math.max(0, p.verifiedCents + (p.cashVerifiedCents ?? 0)),
+  );
+  return { recordedCents: appliedCents, confirmedCents, waitingCents: appliedCents - confirmedCents };
+}
+
 export function dashboardPaymentStageCounts(list: readonly DashboardPaymentStageEntry[]) {
   return {
     total: list.length,
     notPaid: list.filter((p) => p.paidCents <= 0).length,
-    waiting: list.filter(
-      (p) => p.paidCents > 0 && (!p.hasAmount || p.totalAmountCents <= 0 || awaitingClearanceCents(p) > 0),
-    ).length,
+    waiting: list.filter((p) => p.paidCents > 0 && dashboardPaymentAmounts(p).waitingCents > 0).length,
     confirmed: list.filter(
-      (p) => p.hasAmount && p.totalAmountCents > 0 && p.paidCents > 0 && awaitingClearanceCents(p) === 0,
+      (p) => p.paidCents > 0 && dashboardPaymentAmounts(p).waitingCents === 0,
     ).length,
   };
 }
@@ -175,14 +185,10 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
     totalPaidCents += p.paidCents;
     totalVerifiedCents += p.verifiedCents + p.cashVerifiedCents;
     const obligationCents = Math.max(0, p.totalAmountCents);
-    const recordedForBillCents = Math.min(obligationCents, Math.max(0, p.paidCents));
-    const confirmedForBillCents = Math.min(
-      recordedForBillCents,
-      Math.max(0, p.verifiedCents + p.cashVerifiedCents),
-    );
-    confirmedPaymentsCents += confirmedForBillCents;
-    waitingConfirmationCents += recordedForBillCents - confirmedForBillCents;
-    notPaidCents += obligationCents - recordedForBillCents;
+    const paymentAmounts = dashboardPaymentAmounts(p);
+    confirmedPaymentsCents += paymentAmounts.confirmedCents;
+    waitingConfirmationCents += paymentAmounts.waitingCents;
+    notPaidCents += Math.max(0, obligationCents - paymentAmounts.recordedCents);
     outstandingCentsTotal += outstandingCents(p);
     awaitingClearanceTotal += awaitingClearanceCents(p);
     if (p.obligationStatus === "OVERDUE") overdueCentsTotal += outstandingCents(p);
@@ -479,10 +485,10 @@ export async function getDashboardData(user: AuthUser, filters: ReportFilters) {
       payableCount: payables.length,
       paidCount: payables.filter((p) => p.paidCents > 0).length,
       verifiedCount: payables.filter(
-        (p) => p.hasAmount && p.totalAmountCents > 0 && p.paidCents > 0 && awaitingClearanceCents(p) === 0,
+        (p) => p.paidCents > 0 && dashboardPaymentAmounts(p).waitingCents === 0,
       ).length,
       awaitingCount: payables.filter(
-        (p) => p.paidCents > 0 && p.hasAmount && (p.totalAmountCents <= 0 || awaitingClearanceCents(p) > 0),
+        (p) => p.paidCents > 0 && dashboardPaymentAmounts(p).waitingCents > 0,
       ).length,
       overdueCount: overdueRows.length,
     },
