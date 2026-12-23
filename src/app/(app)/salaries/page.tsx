@@ -13,6 +13,7 @@ import { ManualSalaryModal, type EditableSalaryRecord } from "@/components/salar
 import { ChargebackModal, type ChargebackEmployeeOption } from "@/components/chargeback-modal";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
+import { salaryBreakdownDifferenceCents } from "@/lib/salary-difference";
 import { formatDate, MONTH_NAMES, toDateInput } from "@/lib/dates";
 import { currentSalaryTerm, salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
 import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
@@ -603,17 +604,18 @@ export default function SalariesPage() {
                   </Th>
                 )}
                 <Th>Employee</Th>
-                <Th align="right">Rate</Th>
+                <Th align="right" className="bg-info/10 text-foreground">Rate</Th>
                 <Th>Store</Th>
                 <Th>Pay period</Th>
-                <Th align="right">Hours</Th>
-                <Th align="right">Regular</Th>
-                <Th align="right">Overtime</Th>
-                <Th align="right">Bonus</Th>
-                <Th align="right">Commission</Th>
-                <Th align="right">Chargeback</Th>
-                <Th align="right">Deductions</Th>
-                <Th align="right">Net payable</Th>
+                <Th align="right" className="bg-info/10 text-foreground">Hours</Th>
+                <Th align="right" className="bg-info/10 text-foreground">Regular</Th>
+                <Th align="right" className="bg-info/10 text-foreground">Overtime</Th>
+                <Th align="right" className="bg-info/10 text-foreground">Bonus</Th>
+                <Th align="right" className="bg-info/10 text-foreground">Commission</Th>
+                <Th align="right" className="bg-warning/10 text-foreground">Chargeback</Th>
+                <Th align="right" className="bg-warning/10 text-foreground">Deductions</Th>
+                <Th align="right" className="bg-success/10 text-foreground">Net payable</Th>
+                <Th align="right" className="bg-warning/10 text-foreground">Difference</Th>
                 <Th>Due</Th>
                 <Th>Method</Th>
                 <Th>Payment</Th>
@@ -624,6 +626,7 @@ export default function SalariesPage() {
             {data && data.records.length > 0 && (
               <tbody>
                 {data.records.map((row) => {
+                const differenceCents = salaryBreakdownDifferenceCents(row);
                 const unpaidParts = row.status !== "CANCELLED" ? unpaidSalaryPayables(row) : [];
                 const unpaid = unpaidParts.length > 0;
                 const paymentStatus = row.status === "CANCELLED"
@@ -671,7 +674,7 @@ export default function SalariesPage() {
                       </Td>
                     )}
                     <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
-                    <Td align="right" className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                    <Td align="right" className="whitespace-nowrap bg-info/5 text-xs tabular-nums text-muted-foreground">
                       {row.employee.salaryType === "HOURLY"
                         ? row.employee.hourlyRateCents === null ? "—" : `${formatCents(row.employee.hourlyRateCents)}/hr`
                         : row.employee.fixedSalaryCents === null ? "—" : `${formatCents(row.employee.fixedSalaryCents)}/mo`}
@@ -694,7 +697,7 @@ export default function SalariesPage() {
                     <Td className="whitespace-nowrap text-xs text-muted-foreground">
                       {salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)}
                     </Td>
-                    <Td align="right">
+                    <Td align="right" className="bg-info/5">
                       <InlineEdit
                         value={row.workingHours === null ? "" : String(row.workingHours)}
                         displayValue={row.workingHours === null ? "—" : row.workingHours.toFixed(2)}
@@ -705,19 +708,26 @@ export default function SalariesPage() {
                         inputMode="decimal"
                       />
                     </Td>
-                    <Td align="right">{amountCell("regularCents", row.regularCents)}</Td>
-                    <Td align="right">{amountCell("overtimeCents", row.overtimeCents)}</Td>
-                    <Td align="right">{amountCell("bonusCents", row.bonusCents)}</Td>
-                    <Td align="right">{amountCell("commissionCents", row.commissionCents)}</Td>
-                    <Td align="right">{amountCell("chargebackCents", row.chargebackCents)}</Td>
-                    <Td align="right">{amountCell("deductionsCents", row.deductionsCents)}</Td>
-                    <Td align="right" className="font-medium">
+                    <Td align="right" className="bg-info/5">{amountCell("regularCents", row.regularCents)}</Td>
+                    <Td align="right" className="bg-info/5">{amountCell("overtimeCents", row.overtimeCents)}</Td>
+                    <Td align="right" className="bg-info/5">{amountCell("bonusCents", row.bonusCents)}</Td>
+                    <Td align="right" className="bg-info/5">{amountCell("commissionCents", row.commissionCents)}</Td>
+                    <Td align="right" className="bg-warning/5">{amountCell("chargebackCents", row.chargebackCents)}</Td>
+                    <Td align="right" className="bg-warning/5">{amountCell("deductionsCents", row.deductionsCents)}</Td>
+                    <Td align="right" className="bg-success/5 font-medium">
                       <div>{row.isDraft && row.netSalaryCents === 0 ? "—" : formatCents(row.netSalaryCents)}</div>
                       {!row.isDraft && row.cashSplitCents && row.bankSplitCents ? (
                         <div className="mt-0.5 whitespace-nowrap text-[11px] font-normal tabular-nums text-muted-foreground">
                           {formatCents(row.cashSplitCents)} Cash · {formatCents(row.bankSplitCents)} {PAYMENT_METHOD_LABELS[row.bankSplitMethod ?? "ZELLE"] ?? row.bankSplitMethod ?? "Zelle"}
                         </div>
                       ) : null}
+                    </Td>
+                    <Td align="right" className={differenceCents !== null && differenceCents !== 0
+                      ? "whitespace-nowrap bg-warning/5 font-medium tabular-nums text-foreground"
+                      : "whitespace-nowrap bg-muted/30 tabular-nums text-muted-foreground"}>
+                      <span title="Calculated pay components minus net payable">
+                        {differenceCents === null ? "—" : formatCents(differenceCents)}
+                      </span>
                     </Td>
                     <Td className="whitespace-nowrap">
                       <InlineEdit

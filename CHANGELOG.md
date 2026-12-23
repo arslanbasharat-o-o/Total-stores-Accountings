@@ -6,6 +6,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 - Migrate the styling pipeline to Tailwind CSS 4 while keeping the existing theme and utility configuration.
 - Classify payments against zero-value payables by their actual confirmation state in the dashboard.
+- Show salary breakdown differences and color-code pay columns on Salaries.
 
 ## [1.5.15] - 2026-12-18
 
