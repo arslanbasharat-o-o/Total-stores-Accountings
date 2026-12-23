@@ -66,6 +66,7 @@ export const TABLE_COLUMN_CATALOG: TableColumnGroup[] = [
       { id: "Chargeback", label: "Chargeback" },
       { id: "Deductions", label: "Deductions" },
       { id: "Net payable", label: "Net payable" },
+      { id: "Difference", label: "Difference" },
       { id: "Due", label: "Due" },
       { id: "Payment", label: "Payment" },
       { id: "Bank match", label: "Bank match" },

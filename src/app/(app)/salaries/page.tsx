@@ -13,10 +13,12 @@ import { ManualSalaryModal, type EditableSalaryRecord } from "@/components/salar
 import { ChargebackModal, type ChargebackEmployeeOption } from "@/components/chargeback-modal";
 import { api, downloadFile, formatApiError, queryString } from "@/lib/client";
 import { formatCents, parseAmountToCents } from "@/lib/money";
+import { salaryBreakdownDifferenceCents } from "@/lib/salary-difference";
 import { formatDate, MONTH_NAMES, toDateInput } from "@/lib/dates";
 import { currentSalaryTerm, salaryPeriodLabel, type SalaryPeriodIndex } from "@/lib/salary-periods";
+import { SalaryColumnFilter } from "@/components/salary-column-filter";
 import { PAYMENT_METHOD_LABELS, PERMISSIONS } from "@/lib/constants";
-import { hasPermission, hasSalaryPermission } from "@/lib/auth/access";
+import { canViewColumn, hasPermission, hasSalaryPermission } from "@/lib/auth/access";
 import { useApp } from "@/components/providers";
 import { OptionalPeriodPicker, PeriodPicker } from "@/components/period-picker";
 import {
@@ -58,6 +60,7 @@ interface SalaryPayablePart {
   totalAmountCents: number;
   paidCents: number;
   verifiedCents: number;
+  recordedMethods?: string[];
 }
 
 interface SalaryRecord extends EditableSalaryRecord {
@@ -161,6 +164,7 @@ export default function SalariesPage() {
   const [status, setStatus] = React.useState("");
   const [periodIndex, setPeriodIndex] = React.useState<number | "">("");
   const [search, setSearch] = React.useState("");
+  const [columnFilters, setColumnFilters] = React.useState<Record<string, string[]>>({});
   const [stores, setStores] = React.useState<StoreFilterOption[]>([]);
   const [chargebackOpen, setChargebackOpen] = React.useState(false);
   const [chargebackEmployees, setChargebackEmployees] = React.useState<ChargebackEmployeeOption[]>([]);
@@ -179,6 +183,7 @@ export default function SalariesPage() {
   const canChargeback = hasSalaryPermission(user, "chargeback") || hasPermission(user, PERMISSIONS.PAYABLE_EDIT);
   const canManageEmployees = hasPermission(user, PERMISSIONS.EMPLOYEE_MANAGE);
   const canPay = hasPermission(user, PERMISSIONS.PAYMENT_CREATE);
+  const canViewDifference = canViewColumn(user, "salaries", "Difference");
 
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -211,8 +216,39 @@ export default function SalariesPage() {
     setStoreState(params.get("storeState") ?? "");
     setStoreId(params.get("storeId") ?? "");
     setStatus(params.get("status") ?? "");
+    try {
+      const savedColumnFilters = JSON.parse(params.get("columnFilters") ?? "{}") as Record<string, unknown>;
+      setColumnFilters(Object.fromEntries(Object.entries(savedColumnFilters).filter(([, values]) => Array.isArray(values) && values.every((value) => typeof value === "string")) as [string, string[]][]));
+    } catch {
+      setColumnFilters({});
+    }
     setFiltersReady(true);
   }, []);
+
+  React.useEffect(() => {
+    if (!filtersReady) return;
+    const params = new URLSearchParams();
+    const values: Record<string, string | number> = {
+      search,
+      storeState,
+      storeId,
+      status,
+      year: year || "",
+      month: month || "",
+      from: dateFrom,
+      to: dateTo,
+      periodIndex: periodIndex || "",
+    };
+    for (const [key, value] of Object.entries(values)) {
+      if (value !== "") params.set(key, String(value));
+    }
+    if (!year && !dateFrom && !dateTo) params.set("all", "1");
+    const activeColumnFilters = columnFilters;
+    if (Object.keys(activeColumnFilters).length) params.set("columnFilters", JSON.stringify(activeColumnFilters));
+    const query = params.toString();
+    const nextUrl = query ? `/salaries?${query}` : "/salaries";
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) window.history.replaceState(null, "", nextUrl);
+  }, [filtersReady, search, storeState, storeId, status, year, month, dateFrom, dateTo, periodIndex, columnFilters]);
 
   React.useEffect(() => {
     if (!companyId) return;
@@ -277,6 +313,8 @@ export default function SalariesPage() {
       storeId ||
       status ||
       dateFrom ||
+      dateTo ||
+      Object.keys(columnFilters).length > 0 ||
       year !== defaultTerm.year ||
       month !== defaultTerm.month ||
       periodIndex !== defaultTerm.periodIndex,
@@ -292,6 +330,7 @@ export default function SalariesPage() {
     setMonth(term.month);
     setDateFrom("");
     setDateTo("");
+    setColumnFilters({});
   };
 
   const salaryRowEditable = (row: SalaryRecord) =>
@@ -310,6 +349,72 @@ export default function SalariesPage() {
     const parts = row.payables && row.payables.length > 0 ? row.payables : row.payable ? [row.payable] : [];
     return parts.filter(
       (item) => item.paidCents < item.totalAmountCents && item.paymentStatus !== "REVERSED" && item.verifiedCents === 0,
+    );
+  };
+
+  const recordedMethods = (row: SalaryRecord) => [...new Set(
+    (row.payables ?? (row.payable ? [row.payable] : [])).flatMap((part) => part.recordedMethods ?? []),
+  )];
+  const methodDisplay = (row: SalaryRecord) => {
+    const paidMethods = recordedMethods(row);
+    if (paidMethods.length) return paidMethods.map((method) => PAYMENT_METHOD_LABELS[method] ?? method).join(" + ");
+    if (row.cashSplitCents && row.bankSplitCents) {
+      return `Cash + ${PAYMENT_METHOD_LABELS[row.bankSplitMethod ?? "ZELLE"] ?? row.bankSplitMethod ?? "Zelle"}`;
+    }
+    const preferred = row.payables?.find((part) => part.preferredMethod)?.preferredMethod ?? row.payable?.preferredMethod;
+    const method = preferred ?? row.employee.paymentMethod;
+    return method ? PAYMENT_METHOD_LABELS[method] ?? method : "—";
+  };
+  const columnValue = (row: SalaryRecord, column: string) => {
+    const store = effectiveRowStore(row);
+    const paidMethods = recordedMethods(row);
+    const preferred = row.payables?.find((part) => part.preferredMethod)?.preferredMethod ?? row.payable?.preferredMethod ?? row.employee.paymentMethod;
+    const paymentStatus = row.status === "CANCELLED"
+      ? "CANCELLED"
+      : row.payable?.paymentStatus ?? (row.status === "PAID" ? "PAID" : "UNPAID");
+    const values: Record<string, string> = {
+      Employee: row.employee.name,
+      Rate: row.employee.salaryType === "HOURLY"
+        ? row.employee.hourlyRateCents === null ? "—" : `${formatCents(row.employee.hourlyRateCents)}/hr`
+        : row.employee.fixedSalaryCents === null ? "—" : `${formatCents(row.employee.fixedSalaryCents)}/mo`,
+      Store: store?.name ?? "Unassigned",
+      "Pay period": salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex),
+      Hours: row.workingHours === null ? "—" : row.workingHours.toFixed(2),
+      Regular: row.regularCents === null ? "—" : formatCents(row.regularCents),
+      Overtime: row.overtimeCents === null ? "—" : formatCents(row.overtimeCents),
+      Bonus: row.bonusCents === null ? "—" : formatCents(row.bonusCents),
+      Commission: row.commissionCents === null ? "—" : formatCents(row.commissionCents),
+      Chargeback: row.chargebackCents === null ? "—" : formatCents(row.chargebackCents),
+      Deductions: row.deductionsCents === null ? "—" : formatCents(row.deductionsCents),
+      "Net payable": row.isDraft && row.netSalaryCents === 0 ? "—" : formatCents(row.netSalaryCents),
+      Difference: canViewDifference
+        ? (salaryBreakdownDifferenceCents(row) === null ? "—" : formatCents(salaryBreakdownDifferenceCents(row)!))
+        : "—",
+      Due: formatDate(row.dueDate),
+      Method: methodDisplay(row),
+      Payment: paymentStatus,
+      "Bank match": row.payable ? row.payable.bankStatus : "—",
+    };
+    return values[column] ?? "—";
+  };
+  const filterableColumns = ["Employee", "Rate", "Store", "Pay period", "Hours", "Regular", "Overtime", "Bonus", "Commission", "Chargeback", "Deductions", "Net payable", "Difference", "Due", "Method", "Payment", "Bank match"];
+  const visibleRecords = (data?.records ?? []).filter((row) => filterableColumns.every((column) => {
+    const selected = columnFilters[column];
+    return selected === undefined || selected.includes(columnValue(row, column));
+  }));
+  const filteredHeader = (label: string) => {
+    const selected = columnFilters[label];
+    const values = [...new Set((data?.records ?? []).map((row) => columnValue(row, label)))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    return (
+      <span className="inline-flex items-center gap-1">
+        <span>{label}</span>
+        <SalaryColumnFilter label={label} values={values} selected={selected} onChange={(next) => setColumnFilters((current) => {
+          const updated = { ...current };
+          if (next === undefined) delete updated[label];
+          else updated[label] = next;
+          return updated;
+        })} />
+      </span>
     );
   };
 
@@ -518,7 +623,7 @@ export default function SalariesPage() {
             tableKey="salaries"
             className="min-w-[1320px]"
             empty={
-              !data || data.records.length === 0 ? (
+              visibleRecords.length === 0 ? (
                 <EmptyState
                   title={hasFilters ? "No salary records match these filters" : "No salary records"}
                   action={
@@ -602,28 +707,30 @@ export default function SalariesPage() {
                     />
                   </Th>
                 )}
-                <Th>Employee</Th>
-                <Th align="right">Rate</Th>
-                <Th>Store</Th>
-                <Th>Pay period</Th>
-                <Th align="right">Hours</Th>
-                <Th align="right">Regular</Th>
-                <Th align="right">Overtime</Th>
-                <Th align="right">Bonus</Th>
-                <Th align="right">Commission</Th>
-                <Th align="right">Chargeback</Th>
-                <Th align="right">Deductions</Th>
-                <Th align="right">Net payable</Th>
-                <Th>Due</Th>
-                <Th>Method</Th>
-                <Th>Payment</Th>
-                <Th>Bank match</Th>
+                <Th>{filteredHeader("Employee")}</Th>
+                <Th align="right" className="bg-info/10 text-foreground">{filteredHeader("Rate")}</Th>
+                <Th>{filteredHeader("Store")}</Th>
+                <Th>{filteredHeader("Pay period")}</Th>
+                <Th align="right" className="bg-info/10 text-foreground">{filteredHeader("Hours")}</Th>
+                <Th align="right" className="bg-info/10 text-foreground">{filteredHeader("Regular")}</Th>
+                <Th align="right" className="bg-info/10 text-foreground">{filteredHeader("Overtime")}</Th>
+                <Th align="right" className="bg-info/10 text-foreground">{filteredHeader("Bonus")}</Th>
+                <Th align="right" className="bg-info/10 text-foreground">{filteredHeader("Commission")}</Th>
+                <Th align="right" className="bg-warning/10 text-foreground">{filteredHeader("Chargeback")}</Th>
+                <Th align="right" className="bg-warning/10 text-foreground">{filteredHeader("Deductions")}</Th>
+                <Th align="right" className="bg-success/10 text-foreground">{filteredHeader("Net payable")}</Th>
+                <Th align="right" className="bg-warning/10 text-foreground">{filteredHeader("Difference")}</Th>
+                <Th>{filteredHeader("Due")}</Th>
+                <Th>{filteredHeader("Method")}</Th>
+                <Th>{filteredHeader("Payment")}</Th>
+                <Th>{filteredHeader("Bank match")}</Th>
                 {(canPay || canEdit) && <Th align="right" className="w-16">Actions</Th>}
               </tr>
             </thead>
-            {data && data.records.length > 0 && (
+            {visibleRecords.length > 0 && (
               <tbody>
-                {data.records.map((row) => {
+                {visibleRecords.map((row) => {
+                const differenceCents = canViewDifference ? salaryBreakdownDifferenceCents(row) : null;
                 const unpaidParts = row.status !== "CANCELLED" ? unpaidSalaryPayables(row) : [];
                 const unpaid = unpaidParts.length > 0;
                 const paymentStatus = row.status === "CANCELLED"
@@ -651,7 +758,7 @@ export default function SalariesPage() {
                 const isSplit = Boolean(!row.isDraft && row.cashSplitCents && row.bankSplitCents);
                 const currentMethod = row.isDraft
                   ? (draftMethodOverrides[row.id] ?? row.employee.paymentMethod ?? "")
-                  : (row.payable?.preferredMethod ?? row.employee.paymentMethod ?? "");
+                  : (row.payables?.find((part) => part.preferredMethod)?.preferredMethod ?? row.payable?.preferredMethod ?? row.employee.paymentMethod ?? "");
                 const methodEditable = editable && (!row.payable || row.payable.paidCents === 0) && !isSplit;
                 const splitLabel = isSplit
                   ? `Cash + ${PAYMENT_METHOD_LABELS[row.bankSplitMethod ?? "ZELLE"] ?? row.bankSplitMethod ?? "Zelle"}`
@@ -671,7 +778,7 @@ export default function SalariesPage() {
                       </Td>
                     )}
                     <Td className="whitespace-nowrap font-medium text-foreground">{row.employee.name}</Td>
-                    <Td align="right" className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                    <Td align="right" className="whitespace-nowrap bg-info/5 text-xs tabular-nums text-muted-foreground">
                       {row.employee.salaryType === "HOURLY"
                         ? row.employee.hourlyRateCents === null ? "—" : `${formatCents(row.employee.hourlyRateCents)}/hr`
                         : row.employee.fixedSalaryCents === null ? "—" : `${formatCents(row.employee.fixedSalaryCents)}/mo`}
@@ -694,7 +801,7 @@ export default function SalariesPage() {
                     <Td className="whitespace-nowrap text-xs text-muted-foreground">
                       {salaryPeriodLabel(row.periodYear, row.periodMonth, row.periodIndex)}
                     </Td>
-                    <Td align="right">
+                    <Td align="right" className="bg-info/5">
                       <InlineEdit
                         value={row.workingHours === null ? "" : String(row.workingHours)}
                         displayValue={row.workingHours === null ? "—" : row.workingHours.toFixed(2)}
@@ -705,19 +812,26 @@ export default function SalariesPage() {
                         inputMode="decimal"
                       />
                     </Td>
-                    <Td align="right">{amountCell("regularCents", row.regularCents)}</Td>
-                    <Td align="right">{amountCell("overtimeCents", row.overtimeCents)}</Td>
-                    <Td align="right">{amountCell("bonusCents", row.bonusCents)}</Td>
-                    <Td align="right">{amountCell("commissionCents", row.commissionCents)}</Td>
-                    <Td align="right">{amountCell("chargebackCents", row.chargebackCents)}</Td>
-                    <Td align="right">{amountCell("deductionsCents", row.deductionsCents)}</Td>
-                    <Td align="right" className="font-medium">
+                    <Td align="right" className="bg-info/5">{amountCell("regularCents", row.regularCents)}</Td>
+                    <Td align="right" className="bg-info/5">{amountCell("overtimeCents", row.overtimeCents)}</Td>
+                    <Td align="right" className="bg-info/5">{amountCell("bonusCents", row.bonusCents)}</Td>
+                    <Td align="right" className="bg-info/5">{amountCell("commissionCents", row.commissionCents)}</Td>
+                    <Td align="right" className="bg-warning/5">{amountCell("chargebackCents", row.chargebackCents)}</Td>
+                    <Td align="right" className="bg-warning/5">{amountCell("deductionsCents", row.deductionsCents)}</Td>
+                    <Td align="right" className="bg-success/5 font-medium">
                       <div>{row.isDraft && row.netSalaryCents === 0 ? "—" : formatCents(row.netSalaryCents)}</div>
                       {!row.isDraft && row.cashSplitCents && row.bankSplitCents ? (
                         <div className="mt-0.5 whitespace-nowrap text-[11px] font-normal tabular-nums text-muted-foreground">
                           {formatCents(row.cashSplitCents)} Cash · {formatCents(row.bankSplitCents)} {PAYMENT_METHOD_LABELS[row.bankSplitMethod ?? "ZELLE"] ?? row.bankSplitMethod ?? "Zelle"}
                         </div>
                       ) : null}
+                    </Td>
+                    <Td align="right" className={differenceCents !== null && differenceCents !== 0
+                      ? "whitespace-nowrap bg-warning/5 font-medium tabular-nums text-foreground"
+                      : "whitespace-nowrap bg-muted/30 tabular-nums text-muted-foreground"}>
+                      <span title="Calculated pay components minus net payable">
+                        {differenceCents === null ? "—" : formatCents(differenceCents)}
+                      </span>
                     </Td>
                     <Td className="whitespace-nowrap">
                       <InlineEdit
@@ -747,9 +861,7 @@ export default function SalariesPage() {
                           ))}
                         </select>
                       ) : (
-                        <span className="text-xs text-muted-foreground">
-                          {currentMethod ? (PAYMENT_METHOD_LABELS[currentMethod] ?? currentMethod) : "—"}
-                        </span>
+                        <span className="text-xs text-muted-foreground">{methodDisplay(row)}</span>
                       )}
                     </Td>
                     <Td>

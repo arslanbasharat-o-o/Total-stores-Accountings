@@ -15,6 +15,7 @@ const properCapitalization = new Set([
   "API",
   "America",
   "Chicago",
+  "CodeQL",
   "CSV",
   "Docker",
   "Drop",

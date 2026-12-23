@@ -214,6 +214,10 @@ export async function listSalaryRecords(
           paidCents: true,
           verifiedCents: true,
           cashVerifiedCents: true,
+          allocations: {
+            where: { payment: { state: { notIn: ["REVERSED", "FAILED"] } } },
+            select: { payment: { select: { method: true } } },
+          },
         },
       },
       splitPayables: {
@@ -228,6 +232,10 @@ export async function listSalaryRecords(
           paidCents: true,
           verifiedCents: true,
           cashVerifiedCents: true,
+          allocations: {
+            where: { payment: { state: { notIn: ["REVERSED", "FAILED"] } } },
+            select: { payment: { select: { method: true } } },
+          },
         },
         orderBy: { createdAt: "asc" },
       },
@@ -256,7 +264,15 @@ export async function listSalaryRecords(
     const payablesList = [
       ...(record.payable && !record.payable.cancelledAt ? [record.payable] : []),
       ...splitPayables,
-    ];
+    ].map(({ allocations, ...payable }) => ({
+      ...payable,
+      recordedMethods: [...new Set(allocations.map(({ payment }) => payment.method))],
+    })).map((payable) => ({
+      ...payable,
+      bankStatus: payable.recordedMethods.length > 0 && payable.recordedMethods.every((method) => method === "CASH")
+        ? (payable.cashVerifiedCents >= payable.totalAmountCents ? "CASH_EVIDENCE_VERIFIED" : "CASH_RECORDED")
+        : payable.bankStatus,
+    }));
     const payableSummary = payablesList.length > 1
       ? (() => {
           const totalAmountCents = payablesList.reduce((sum, item) => sum + item.totalAmountCents, 0);
@@ -270,7 +286,10 @@ export async function listSalaryRecords(
               : paidCents > 0
                 ? "PARTIALLY_PAID"
                 : "UNPAID";
-          const bankStatus = payablesList.every((item) => item.bankStatus === "RECONCILED")
+          const allCash = payablesList.every((item) => item.recordedMethods.length > 0 && item.recordedMethods.every((method) => method === "CASH"));
+          const bankStatus = allCash
+            ? (cashVerifiedCents >= totalAmountCents ? "CASH_EVIDENCE_VERIFIED" : "CASH_RECORDED")
+            : payablesList.every((item) => item.bankStatus === "RECONCILED")
             ? "RECONCILED"
             : payablesList.some((item) => item.bankStatus === "RECONCILED" || item.bankStatus === "PARTIALLY_RECONCILED")
               ? "PARTIALLY_RECONCILED"
@@ -285,9 +304,10 @@ export async function listSalaryRecords(
             paidCents,
             verifiedCents,
             cashVerifiedCents,
+            recordedMethods: [...new Set(payablesList.flatMap((item) => item.recordedMethods))],
           };
         })()
-      : record.payable;
+      : payablesList[0] ?? null;
     return {
       ...record,
       payable: payableSummary,
