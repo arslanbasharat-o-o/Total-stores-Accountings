@@ -211,10 +211,11 @@ export function PaymentForm({
   };
 
   const chosen = payables.filter((p) => selected[p.id] !== undefined);
+  const salaryOnly = chosen.length > 0 && chosen.every((row) => row.categoryCode === "SALARIES");
   const matchedStore = chosen.length && chosen.every((row) => row.storeId === chosen[0].storeId) ? chosen[0].storeId : "";
   const selectedStore = expenseMode ? storeId : (storeId || matchedStore);
   const enterDetails = canEditDetails && Object.values(details).some((value) => value.trim());
-  const selectableAccounts = accounts.filter((account) => !account.storeId ||
+  const selectableAccounts = accounts.filter((account) => salaryOnly || !account.storeId ||
     (expenseMode ? account.storeId === storeId : chosen.length ? chosen.every((bill) => bill.storeId === account.storeId) : !selectedStore || account.storeId === selectedStore));
   const totalCents = chosen.reduce((sum, row) => {
     try {
@@ -431,10 +432,10 @@ export function PaymentForm({
               <p className="rounded-lg border border-border p-4 text-sm text-muted-foreground">Loading selected expenses…</p>
             ) : (
               <div className="rounded-lg border border-border">
-                <Table className="min-w-[620px]">
+                <Table className={salaryOnly ? "min-w-[440px]" : "min-w-[620px]"}>
                   <thead className="bg-muted/40 text-xs font-medium text-muted-foreground">
                     <tr>
-                      <Th className="px-3 py-2">Store</Th>
+                      {!salaryOnly && <Th className="px-3 py-2">Store</Th>}
                       <Th className="px-3 py-2">Period</Th>
                       <Th className="px-3 py-2">Expense</Th>
                       <Th align="right" className="px-3 py-2">Pay now</Th>
@@ -443,7 +444,7 @@ export function PaymentForm({
                   <tbody>
                     {payables.filter((row) => preselectedPayableIds.includes(row.id)).map((row) => (
                       <tr key={row.id} className="border-t border-border/70">
-                        <Td className="px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</Td>
+                        {!salaryOnly && <Td className="px-3 py-2 text-xs font-medium text-foreground">{row.storeName}</Td>}
                         <Td className="px-3 py-2 text-xs text-muted-foreground">{row.billingPeriod}</Td>
                         <Td className="px-3 py-2 text-xs text-muted-foreground">
                           {row.description}
@@ -468,7 +469,7 @@ export function PaymentForm({
             )}
           </div>
         )}
-        {(canEditDetails || expenseMode) && (
+        {(canEditDetails || expenseMode) && !salaryOnly && (
           <StorePaymentDetailsForm
             stores={stores}
             storeId={selectedStore}

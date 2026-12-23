@@ -5,6 +5,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 ## [Unreleased]
 
 - Migrate the styling pipeline to Tailwind CSS 4 while keeping the existing theme and utility configuration.
+- Keep salary payment dialogs focused on salary amount and payment choice, and allow any authorized company bank account for salary payments.
 - Show recorded salary payment methods, preserve salary filters across refreshes, and add per-column value filters.
 - Classify payments against zero-value payables by their actual confirmation state in the dashboard.
 - Show salary breakdown differences and color-code pay columns on Salaries.

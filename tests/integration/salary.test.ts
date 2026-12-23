@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { PERMISSIONS } from "@/lib/constants";
 import { parseSpreadsheet } from "@/server/import/tabular";
-import { approvePayment, recordPayment } from "@/server/services/payments";
+import { approvePayment, recordPayment, updatePayment } from "@/server/services/payments";
 import { getPayableDetail, listPayables } from "@/server/services/payablesQuery";
 import { createEmployee, updateEmployee } from "@/server/services/masterData";
 import {
@@ -905,6 +905,53 @@ describe("Salary import — creates salary obligations", () => {
         paymentMethod: "CASH",
       }),
     ).rejects.toThrow("Paid or bank-confirmed salary payment methods cannot be changed");
+  });
+
+  it("allows salary payments to use any authorized company bank account", async () => {
+    const employee = await seedEmployee();
+    const created = await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [{
+        employeeId: employee.id,
+        storeId: fixture.storeA.id,
+        periodYear: 2026,
+        periodMonth: 12,
+        periodIndex: 1,
+        netSalaryCents: 100_000,
+        paymentMethod: "ACH",
+      }],
+    });
+    const salary = (await listSalaryRecords(adminAuth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 12,
+      periodIndex: 1,
+    })).find((row) => row.id === created.records[0].id)!;
+    const payableId = salary.payable!.id;
+    const storeBAccount = await prisma.bankAccount.create({
+      data: {
+        companyId: fixture.companyId,
+        storeId: fixture.storeB.id,
+        institution: "Second Test Bank",
+        nickname: "Store B Operating",
+        type: "CHECKING",
+        maskedNumber: "••••7373",
+        last4: "7373",
+      },
+    });
+
+    const payment = await recordPayment(adminAuth, {
+      payableIds: [payableId],
+      paymentDate: new Date(2026, 11, 16),
+      method: "ACH",
+      bankAccountId: storeBAccount.id,
+      allocations: [{ payableId, amountCents: 100_000 }],
+    });
+    expect(payment.bankAccountId).toBe(storeBAccount.id);
+
+    await updatePayment(adminAuth, payment.id, { bankAccountId: fixture.bankAccountId });
+    expect((await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).bankAccountId)
+      .toBe(fixture.bankAccountId);
   });
 
   it("allows payment.create with salary.view to view open salary payables while hiding denied categories", async () => {

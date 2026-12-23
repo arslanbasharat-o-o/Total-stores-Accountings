@@ -86,7 +86,8 @@ export async function recordPayment(user: AuthUser, input: RecordPaymentInput, t
     if (account.companyId !== companyIds[0]) throw new ApiError(400, "Bank account belongs to a different company", "wrong_company");
     assertBankAccountAccess(user, account);
     if (!account.active) throw new ApiError(409, "Choose an active bank account", "inactive_account");
-    if (account.storeId && payables.some((payable) => payable.storeId !== account.storeId)) {
+    const salaryOnly = payables.every((payable) => payable.source === "SALARY");
+    if (!salaryOnly && account.storeId && payables.some((payable) => payable.storeId !== account.storeId)) {
       throw new ApiError(400, "Choose a bank account assigned to these bills or a shared account", "wrong_store_account");
     }
   }
@@ -683,6 +684,7 @@ export async function updatePayment(
               select: {
                 companyId: true,
                 storeId: true,
+                source: true,
                 cancelledAt: true,
                 hasAmount: true,
                 totalAmountCents: true,
@@ -775,7 +777,8 @@ export async function updatePayment(
         throw new ApiError(409, "Choose an active bank account", "inactive_account");
       }
       const editedPayables = nextAllocations ? nextPayables : current.allocations.map((allocation) => allocation.payable);
-      if (account.storeId && editedPayables.some((payable) => payable.storeId !== account.storeId)) {
+      const salaryOnly = editedPayables.length > 0 && editedPayables.every((payable) => payable.source === "SALARY");
+      if (!salaryOnly && account.storeId && editedPayables.some((payable) => payable.storeId !== account.storeId)) {
         throw new ApiError(400, "Choose a bank account assigned to these bills or a shared account", "wrong_store_account");
       }
     }
