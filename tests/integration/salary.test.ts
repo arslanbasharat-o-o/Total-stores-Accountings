@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { PERMISSIONS } from "@/lib/constants";
 import { parseSpreadsheet } from "@/server/import/tabular";
-import { approvePayment, recordPayment, updatePayment } from "@/server/services/payments";
+import { approvePayment, recordPayment, updatePayment, verifyCashPayment } from "@/server/services/payments";
 import { getPayableDetail, listPayables } from "@/server/services/payablesQuery";
 import { createEmployee, updateEmployee } from "@/server/services/masterData";
 import {
@@ -952,6 +952,54 @@ describe("Salary import — creates salary obligations", () => {
     await updatePayment(adminAuth, payment.id, { bankAccountId: fixture.bankAccountId });
     expect((await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).bankAccountId)
       .toBe(fixture.bankAccountId);
+  });
+
+  it("shows cash salaries as recorded until cash evidence is verified", async () => {
+    const employee = await seedEmployee();
+    const created = await createManualSalaries(adminAuth, {
+      companyId: fixture.companyId,
+      items: [{
+        employeeId: employee.id,
+        storeId: fixture.storeA.id,
+        periodYear: 2026,
+        periodMonth: 12,
+        periodIndex: 1,
+        netSalaryCents: 125_000,
+        paymentMethod: "CASH",
+      }],
+    });
+    const salaryId = created.records[0].id;
+    const [salary] = await listSalaryRecords(adminAuth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 12,
+      periodIndex: 1,
+    });
+    const payableId = salary.payable!.id;
+    const payment = await recordPayment(adminAuth, {
+      payableIds: [payableId],
+      paymentDate: new Date(2026, 11, 16),
+      method: "CASH",
+      allocations: [{ payableId, amountCents: 125_000 }],
+    });
+    await approvePayment(adminAuth, payment.id);
+
+    let result = (await listSalaryRecords(adminAuth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 12,
+      periodIndex: 1,
+    })).find((row) => row.id === salaryId)!;
+    expect(result.payable).toMatchObject({ paymentStatus: "PAID", bankStatus: "CASH_RECORDED" });
+
+    await verifyCashPayment(adminAuth, payment.id, "Cash salary payment confirmed by manager");
+    result = (await listSalaryRecords(adminAuth, {
+      companyId: fixture.companyId,
+      year: 2026,
+      month: 12,
+      periodIndex: 1,
+    })).find((row) => row.id === salaryId)!;
+    expect(result.payable).toMatchObject({ paymentStatus: "PAID", bankStatus: "CASH_EVIDENCE_VERIFIED" });
   });
 
   it("allows payment.create with salary.view to view open salary payables while hiding denied categories", async () => {

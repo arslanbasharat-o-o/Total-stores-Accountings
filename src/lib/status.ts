@@ -92,6 +92,10 @@ export const STATUS_STYLES: Record<string, { label: string; dot: string }> = {
     label: "Cash confirmed",
     dot: "bg-success",
   },
+  CASH_RECORDED: {
+    label: "Cash recorded",
+    dot: "bg-info",
+  },
   PAYMENT_MISMATCH: {
     label: "Payment mismatch",
     dot: "bg-warning",

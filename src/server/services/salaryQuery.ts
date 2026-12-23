@@ -267,6 +267,11 @@ export async function listSalaryRecords(
     ].map(({ allocations, ...payable }) => ({
       ...payable,
       recordedMethods: [...new Set(allocations.map(({ payment }) => payment.method))],
+    })).map((payable) => ({
+      ...payable,
+      bankStatus: payable.recordedMethods.length > 0 && payable.recordedMethods.every((method) => method === "CASH")
+        ? (payable.cashVerifiedCents >= payable.totalAmountCents ? "CASH_EVIDENCE_VERIFIED" : "CASH_RECORDED")
+        : payable.bankStatus,
     }));
     const payableSummary = payablesList.length > 1
       ? (() => {
@@ -281,7 +286,10 @@ export async function listSalaryRecords(
               : paidCents > 0
                 ? "PARTIALLY_PAID"
                 : "UNPAID";
-          const bankStatus = payablesList.every((item) => item.bankStatus === "RECONCILED")
+          const allCash = payablesList.every((item) => item.recordedMethods.length > 0 && item.recordedMethods.every((method) => method === "CASH"));
+          const bankStatus = allCash
+            ? (cashVerifiedCents >= totalAmountCents ? "CASH_EVIDENCE_VERIFIED" : "CASH_RECORDED")
+            : payablesList.every((item) => item.bankStatus === "RECONCILED")
             ? "RECONCILED"
             : payablesList.some((item) => item.bankStatus === "RECONCILED" || item.bankStatus === "PARTIALLY_RECONCILED")
               ? "PARTIALLY_RECONCILED"
