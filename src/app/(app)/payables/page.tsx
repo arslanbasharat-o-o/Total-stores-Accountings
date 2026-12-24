@@ -952,16 +952,18 @@ function PayablesPageInner() {
                   setRentView("all");
                 }}
               />
-              <StatCard
-                label="Remaining"
-                value={<Money cents={data.totals.outstanding} />}
-                active={status === "UNPAID"}
-                onClick={() => {
-                  const next = status === "UNPAID" ? "" : "UNPAID";
-                  setStatus(next);
-                  setRentView(next ? "unpaid" : "all");
-                }}
-              />
+              {resolvedTabKey !== "RENT" && (
+                <StatCard
+                  label="Remaining"
+                  value={<Money cents={data.totals.outstanding} />}
+                  active={status === "UNPAID"}
+                  onClick={() => {
+                    const next = status === "UNPAID" ? "" : "UNPAID";
+                    setStatus(next);
+                    setRentView(next ? "unpaid" : "all");
+                  }}
+                />
+              )}
             </div>
           ) : null}
 
