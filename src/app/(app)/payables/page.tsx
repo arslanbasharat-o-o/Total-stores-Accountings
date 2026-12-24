@@ -257,6 +257,7 @@ function PayablesPageInner() {
       setDateTo("");
       const upcomingMonth = new Date();
       if (monthly && st === "UPCOMING" && !searchParams.has("all") && !searchParams.has("year") && !searchParams.has("month")) {
+        upcomingMonth.setDate(1);
         upcomingMonth.setMonth(upcomingMonth.getMonth() + 1);
       }
       setYear(Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : monthly && !searchParams.has("all") ? upcomingMonth.getFullYear() : "");
