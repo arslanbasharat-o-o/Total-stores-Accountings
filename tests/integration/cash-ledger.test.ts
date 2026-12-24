@@ -4,6 +4,7 @@ import Papa from "papaparse";
 import { beforeEach, describe, expect, it } from "vitest";
 import { PERMISSIONS } from "@/lib/constants";
 import { prisma } from "@/lib/db";
+import { toDateInput } from "@/lib/dates";
 import {
   getCash,
   saveCash,
@@ -329,7 +330,7 @@ describe("running cash ledger", () => {
     const portal = { token: link.token };
     const report = await saveCash(
       portal,
-      body("2026-12-01", { date: new Date().toISOString().slice(0, 10) }),
+      body("2026-12-01", { date: toDateInput(new Date()) }),
     );
     const bytes = Buffer.concat([
       Buffer.from("89504e470d0a1a0a", "hex"),
