@@ -168,6 +168,7 @@ function PayablesPageInner() {
   const [selectedPayableIds, setSelectedPayableIds] = React.useState<string[]>([]);
   const [filtersReady, setFiltersReady] = React.useState(false);
   const [rentView, setRentView] = React.useState<"upcoming" | "all" | "unpaid" | "paid">("all");
+  const generatedRentPeriods = React.useRef(new Set<string>());
   const [activeTab, setActiveTab] = React.useState<string>("all");
 
   const canDelete = hasPermission(user, PERMISSIONS.PAYABLE_DELETE);
@@ -185,6 +186,7 @@ function PayablesPageInner() {
 
   const urlCategoryCode = searchParams.get("category")?.toUpperCase() ?? "";
   const urlCategoryIdParam = searchParams.get("categoryId") ?? "";
+  const allExpensesScope = searchParams.get("scope") === "all";
   const missingCategory = Boolean(urlCategoryCode && categories.length && !coreCategoryMap.has(urlCategoryCode));
   const resolvedDefaultCategoryId = React.useMemo(() => {
     for (const code of ["RENT", "ELECTRICITY", "INTERNET", "SALARIES"] as const) {
@@ -195,7 +197,7 @@ function PayablesPageInner() {
   }, [coreCategoryMap, categories, user]);
   const urlBoundCategoryId = urlCategoryCode
     ? coreCategoryMap.get(urlCategoryCode)?.id ?? ""
-    : urlCategoryIdParam || resolvedDefaultCategoryId;
+    : urlCategoryIdParam || (allExpensesScope ? "" : resolvedDefaultCategoryId);
   const effectiveCategoryId = categoryId || urlBoundCategoryId;
   const syncedSearchRef = React.useRef<string | null>(null);
   const loadedCategoryRef = React.useRef<string>("");
@@ -206,8 +208,8 @@ function PayablesPageInner() {
     const tab = searchParams.get("tab");
     const catCode = searchParams.get("category")?.toUpperCase();
     const cat = searchParams.get("categoryId");
-    const monthly = ["RENT", "INTERNET", "ELECTRICITY"].includes(catCode ?? (cat ? "" : "RENT"));
-    const st = searchParams.get("status") ?? ((!catCode || catCode === "RENT") && !cat && !searchParams.has("all") && !searchParams.has("year") && !searchParams.has("from") ? "UPCOMING" : "");
+    const monthly = ["RENT", "INTERNET", "ELECTRICITY"].includes(catCode ?? (cat || allExpensesScope ? "" : "RENT"));
+    const st = searchParams.get("status") ?? ((!allExpensesScope && (!catCode || catCode === "RENT")) && !cat && !searchParams.has("all") && !searchParams.has("year") && !searchParams.has("from") ? "UPCOMING" : "");
     const q = searchParams.get("search");
     const ss = searchParams.get("storeState");
     const sid = searchParams.get("storeId");
@@ -228,6 +230,9 @@ function PayablesPageInner() {
       setActiveTab("all");
       nextCategoryId = cat;
       setCategoryId(cat);
+    } else if (allExpensesScope) {
+      setActiveTab("all");
+      setCategoryId("");
     } else {
       setActiveTab("all");
       nextCategoryId = resolvedDefaultCategoryId;
@@ -250,12 +255,17 @@ function PayablesPageInner() {
     } else {
       setDateFrom("");
       setDateTo("");
-      setYear(Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : monthly && !searchParams.has("all") ? new Date().getFullYear() : "");
-      setMonth(Number.isInteger(m) && m >= 1 && m <= 12 ? m : monthly && !searchParams.has("all") ? new Date().getMonth() + 1 : "");
+      const upcomingMonth = new Date();
+      if (monthly && st === "UPCOMING" && !searchParams.has("all") && !searchParams.has("year") && !searchParams.has("month")) {
+        upcomingMonth.setDate(1);
+        upcomingMonth.setMonth(upcomingMonth.getMonth() + 1);
+      }
+      setYear(Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : monthly && !searchParams.has("all") ? upcomingMonth.getFullYear() : "");
+      setMonth(Number.isInteger(m) && m >= 1 && m <= 12 ? m : monthly && !searchParams.has("all") ? upcomingMonth.getMonth() + 1 : "");
     }
     syncedSearchRef.current = rawSearch;
     setFiltersReady(true);
-  }, [searchParams, coreCategoryMap, categories.length, resolvedDefaultCategoryId]);
+  }, [searchParams, coreCategoryMap, categories.length, resolvedDefaultCategoryId, allExpensesScope]);
 
   React.useEffect(() => {
     if (!companyId || !filtersReady || missingCategory || categories.length === 0) return;
@@ -270,6 +280,7 @@ function PayablesPageInner() {
       const coreCode = [...coreCategoryMap.entries()].find(([, category]) => category.id === effectiveCategoryId)?.[0];
       if (coreCode) params.set("category", coreCode);
       else if (effectiveCategoryId) params.set("categoryId", effectiveCategoryId);
+      else if (allExpensesScope) params.set("scope", "all");
     }
     const values: Record<string, string | number> = {
       search,
@@ -302,6 +313,7 @@ function PayablesPageInner() {
     dateFrom,
     dateTo,
     effectiveCategoryId,
+    allExpensesScope,
     month,
     page,
     search,
@@ -333,6 +345,21 @@ function PayablesPageInner() {
     const request = ++requestId.current;
     setLoading(true);
     try {
+      const activeCategory = categories.find((entry) => entry.id === effectiveCategoryId);
+      const rentPeriod = year && month ? `${year}-${month}` : "";
+      if (
+        activeCategory?.code === "RENT" && rentPeriod &&
+        (hasCategoryPermission(user, "RENT", "create") || hasCategoryPermission(user, "RENT", "edit")) &&
+        !generatedRentPeriods.current.has(rentPeriod)
+      ) {
+        generatedRentPeriods.current.add(rentPeriod);
+        try {
+          await api.post("/api/payables/monthly-rent", { companyId, year, month });
+        } catch (err) {
+          generatedRentPeriods.current.delete(rentPeriod);
+          throw err;
+        }
+      }
       const q = queryString({
         companyId,
         storeState,
@@ -360,7 +387,7 @@ function PayablesPageInner() {
     } finally {
       if (request === requestId.current) setLoading(false);
     }
-  }, [filtersReady, missingCategory, activeTab, companyId, categories.length, storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo, page]);
+  }, [filtersReady, missingCategory, activeTab, companyId, categories, user, storeState, storeId, effectiveCategoryId, status, search, year, month, dateFrom, dateTo, page]);
 
   React.useEffect(() => {
     void load();
@@ -886,7 +913,8 @@ function PayablesPageInner() {
           {loading && !data ? (
             <KpiSkeletonStrip count={5} />
           ) : data ? (
-            <div className="ui-kpi-grid mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
+            <div className={`ui-kpi-grid mb-6 grid grid-cols-2 gap-4 ${resolvedTabKey === "RENT" ? "lg:grid-cols-2" : "lg:grid-cols-3 xl:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1"}`}>
+              {resolvedTabKey !== "RENT" && <>
               <StatCard
                 label={`Total ${pageTitle.toLowerCase()}`}
                 value={<Money cents={data.totals.total} />}
@@ -903,6 +931,7 @@ function PayablesPageInner() {
                   setRentView(next ? "paid" : "all");
                 }}
               />
+              </>}
               <StatCard
                 label="Confirmed in bank"
                 value={<Money cents={data.totals.verified} />}

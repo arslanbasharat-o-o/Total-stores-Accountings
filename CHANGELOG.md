@@ -4,6 +4,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Scope dashboard payable links to outstanding or all expense records correctly, generate missing monthly rent records from saved store rent for the selected upcoming period, and remove rent summary cards that duplicate the rent tabs.
 - Migrate the styling pipeline to Tailwind CSS 4 while keeping the existing theme and utility configuration.
 - Keep salary payment dialogs focused on salary amount and payment choice, and allow any authorized company bank account for salary payments.
 - Show cash salary payments as recorded or cash-confirmed instead of unmatched to a bank.

@@ -343,6 +343,7 @@ function AccountingDashboard() {
   };
   const buildPayablesHref = (extra: Record<string, string | undefined> = {}) => {
     const params = new URLSearchParams();
+    if (!extra.categoryId && !extra.category) params.set("scope", "all");
     if (state) params.set("storeState", state);
     if (storeId) params.set("storeId", storeId);
     if (period.from || period.to) {
@@ -440,7 +441,7 @@ function AccountingDashboard() {
           }
         />
         <SummaryCard
-          href={buildPayablesHref(metrics.overdueCount > 0 ? { status: "OVERDUE" } : {})}
+          href={buildPayablesHref({ status: "UNPAID" })}
           label="Still to pay"
           amount={metrics.outstandingCents}
           detail={
@@ -467,7 +468,7 @@ function AccountingDashboard() {
               return (
                 <SummaryCard
                   key={category.categoryId}
-                  href={isSalaries ? buildPendingSalaryHref() : buildPayablesHref({ categoryId: category.categoryId })}
+                  href={isSalaries ? buildPendingSalaryHref() : buildPayablesHref({ categoryId: category.categoryId, status: "UNPAID" })}
                   label={category.name}
                   amount={category.pendingCents}
                   tone={category.pendingCents > 0 || category.awaitingAmountCount > 0 ? "warning" : "default"}
