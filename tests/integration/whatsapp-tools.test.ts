@@ -48,4 +48,16 @@ describe("structured WhatsApp tools", () => {
       name: 123, description: "cups",
     })).rejects.toMatchObject({ status: 400 });
   });
+
+  it("rejects tool-specific oversized fields before issuing a proposal", async () => {
+    const user = fixture.users.admin.auth;
+    const tool = describeWhatsAppTools(user, fixture.companyId).tools.find((entry) => entry.name === "create_supply_item");
+    expect(tool?.parameters).toMatchObject({ properties: { name: { maxLength: 120 }, description: { maxLength: 500 } } });
+    await expect(invokeWhatsAppTool(user, fixture.companyId, "create_supply_item", {
+      name: "x".repeat(121), description: "Paper cups",
+    })).rejects.toMatchObject({ status: 400 });
+    await expect(invokeWhatsAppTool(user, fixture.companyId, "create_supply_item", {
+      name: "Paper cups", description: "x".repeat(501),
+    })).rejects.toMatchObject({ status: 400 });
+  });
 });
