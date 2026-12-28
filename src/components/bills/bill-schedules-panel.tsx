@@ -429,6 +429,7 @@ export function BillSchedulesPanel({ onGenerated }: { onGenerated?: () => void }
       <Card className="overflow-hidden">
         <CardHeader title="Recurring schedules" />
         <Table
+          sheetTitle="Recurring schedules"
           empty={
             filteredRows.length === 0 ? (
               <EmptyState

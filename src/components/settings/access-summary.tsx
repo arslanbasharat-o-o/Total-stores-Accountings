@@ -53,6 +53,13 @@ function permissionLabel(key: string): string {
   if (key === "store.details.manage") return "Manage private store details";
   if (key === "employee.sensitive.manage") return "Manage private employee details";
 
+  if (parts.length === 3) {
+    const [resource, detail, action] = parts;
+    if (resource && detail && action && resources[resource] && actions[action]) {
+      return `${actions[action]} ${detail.replaceAll("_", " ")} ${resources[resource]}`;
+    }
+  }
+
   const [resource, action] = parts;
   if (resource && action && resources[resource] && actions[action]) {
     return `${actions[action]} ${resources[resource]}`;

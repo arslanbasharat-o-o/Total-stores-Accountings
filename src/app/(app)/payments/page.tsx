@@ -596,6 +596,7 @@ export default function PaymentsPage() {
               <TableSkeleton rows={6} columns={7} />
             ) : (
               <Table
+                sheetTitle="Open balances"
                 empty={
                   openBills.length === 0 ? (
                     <EmptyState

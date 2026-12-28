@@ -4,6 +4,7 @@ Notable changes to Total Stores Management are recorded here. The application ve
 
 ## [Unreleased]
 
+- Fix modal, drawer, and full-sheet viewport alignment after Tailwind CSS v4 migration, unify button heights and pointer cursors across toolbars and forms, refine mobile dashboard KPI layout, and improve permission summary labels.
 - Improve sign-in input spacing, add persistent per-column colors and full sheet view, and provide a permission-scoped WhatsApp assistant API with revocable keys.
 
 - Scope dashboard payable links to outstanding or all expense records correctly, generate missing monthly rent records from saved store rent for the selected upcoming period, and remove rent summary cards that duplicate the rent tabs.

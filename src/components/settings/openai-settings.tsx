@@ -183,7 +183,7 @@ export function OpenAISettingsPanel() {
               <Alert tone="warning">Secure key storage is not configured on this server.</Alert>
             )}
 
-            <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-wrap items-start gap-3">
               {!environmentManaged && (
                 <div className="min-w-[240px] flex-1">
                   <Field
@@ -205,22 +205,27 @@ export function OpenAISettingsPanel() {
                 </div>
               )}
 
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-col gap-1.5">
                 {!environmentManaged && (
-                  <Button type="submit" size="sm" loading={saving} disabled={!apiKey.trim() || !status.encryptionAvailable || removing || testing}>
-                    <Save className="size-4" strokeWidth={1.75} /> Test and save key
-                  </Button>
+                  <span className="hidden text-xs font-medium leading-normal text-transparent select-none sm:block" aria-hidden>&nbsp;</span>
                 )}
-                {status.configured && (
-                  <Button type="button" size="sm" variant="secondary" loading={testing} disabled={saving || savingModel || removing} onClick={testConnection}>
-                    Test connection
-                  </Button>
-                )}
-                {status.source === "settings" && (
-                  <Button type="button" size="sm" variant="ghost" loading={removing} disabled={saving || savingModel} onClick={remove}>
-                    <Trash2 className="size-4" strokeWidth={1.75} /> Remove key
-                  </Button>
-                )}
+                <div className="flex flex-wrap gap-2">
+                  {!environmentManaged && (
+                    <Button type="submit" loading={saving} disabled={!apiKey.trim() || !status.encryptionAvailable || removing || testing}>
+                      <Save className="size-4" strokeWidth={1.75} /> Test and save key
+                    </Button>
+                  )}
+                  {status.configured && (
+                    <Button type="button" variant="secondary" loading={testing} disabled={saving || savingModel || removing} onClick={testConnection}>
+                      Test connection
+                    </Button>
+                  )}
+                  {status.source === "settings" && (
+                    <Button type="button" variant="ghost" loading={removing} disabled={saving || savingModel} onClick={remove}>
+                      <Trash2 className="size-4" strokeWidth={1.75} /> Remove key
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           </form>
@@ -229,7 +234,7 @@ export function OpenAISettingsPanel() {
             <div className="space-y-3 p-4">
               {connectionMessage && <Alert tone="success">{connectionMessage}</Alert>}
               {models.length > 0 ? (
-                <div className="flex flex-wrap items-end gap-3">
+                <div className="flex flex-wrap items-start gap-3">
                   <div className="min-w-[240px] flex-1">
                     <Field label="Model" hint="Tested with a generated sample PDF before saving.">
                       <Select
@@ -242,9 +247,12 @@ export function OpenAISettingsPanel() {
                       </Select>
                     </Field>
                   </div>
-                  <Button size="sm" onClick={saveModel} loading={savingModel} disabled={!selectedModel || testing || saving || removing}>
-                    <Save className="size-4" strokeWidth={1.75} /> Test and save model
-                  </Button>
+                  <div className="flex flex-col gap-1.5">
+                    <span className="hidden text-xs font-medium leading-normal text-transparent select-none sm:block" aria-hidden>&nbsp;</span>
+                    <Button onClick={saveModel} loading={savingModel} disabled={!selectedModel || testing || saving || removing}>
+                      <Save className="size-4" strokeWidth={1.75} /> Test and save model
+                    </Button>
+                  </div>
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-3">

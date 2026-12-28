@@ -936,11 +936,10 @@ export function CashReports({
               <Button
                 type="button"
                 variant="secondary"
-                size="sm"
                 aria-label="How cash management works"
                 onClick={() => setGuideOpen(true)}
               >
-                <Info className="h-3.5 w-3.5" />
+                <Info className="h-4 w-4" />
                 How it works
               </Button>
               {canImportPos && companyId && !employee && (
@@ -985,11 +984,10 @@ export function CashReports({
           <Button
             type="button"
             variant="secondary"
-            size="sm"
             aria-label="How cash management works"
             onClick={() => setGuideOpen(true)}
           >
-            <Info className="h-3.5 w-3.5" />
+            <Info className="h-4 w-4" />
             How it works
           </Button>
           {canEdit && (
@@ -1091,6 +1089,7 @@ export function CashReports({
             />
 
             <Table
+              sheetTitle="Cash reports"
               toolbar={
                 <FilterBar active={hasFilters} onClear={clearFilters}>
                   <FilterSearch

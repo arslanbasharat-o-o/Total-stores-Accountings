@@ -27,14 +27,18 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
 export const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+    variant?: "dialog" | "drawer";
+  }
+>(({ className, variant = "dialog", children, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "ui-dialog-motion fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-0 rounded-xl border border-border bg-card text-card-foreground shadow-neu",
+        variant === "drawer"
+          ? "ui-drawer-motion fixed left-0 top-0 z-50 block h-dvh w-64 max-w-[calc(100vw-2rem)] border-r border-border bg-card text-card-foreground shadow-float"
+          : "ui-dialog-motion fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-0 rounded-xl border border-border bg-card text-card-foreground shadow-neu",
         className,
       )}
       {...props}
@@ -63,7 +67,13 @@ export function Modal({
   const widths = { md: "max-w-lg", lg: "max-w-2xl", xl: "max-w-4xl" };
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className={cn(widths[width], "overflow-hidden")}>
+      <DialogContent
+        className={cn(
+          widths[width],
+          "max-h-[calc(100dvh-2rem)] overflow-hidden",
+          footer ? "grid-rows-[auto_minmax(0,1fr)_auto]" : "grid-rows-[auto_minmax(0,1fr)]",
+        )}
+      >
         <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-4">
           <DialogPrimitive.Title className="line-clamp-2 min-w-0 text-pretty text-base font-medium leading-[1.25] text-card-foreground">
             {title}
@@ -75,7 +85,7 @@ export function Modal({
             <X className="h-4 w-4" strokeWidth={1.5} />
           </DialogPrimitive.Close>
         </div>
-        <div className="max-h-[72vh] overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
           <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-3">{footer}</div>
         )}

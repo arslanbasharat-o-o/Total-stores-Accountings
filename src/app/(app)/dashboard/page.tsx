@@ -217,7 +217,7 @@ function SummaryCard({
       className="group min-h-28 min-w-0 rounded-xl border border-border bg-card px-4 py-4 shadow-neu transition-[transform,box-shadow,border-color,background-color] duration-150 ease-out active:scale-[0.99] active:shadow-neu-inset hover:border-primary/50 hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:px-5"
     >
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <p className={`mt-2 text-2xl font-medium tabular-nums ${tone === "warning" ? "text-warning" : "text-foreground"}`}>
+      <p className={`mt-2 text-xl font-medium tabular-nums sm:text-2xl ${tone === "warning" ? "text-warning" : "text-foreground"}`}>
         <Money cents={amount} />
       </p>
       <p className="mt-2 text-xs text-muted-foreground">{detail}</p>
@@ -401,7 +401,7 @@ function AccountingDashboard() {
 
       <LoadingBar active={loading && Boolean(data)} />
 
-      <div className={`ui-kpi-grid grid gap-4 transition-opacity duration-150 sm:grid-cols-2 xl:grid-cols-4 ${loading && data ? "opacity-70" : ""}`}>
+      <div className={`ui-kpi-grid grid grid-cols-2 gap-3 transition-opacity duration-150 sm:gap-4 xl:grid-cols-4 ${loading && data ? "opacity-70" : ""}`}>
         <SummaryCard
           href={buildPayablesHref()}
           label={isAllPeriods ? "All expenses" : "Expenses this period"}
@@ -460,7 +460,7 @@ function AccountingDashboard() {
           <h2 className="mb-3 text-sm font-medium text-foreground">Pending by category</h2>
           <LoadingBar active={loading && Boolean(data)} />
 
-      <div className={`ui-kpi-grid grid gap-4 transition-opacity duration-150 sm:grid-cols-2 xl:grid-cols-4 ${loading && data ? "opacity-70" : ""}`}>
+      <div className={`ui-kpi-grid grid grid-cols-2 gap-3 transition-opacity duration-150 sm:gap-4 xl:grid-cols-4 ${loading && data ? "opacity-70" : ""}`}>
             {data.categorySummaries.map((category) => {
               const isSalaries = category.code.toUpperCase() === "SALARIES";
               const sal = isSalaries ? data.salarySummary : undefined;

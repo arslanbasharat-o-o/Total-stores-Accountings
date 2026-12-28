@@ -4,6 +4,7 @@ import * as React from "react";
 import { Maximize2, Minimize2, Palette } from "lucide-react";
 import { SheetSaveContext, type SheetSaves } from "./sheet-save";
 import { Button } from "./button";
+import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import { usePreferenceOwner } from "../providers";
 
 export function useSheetView(labels: string[], name?: string) {
@@ -42,32 +43,70 @@ export function useSheetView(labels: string[], name?: string) {
   return { colors, setColor, full, setFull };
 }
 
-export function SheetControls({ view, columns }: {
+const SHEET_TITLE_MAP: Record<string, string> = {
+  "payables.rent": "Rent expenses",
+  "payables.utilities": "Utility expenses",
+  bank_accounts: "Bank accounts",
+  statements: "Bank statements",
+  salaries: "Salary records",
+  payments: "Payments",
+  stores: "Stores",
+  employees: "Employees",
+};
+
+function formatSheetTitle(raw: string) {
+  const mapped = SHEET_TITLE_MAP[raw];
+  if (mapped) return mapped;
+  if (/^[a-z0-9_.-]+$/.test(raw)) {
+    const cleaned = raw.replace(/[._-]+/g, " ").trim();
+    return cleaned ? cleaned[0].toUpperCase() + cleaned.slice(1) : "Sheet";
+  }
+  return raw;
+}
+
+export function SheetControls({
+  view,
+  columns,
+  showFullButton = true,
+}: {
   view: ReturnType<typeof useSheetView>;
   columns: { id: string; label: string }[];
+  showFullButton?: boolean;
 }) {
-  const details = React.useRef<HTMLDetailsElement>(null);
   return <>
-    <details ref={details} className="relative">
-      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-medium">
-        <Palette className="size-4" aria-hidden /> Column colors
-      </summary>
-      <div className="absolute right-0 z-40 mt-2 max-h-72 w-64 overflow-auto rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-float">
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="secondary" size="sm">
+          <Palette className="size-4" aria-hidden /> Column colors
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="max-h-72 w-64 overflow-auto p-3">
         {columns.map(({ id, label }) => <div key={id} className="flex items-center gap-2 py-1">
           <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
           <input type="color" aria-label={`Color for ${label}`} value={view.colors[id] ?? "#93c5fd"} onChange={e => view.setColor(id, e.target.value)} className="h-8 w-9 cursor-pointer rounded border border-border bg-transparent" />
-          {view.colors[id] && <button type="button" className="text-xs text-muted-foreground underline" onClick={() => view.setColor(id)}>Reset</button>}
+          {view.colors[id] && <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => view.setColor(id)}>Reset</Button>}
         </div>)}
-      </div>
-    </details>
-    <Button variant="secondary" size="sm" onClick={() => view.setFull(true)}><Maximize2 className="size-4" /> Full view</Button>
+      </PopoverContent>
+    </Popover>
+    {showFullButton && (
+      <Button type="button" variant="secondary" size="sm" onClick={() => view.setFull(true)}><Maximize2 className="size-4" /> Full view</Button>
+    )}
   </>;
 }
 
-export function SheetFrame({ view, title, children }: {
-  view: ReturnType<typeof useSheetView>; title: string; children: React.ReactNode;
+export function SheetFrame({
+  view,
+  title,
+  actions,
+  children,
+}: {
+  view: ReturnType<typeof useSheetView>;
+  title: string;
+  actions?: React.ReactNode;
+  children: React.ReactNode;
 }) {
   const saves = React.useRef<SheetSaves>({ pending: new Set(), failed: new Set() });
+  const frameRef = React.useRef<HTMLDivElement>(null);
   const [closing, setClosing] = React.useState(false);
   const [error, setError] = React.useState(false);
   const opener = React.useRef<HTMLElement | null>(null);
@@ -89,14 +128,38 @@ export function SheetFrame({ view, title, children }: {
     view.setFull(false);
     requestAnimationFrame(() => opener.current?.focus());
   }
-  return <SheetSaveContext.Provider value={saves.current}><div className={view.full ? "fixed inset-0 z-[80] flex flex-col bg-card text-card-foreground" : undefined}
-    role={view.full ? "dialog" : undefined} aria-modal={view.full || undefined} aria-label={view.full ? title : undefined}>
-    {view.full && <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
-      <span className="font-medium">{title}</span>
-      <Button variant="secondary" size="sm" loading={closing} onClick={() => void finish()}><Minimize2 className="size-4" /> Save and exit</Button>
+  const displayTitle = formatSheetTitle(title);
+  return <SheetSaveContext.Provider value={saves.current}><div
+    ref={frameRef}
+    data-sheet-frame={view.full ? "true" : undefined}
+    className={view.full ? "fixed inset-0 z-[45] flex flex-col bg-card text-card-foreground" : undefined}
+    role={view.full ? "dialog" : undefined}
+    aria-modal={view.full || undefined}
+    aria-label={view.full ? displayTitle : undefined}
+    tabIndex={view.full ? -1 : undefined}
+    onKeyDown={(event) => {
+      if (
+        !view.full ||
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        !frameRef.current?.contains(event.target as Node) ||
+        document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"]:not([data-sheet-frame="true"])')
+      ) {
+        return;
+      }
+      event.stopPropagation();
+      void finish();
+    }}
+  >
+    {view.full && <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-5 py-3">
+      <span className="min-w-0 truncate text-base font-medium text-foreground">{displayTitle}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        {actions}
+        <Button type="button" variant="secondary" size="sm" loading={closing} onClick={() => void finish()}><Minimize2 className="size-4" /> Save and exit</Button>
+      </div>
     </div>}
-    {view.full && error && <p role="alert" className="px-4 py-2 text-sm text-destructive">A cell could not be saved. Correct or cancel the edit before exiting.</p>}
-    <div className={view.full ? "min-h-0 flex-1 overflow-auto" : undefined}>{children}</div>
+    {view.full && error && <p role="alert" className="shrink-0 border-b border-border px-5 py-2 text-sm text-destructive">A cell could not be saved. Correct or cancel the edit before exiting.</p>}
+    <div className={view.full ? "flex min-h-0 flex-1 flex-col" : undefined}>{children}</div>
   </div></SheetSaveContext.Provider>;
 }
 

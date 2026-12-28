@@ -564,7 +564,7 @@ export default function BankStatementsPage() {
               }
             />
           ) : (
-            <Table tableKey="statements">
+            <Table tableKey="statements" sheetTitle="Bank statements">
               <thead>
                 <tr>
                   <Th>Account</Th>

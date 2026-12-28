@@ -233,6 +233,7 @@ export function CashLedgerOverview({
       )}
 
       <Table
+        sheetTitle="Store balances"
         columnVisibility
         toolbar={
           <span className="text-xs font-medium text-muted-foreground tabular-nums">
