@@ -14,6 +14,11 @@ Notable changes to Total Stores Management are recorded here. The application ve
 - Classify payments against zero-value payables by their actual confirmation state in the dashboard.
 - Show salary breakdown differences and color-code pay columns on Salaries.
 
+
+## [1.5.16] - 2026-12-28
+
+- Add structured agent tool discovery and invocation with explicit action confirmation and durable replay protection.
+
 ## [1.5.15] - 2026-12-18
 
 - Treat rotating multi-store employees as a single salary entity per pay period so **Salaries** shows one draft row per employee per term (with store switching and assignment badges intact) and stops generating extra draft rows for other assigned stores once saved.

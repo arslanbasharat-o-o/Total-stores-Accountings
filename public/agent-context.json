@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "1.0",
+  "application": "Total Stores Management",
+  "integration": "Carigar AI or another authorized agent",
+  "baseUrl": "https://totalmanagement.txparts.io",
+  "openapiPath": "/agent-openapi.json",
+  "authentication": {
+    "type": "bearer",
+    "keyCreation": "Settings > Integrations > WhatsApp agent",
+    "storage": "Keep the key in the agent secret store. Never put it in prompts or logs."
+  },
+  "discovery": {
+    "method": "GET",
+    "path": "/api/integrations/whatsapp/tools",
+    "query": {
+      "companyId": "<authorized workspace ID>"
+    },
+    "description": "Returns available tools, argument schemas and whether each tool mutates data for the current user."
+  },
+  "invoke": {
+    "method": "POST",
+    "path": "/api/integrations/whatsapp/tools",
+    "body": {
+      "companyId": "<authorized workspace ID>",
+      "tool": "<name from discovery>",
+      "arguments": {}
+    },
+    "behavior": "Read tools return result. Write tools return a pendingAction with a signed token and summary without changing data."
+  },
+  "confirmation": {
+    "method": "POST",
+    "path": "/api/integrations/whatsapp/confirm",
+    "body": {
+      "companyId": "<same workspace ID>",
+      "token": "<pendingAction.token>",
+      "confirmed": true
+    },
+    "rules": [
+      "Authenticate the human sender in the agent integration.",
+      "Show the proposed change and obtain explicit human approval before calling confirm.",
+      "Never automatically confirm or log tokens.",
+      "Permissions and workspace access are checked again when confirming."
+    ]
+  },
+  "naturalLanguage": {
+    "method": "POST",
+    "path": "/api/integrations/whatsapp",
+    "body": {
+      "companyId": "<authorized workspace ID>",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What bills are outstanding?"
+        }
+      ]
+    },
+    "description": "Optional conversational endpoint with the same confirmation flow."
+  },
+  "limitations": [
+    "Available tools depend on the key owner’s current permissions and workspace access.",
+    "The application does not authenticate WhatsApp phone numbers. The integration must enforce sender identity.",
+    "This is a vendor-neutral contract. Carigar-specific import or webhook support has not been verified."
+  ]
+}

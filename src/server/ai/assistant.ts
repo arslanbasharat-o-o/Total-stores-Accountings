@@ -1,4 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { canAccessCompany, type AuthUser } from "@/lib/auth/access";
 import { getAssistantTool, summarizeAction, toolsForUser, type AssistantTool } from "@/server/ai/assistant-tools";
@@ -109,7 +111,7 @@ interface PendingPayload {
 
 const attempts = new Map<string, { count: number; expires: number }>();
 
-function allowRequest(userId: string, limit = 20) {
+export function allowAssistantRequest(userId: string, limit = 20) {
   const now = Date.now();
   for (const [key, value] of attempts) if (value.expires <= now) attempts.delete(key);
   const window = attempts.get(userId) ?? { count: 0, expires: now + 60_000 };
@@ -144,8 +146,6 @@ function issueToken(user: AuthUser, companyId: string, actions: ActionSpec[]): s
   return `${body}.${sign(body)}`;
 }
 
-const usedTokens = new Map<string, number>();
-
 function readToken(user: AuthUser, token: unknown): PendingPayload {
   if (typeof token !== "string" || token.length > 16_000 || !token.includes(".")) {
     throw new ApiError(400, "This change request is not valid. Ask again.", "invalid_action");
@@ -171,9 +171,6 @@ function readToken(user: AuthUser, token: unknown): PendingPayload {
   }
   if (payload.exp < Date.now()) {
     throw new ApiError(409, "This change request expired. Ask again.", "expired_action");
-  }
-  if (usedTokens.has(payload.nonce) && (usedTokens.get(payload.nonce) ?? 0) > Date.now()) {
-    throw new ApiError(409, "This change was already made.", "action_already_completed");
   }
   return payload;
 }
@@ -342,7 +339,7 @@ export async function runAssistant(
     throw new ApiError(403, "You do not have access to this workspace", "company_forbidden");
   }
   const messages = parseAssistantMessages(rawMessages);
-  allowRequest(user.id);
+  allowAssistantRequest(user.id);
 
   const depth = depthSettings(options?.depth);
   const attachmentContext = formatAttachmentContext(options?.attachments);
@@ -431,7 +428,7 @@ export async function runAssistant(
 }
 
 export async function confirmAssistantAction(user: AuthUser, companyId: string, token: unknown): Promise<ConfirmedAction> {
-  allowRequest(`confirm:${user.id}`, 30);
+  allowAssistantRequest(`confirm:${user.id}`, 30);
   const payload = readToken(user, token);
   if (payload.cid !== companyId || !canAccessCompany(user, companyId)) {
     throw new ApiError(403, "This change request belongs to another workspace", "invalid_action");
@@ -455,9 +452,25 @@ export async function confirmAssistantAction(user: AuthUser, companyId: string, 
     resolved.push({ tool, args: spec.args, summary: summarizeAction(tool, spec.args) });
   }
 
-  // Claim the nonce before running mutations so concurrent confirms cannot execute twice.
-  usedTokens.set(payload.nonce, payload.exp);
-  for (const [nonce, expires] of usedTokens) if (expires <= Date.now()) usedTokens.delete(nonce);
+  // The audit ID is unique across processes and survives restarts.
+  try {
+    await prisma.auditLog.create({
+      data: {
+        id: `assistant-claim:${payload.nonce}`,
+        userId: user.id,
+        userEmail: user.email,
+        action: "ASSISTANT_ACTION_CLAIMED",
+        entityType: "ASSISTANT_ACTION",
+        entityId: payload.nonce,
+        reason: resolved.map((entry) => entry.tool.name).join(", "),
+      },
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      throw new ApiError(409, "This change was already submitted.", "action_already_completed");
+    }
+    throw error;
+  }
 
   for (const entry of resolved) {
     await entry.tool.run({ user, companyId }, entry.args);
