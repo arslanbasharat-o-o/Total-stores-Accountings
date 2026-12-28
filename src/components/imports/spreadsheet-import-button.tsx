@@ -267,13 +267,16 @@ export function SpreadsheetImportButton({
               <Button size="sm" variant="ghost" onClick={downloadTemplate}><Download className="size-4" /> Sample sheet</Button>
             </div>
             {sheetNames.length > 1 && (
-              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
                 <Field label="Worksheet" hint="The tab was selected by its column headers. Change it if this is the wrong tab.">
                   <Select value={selectedSheetName} onChange={(event) => setSelectedSheetName(event.target.value)}>
                     {sheetNames.map((name) => <option key={name} value={name}>{name}</option>)}
                   </Select>
                 </Field>
-                <span className="pb-2 text-xs text-muted-foreground">Reading: {preview.sheetName}</span>
+                <div className="flex flex-col gap-1.5">
+                  <span className="hidden text-xs font-medium leading-normal text-transparent select-none sm:block" aria-hidden>&nbsp;</span>
+                  <span className="flex h-11 items-center text-xs text-muted-foreground">Reading: {preview.sheetName}</span>
+                </div>
               </div>
             )}
             {sheetNeedsReview && <Alert tone="warning">Read the selected worksheet before importing.</Alert>}

@@ -405,6 +405,7 @@ export function UserAccessPanel({ canManage }: { canManage: boolean }) {
           </div>
 
           <Table
+            sheetTitle="Users & access"
             className="min-w-[1020px]"
             empty={
               users.length === 0 ? (

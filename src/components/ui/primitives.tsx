@@ -194,6 +194,7 @@ export function Table({
   empty,
   columnVisibility,
   tableKey,
+  sheetTitle,
 }: {
   children: React.ReactNode;
   className?: string;
@@ -202,6 +203,7 @@ export function Table({
   empty?: React.ReactNode;
   columnVisibility?: boolean;
   tableKey?: string;
+  sheetTitle?: string;
 }) {
   const app = useOptionalApp();
   const user = app?.user ?? null;
@@ -244,9 +246,37 @@ export function Table({
     .filter((entry) => !entry.blocked);
 
   const showColumnMenu = (columnVisibility ?? Boolean(toolbar)) && visibleMenuColumns.length > 0;
+  const colorColumns = visibleMenuColumns
+    .filter(({ label }) => !label.toLowerCase().startsWith("select all"))
+    .map(({ id, label }) => ({ id, label }));
+  const columnMenu = showColumnMenu ? (
+    <ColumnVisibilityMenu
+      columns={visibleMenuColumns.map(({ id, label, visible }) => ({ id, label, visible }))}
+      onChange={(id, visible) => {
+        const index = Number(id);
+        setVisibility((current) => {
+          const next = current.signature === signature ? new Set(current.hidden) : new Set<number>();
+          if (visible) next.delete(index);
+          else next.add(index);
+          return { signature, hidden: next };
+        });
+      }}
+    />
+  ) : null;
 
   return (
-    <SheetFrame view={sheet} title={tableKey ?? "Sheet"}>
+    <SheetFrame
+      view={sheet}
+      title={sheetTitle ?? tableKey ?? "Sheet"}
+      actions={
+        showColumnMenu ? (
+          <>
+            <SheetControls view={sheet} columns={colorColumns} showFullButton={false} />
+            {columnMenu}
+          </>
+        ) : undefined
+      }
+    >
       {!sheet.full && (toolbar || showColumnMenu) && (
         <div
           className={cn(
@@ -255,31 +285,34 @@ export function Table({
           )}
         >
           {toolbar && <div className="flex flex-wrap items-center gap-2">{toolbar}</div>}
-          {showColumnMenu && <div className="flex flex-wrap items-center gap-2">
-            <SheetControls view={sheet} columns={visibleMenuColumns.map(({ id, label }) => ({ id, label }))} />
           {showColumnMenu && (
-            <ColumnVisibilityMenu
-              columns={visibleMenuColumns.map(({ id, label, visible }) => ({ id, label, visible }))}
-              onChange={(id, visible) => {
-                const index = Number(id);
-                setVisibility((current) => {
-                  const next = current.signature === signature ? new Set(current.hidden) : new Set<number>();
-                  if (visible) next.delete(index);
-                  else next.add(index);
-                  return { signature, hidden: next };
-                });
-              }}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <SheetControls view={sheet} columns={colorColumns} />
+              {columnMenu}
+            </div>
           )}
-          </div>}
         </div>
       )}
       {colorRules && <style>{colorRules}</style>}
       {hiddenRules && <style>{hiddenRules}</style>}
-      <div className={cn("overflow-x-auto", scrollClassName)}>
-        <table data-column-visibility-id={tableId} className={cn("w-full min-w-[900px] border-collapse text-left text-sm", className)}>{orderRows(children, layout)}</table>
+      <div
+        className={cn(
+          "overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+          sheet.full ? (empty ? "shrink-0" : "min-h-0 flex-1 overflow-y-auto") : scrollClassName,
+        )}
+      >
+        <table
+          data-column-visibility-id={tableId}
+          className={cn(
+            "w-full min-w-[900px] border-collapse text-left text-sm",
+            sheet.full && "[&_thead]:sticky [&_thead]:top-0 [&_thead]:z-20 [&_thead]:bg-card",
+            className,
+          )}
+        >
+          {orderRows(children, layout)}
+        </table>
       </div>
-      {empty}
+      {empty && (sheet.full ? <div className="flex flex-1 items-center justify-center p-6">{empty}</div> : empty)}
     </SheetFrame>
   );
 }

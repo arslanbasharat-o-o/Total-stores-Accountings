@@ -113,6 +113,14 @@ body {
   min-height: 100%;
 }
 
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
+}
+
 body {
   @apply bg-background font-sans text-foreground antialiased;
 }
@@ -241,22 +249,44 @@ a {
 @keyframes ui-dialog-in {
   from {
     opacity: 0;
-    transform: translate(-50%, -48.5%) scale(0.97);
+    transform: translateY(6px) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    transform: none;
   }
 }
 
 @keyframes ui-dialog-out {
   from {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    transform: none;
   }
   to {
     opacity: 0;
-    transform: translate(-50%, -49%) scale(0.97);
+    transform: translateY(4px) scale(0.97);
+  }
+}
+
+@keyframes ui-drawer-in {
+  from {
+    opacity: 0.92;
+    transform: translateX(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes ui-drawer-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0.92;
+    transform: translateX(-100%);
   }
 }
 
@@ -298,6 +328,14 @@ a {
   animation: ui-dialog-out 140ms var(--ease-out) both;
 }
 
+.ui-drawer-motion[data-state="open"] {
+  animation: ui-drawer-in 210ms var(--ease-out) both;
+}
+
+.ui-drawer-motion[data-state="closed"] {
+  animation: ui-drawer-out 160ms var(--ease-out) both;
+}
+
 .ui-popover-motion[data-state="open"] {
   animation: ui-popover-in 160ms var(--ease-out) both;
 }
@@ -334,7 +372,7 @@ a {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -345,7 +383,7 @@ a {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -400,15 +438,15 @@ a {
 }
 
 .ui-page-enter {
-  animation: ui-page-enter 170ms var(--ease-out) both;
+  animation: ui-page-enter 170ms var(--ease-out) backwards;
 }
 
 .ui-fade-up {
-  animation: ui-fade-up 190ms var(--ease-out) both;
+  animation: ui-fade-up 190ms var(--ease-out) backwards;
 }
 
 .ui-kpi-grid > * {
-  animation: ui-fade-up 200ms var(--ease-out) both;
+  animation: ui-fade-up 200ms var(--ease-out) backwards;
 }
 
 .ui-kpi-grid > *:nth-child(2) { animation-delay: 24ms; }

@@ -1786,14 +1786,15 @@ function PayableDetailModal({
         {mode === "adjust" && (
           <Card className="p-3">
             <p className="mb-2 text-xs font-medium text-muted-foreground">Adjust the amount</p>
-            <div className="grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
+            <div className="grid gap-2 sm:grid-cols-[1fr_2fr_auto] sm:items-start">
               <Field label="Amount" hint="+ to add, - to subtract">
                 <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="-25.00" inputMode="decimal" />
               </Field>
               <Field label="Reason">
                 <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Late fee correction" />
               </Field>
-              <div className="flex items-end">
+              <div className="flex flex-col gap-1.5">
+                <span className="hidden text-xs font-medium leading-normal text-transparent select-none sm:block" aria-hidden>&nbsp;</span>
                 <Button
                   loading={busy}
                   onClick={() =>

@@ -621,6 +621,7 @@ export default function SalariesPage() {
         ) : (
           <Table
             tableKey="salaries"
+            sheetTitle="Salary records"
             className="min-w-[1320px]"
             empty={
               visibleRecords.length === 0 ? (

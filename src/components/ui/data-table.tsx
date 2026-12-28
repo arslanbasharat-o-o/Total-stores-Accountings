@@ -74,35 +74,59 @@ export function DataTable<TData>({
     getSortedRowModel: getSortedRowModel(),
   });
 
+  const colorColumns = table
+    .getAllColumns()
+    .filter((column) => column.id !== "select")
+    .map((column) => ({
+      id: column.id,
+      label: typeof column.columnDef.header === "string" ? column.columnDef.header : column.id,
+    }));
+
+  const columnMenu = (
+    <ColumnVisibilityMenu
+      columns={table
+        .getAllColumns()
+        .filter((column) => column.getCanHide())
+        .map((column) => ({
+          id: column.id,
+          label: typeof column.columnDef.header === "string" ? column.columnDef.header : column.id,
+          visible: column.getIsVisible(),
+        }))}
+      onChange={(id, visible) => table.getColumn(id)?.toggleVisibility(visible)}
+    />
+  );
+
   return (
-    <SheetFrame view={sheet} title={ariaLabel}>
+    <SheetFrame
+      view={sheet}
+      title={ariaLabel}
+      actions={
+        <>
+          <SheetControls view={sheet} columns={colorColumns} showFullButton={false} />
+          {columnMenu}
+        </>
+      }
+    >
       {!sheet.full && <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
         <div className="flex flex-wrap items-center gap-2">{toolbar}</div>
         <div className="flex flex-wrap items-center gap-2">
-        <SheetControls view={sheet} columns={table.getAllColumns().map(column => ({ id: column.id, label: typeof column.columnDef.header === "string" ? column.columnDef.header : column.id }))} />
-        <ColumnVisibilityMenu
-          columns={table
-            .getAllColumns()
-            .filter((column) => column.getCanHide())
-            .map((column) => ({
-              id: column.id,
-              label: typeof column.columnDef.header === "string" ? column.columnDef.header : column.id,
-              visible: column.getIsVisible(),
-            }))}
-          onChange={(id, visible) => table.getColumn(id)?.toggleVisibility(visible)}
-        />
+          <SheetControls view={sheet} columns={colorColumns} />
+          {columnMenu}
         </div>
       </div>}
       {colorRules && <style>{colorRules}</style>}
 
       <div
-        className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className={cn(
+          "overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+          sheet.full && table.getRowModel().rows.length > 0 && "min-h-0 flex-1 overflow-y-auto",
+        )}
         role="region"
         aria-label={`Scrollable ${ariaLabel} table`}
         tabIndex={0}
       >
           <table data-sheet={sheetId} aria-label={ariaLabel} className="w-full min-w-[960px] border-collapse text-left text-sm">
-            <thead className={cn(stickyHeader && "sticky top-0 z-10 bg-card")}>
+            <thead className={cn((stickyHeader || sheet.full) && "sticky top-0 z-20 bg-card")}>
               {table.getHeaderGroups().map((headerGroup) => (
                 <tr key={headerGroup.id}>
                   {headerGroup.headers.map((header, headerIndex) => {
@@ -134,7 +158,7 @@ export function DataTable<TData>({
                             type="button"
                             onClick={header.column.getToggleSortingHandler()}
                             className={cn(
-                              "inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              "-mx-2 inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                               meta?.align === "right" && "flex-row-reverse",
                             )}
                           >
@@ -184,7 +208,9 @@ export function DataTable<TData>({
           </table>
         </div>
         {table.getRowModel().rows.length === 0 && (
-          <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
+          <div className={sheet.full ? "flex flex-1 items-center justify-center p-6" : undefined}>
+            <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
+          </div>
         )}
     </SheetFrame>
   );

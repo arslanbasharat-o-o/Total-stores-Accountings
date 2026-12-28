@@ -290,7 +290,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         </aside>
 
         <Dialog open={mobileOpen} onOpenChange={setMobileOpen}>
-          <DialogContent className="left-0 top-0 origin-left data-[state=open]:slide-in-from-left data-[state=closed]:slide-out-to-left block h-dvh w-64 max-w-[calc(100vw-2rem)] translate-x-0 translate-y-0 overflow-hidden rounded-none border-y-0 border-l-0 p-0 shadow-float lg:hidden">
+          <DialogContent variant="drawer" className="overflow-hidden lg:hidden">
             <DialogTitle className="sr-only">Main navigation</DialogTitle>
             <DialogDescription className="sr-only">Choose a page to open.</DialogDescription>
             <button
