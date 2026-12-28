@@ -5,6 +5,7 @@ import { AlertTriangle, Save, Trash2 } from "lucide-react";
 import { useApp } from "@/components/providers";
 import { UserAccessPanel } from "@/components/settings/user-access";
 import { AccessSummary } from "@/components/settings/access-summary";
+import { WhatsAppSettingsPanel } from "@/components/settings/whatsapp-settings";
 import { OpenAISettingsPanel } from "@/components/settings/openai-settings";
 import { Alert, Button, Card, CardHeader, Field, Input, LoadingBlock, Modal, PageHeader, TabNav, toast } from "@/components/ui";
 import { api, formatApiError, queryString } from "@/lib/client";
@@ -349,7 +350,7 @@ export default function SettingsPage() {
         </Card>
       )}
 
-      {activeArea === "integrations" && canManage && <OpenAISettingsPanel />}
+      {activeArea === "integrations" && canManage && <div className="space-y-4"><OpenAISettingsPanel /><WhatsAppSettingsPanel /></div>}
 
       {activeArea === "users" && canViewUsers && (
         <UserAccessPanel canManage={canManageUsers} />

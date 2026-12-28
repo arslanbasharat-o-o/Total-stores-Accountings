@@ -1,5 +1,6 @@
 "use client";
 
+import { SheetControls, SheetFrame, sheetColorRules, useSheetView } from "./sheet-view";
 import { useColumnOrder, orderRows } from "./column-order";
 import * as React from "react";
 import { cn } from "@/lib/utils";
@@ -207,6 +208,8 @@ export function Table({
   const tableId = React.useId();
   const columnLabels = tableHeaderLabels(children);
   const layout = useColumnOrder(columnLabels);
+  const sheet = useSheetView(columnLabels, tableKey);
+  const colorRules = sheetColorRules(`table[data-column-visibility-id="${tableId}"]`, layout.order.map(String), sheet.colors);
   const signature = columnLabels.join("\u001f");
   const [visibility, setVisibility] = React.useState<{ signature: string; hidden: Set<number> }>({ signature: "", hidden: new Set() });
   const hidden = React.useMemo(
@@ -243,8 +246,8 @@ export function Table({
   const showColumnMenu = (columnVisibility ?? Boolean(toolbar)) && visibleMenuColumns.length > 0;
 
   return (
-    <div>
-      {(toolbar || showColumnMenu) && (
+    <SheetFrame view={sheet} title={tableKey ?? "Sheet"}>
+      {!sheet.full && (toolbar || showColumnMenu) && (
         <div
           className={cn(
             "flex flex-wrap items-center gap-3 border-b border-border px-5 py-3",
@@ -252,6 +255,8 @@ export function Table({
           )}
         >
           {toolbar && <div className="flex flex-wrap items-center gap-2">{toolbar}</div>}
+          {showColumnMenu && <div className="flex flex-wrap items-center gap-2">
+            <SheetControls view={sheet} columns={visibleMenuColumns.map(({ id, label }) => ({ id, label }))} />
           {showColumnMenu && (
             <ColumnVisibilityMenu
               columns={visibleMenuColumns.map(({ id, label, visible }) => ({ id, label, visible }))}
@@ -266,14 +271,16 @@ export function Table({
               }}
             />
           )}
+          </div>}
         </div>
       )}
+      {colorRules && <style>{colorRules}</style>}
       {hiddenRules && <style>{hiddenRules}</style>}
       <div className={cn("overflow-x-auto", scrollClassName)}>
         <table data-column-visibility-id={tableId} className={cn("w-full min-w-[900px] border-collapse text-left text-sm", className)}>{orderRows(children, layout)}</table>
       </div>
       {empty}
-    </div>
+    </SheetFrame>
   );
 }
 

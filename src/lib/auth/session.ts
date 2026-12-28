@@ -92,7 +92,21 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
   if (session.revokedAt || session.expiresAt.getTime() < Date.now()) return null;
   if (!session.user.isActive) return null;
 
-  const user = session.user;
+  return loadAuthUser(session.user.id);
+});
+
+/** Resolve current permissions for a session or an integration credential. */
+export async function loadAuthUser(userId: string): Promise<AuthUser | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: {
+      role: { include: { permissions: { include: { permission: true } } } },
+      storeAssignments: true,
+      employee: { select: { id: true } },
+    },
+  });
+  if (!user?.isActive) return null;
+
   const overrides = parsePermissionOverrides(user.permissionOverrides);
   const denied = new Set(overrides.deny ?? []);
   const permissionSet = new Set(user.role.permissions.map((rp) => rp.permission.key));
@@ -132,7 +146,7 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
     mustChangePassword: user.mustChangePassword,
     twoFactorEnabled: user.twoFactorEnabled,
   };
-});
+}
 
 export async function requireUser(): Promise<AuthUser> {
   const user = await getCurrentUser();

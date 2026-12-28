@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useSheetSave } from "@/components/ui/sheet-save";
 import { cn } from "@/lib/utils";
 import { Input, Select } from "@/components/ui";
 
@@ -64,6 +65,7 @@ export function InlineEdit({
   placeholder?: string;
   type?: React.HTMLInputTypeAttribute;
 }) {
+  const sheetSave = useSheetSave();
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(value);
   const [saving, setSaving] = React.useState(false);
@@ -90,6 +92,7 @@ export function InlineEdit({
 
   const cancel = () => {
     if (saving) return;
+    sheetSave.cancel();
     canceling.current = true;
     setDraft(value);
     setEditing(false);
@@ -107,7 +110,7 @@ export function InlineEdit({
     }
     setSaving(true);
     try {
-      await onSave(next);
+      await sheetSave.save(async () => { await onSave(next); });
       setEditing(false);
     } catch {
       // The caller reports the save error. Keep the field open so it can be corrected.
@@ -181,6 +184,7 @@ export function InlineSelect({
 }: InlineEditBaseProps & {
   options: { value: string; label: string }[];
 }) {
+  const sheetSave = useSheetSave();
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(value);
   const [saving, setSaving] = React.useState(false);
@@ -207,6 +211,7 @@ export function InlineSelect({
 
   const cancel = () => {
     if (saving) return;
+    sheetSave.cancel();
     canceling.current = true;
     setDraft(value);
     setEditing(false);
@@ -223,7 +228,7 @@ export function InlineSelect({
     }
     setSaving(true);
     try {
-      await onSave(next);
+      await sheetSave.save(async () => { await onSave(next); });
       setEditing(false);
     } catch {
       // The caller reports the save error. Keep the selection open for a retry.

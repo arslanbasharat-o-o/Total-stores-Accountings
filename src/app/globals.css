@@ -161,15 +161,14 @@ a {
   }
 
   .auth-form .auth-form-input {
-    border: 0;
-    border-bottom: 1px solid hsl(var(--border));
-    border-radius: 0;
-    background-color: transparent;
+    border: 1px solid hsl(var(--border));
+    border-radius: 0.5rem;
+    background-color: hsl(var(--input));
     box-shadow: none;
   }
 
   .auth-form .auth-form-input:focus {
-    border-bottom-color: hsl(var(--ring));
+    border-color: hsl(var(--ring));
     box-shadow: none;
   }
 
