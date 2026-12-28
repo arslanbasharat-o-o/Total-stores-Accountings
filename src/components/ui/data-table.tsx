@@ -1,5 +1,6 @@
 "use client";
 
+import { SheetControls, SheetFrame, sheetColorRules, useSheetView } from "./sheet-view";
 import { useColumnOrder } from "./column-order";
 import * as React from "react";
 import {
@@ -60,6 +61,9 @@ export function DataTable<TData>({
   const ids = permittedColumns.map((col, i) => col.id ?? ("accessorKey" in col ? String(col.accessorKey).replaceAll(".", "_") : typeof col.header === "string" ? col.header : String(i)));
   const { order, header: dragHeader } = useColumnOrder(ids);
   const columnOrder = order.map(i => ids[i]);
+  const sheet = useSheetView(ids, tableKey);
+  const sheetId = React.useId();
+  const colorRules = sheetColorRules(`table[data-sheet="${sheetId}"]`, columnOrder, sheet.colors);
   const table = useReactTable({
     data,
     columns: permittedColumns,
@@ -71,9 +75,11 @@ export function DataTable<TData>({
   });
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
+    <SheetFrame view={sheet} title={ariaLabel}>
+      {!sheet.full && <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
         <div className="flex flex-wrap items-center gap-2">{toolbar}</div>
+        <div className="flex flex-wrap items-center gap-2">
+        <SheetControls view={sheet} columns={table.getAllColumns().map(column => ({ id: column.id, label: typeof column.columnDef.header === "string" ? column.columnDef.header : column.id }))} />
         <ColumnVisibilityMenu
           columns={table
             .getAllColumns()
@@ -85,7 +91,9 @@ export function DataTable<TData>({
             }))}
           onChange={(id, visible) => table.getColumn(id)?.toggleVisibility(visible)}
         />
-      </div>
+        </div>
+      </div>}
+      {colorRules && <style>{colorRules}</style>}
 
       <div
         className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
@@ -93,7 +101,7 @@ export function DataTable<TData>({
         aria-label={`Scrollable ${ariaLabel} table`}
         tabIndex={0}
       >
-          <table aria-label={ariaLabel} className="w-full min-w-[960px] border-collapse text-left text-sm">
+          <table data-sheet={sheetId} aria-label={ariaLabel} className="w-full min-w-[960px] border-collapse text-left text-sm">
             <thead className={cn(stickyHeader && "sticky top-0 z-10 bg-card")}>
               {table.getHeaderGroups().map((headerGroup) => (
                 <tr key={headerGroup.id}>
@@ -178,6 +186,6 @@ export function DataTable<TData>({
         {table.getRowModel().rows.length === 0 && (
           <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
         )}
-    </div>
+    </SheetFrame>
   );
 }

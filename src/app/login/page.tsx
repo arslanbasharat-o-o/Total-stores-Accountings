@@ -21,7 +21,7 @@ export default function LoginPage() {
     setError(null);
     try {
       const result = await api.post<{ mustChangePassword: boolean }>("/api/auth/login", {
-        email,
+        email: email.trim(),
         password,
         remember,
       });
@@ -67,11 +67,11 @@ export default function LoginPage() {
             {error && <Alert tone="error">{error}</Alert>}
             <Field label="Email or username">
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-0 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
+                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
                 <Input
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
-                  className="auth-form-input pl-7"
+                  className="auth-form-input !pl-10"
                   placeholder="you@company.com"
                   autoComplete="username"
                   required
@@ -80,12 +80,12 @@ export default function LoginPage() {
             </Field>
             <Field label="Password">
               <div className="relative">
-                <Lock className="pointer-events-none absolute left-0 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
                 <Input
                   type="password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  className="auth-form-input pl-7"
+                  className="auth-form-input !pl-10"
                   placeholder="••••••••"
                   autoComplete="current-password"
                   required

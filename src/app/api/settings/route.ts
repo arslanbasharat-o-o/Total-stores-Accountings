@@ -67,7 +67,7 @@ export const GET = withApi(async (req: NextRequest) => {
   assertCompanyAccess(user, params.companyId);
   const [rows, summary, company] = await Promise.all([
     prisma.systemSetting.findMany({
-      where: { key: { not: OPENAI_API_KEY_SETTING } },
+      where: { AND: [{ key: { not: OPENAI_API_KEY_SETTING } }, { NOT: { key: { startsWith: "integration.whatsapp." } } }] },
       select: { key: true, value: true },
     }),
     getCleanupSummary(params.companyId),
